@@ -1,0 +1,68 @@
+layout:
+- IM: 0
+  zIndex: 20
+  left: 0
+  top: 0
+  width: 50
+  height: 100
+- IM: 1
+  zIndex: 19
+  left: 50
+  top: 0
+  width: 50
+  height: 100
+programs:
+  define:
+    main:
+      operations:
+        order:
+        - 57d6712f-052e-5a38-b22e-b960d19d69d7
+        - 7da95c96-2a89-516c-a8a9-4f48557042f9
+        define:
+          57d6712f-052e-5a38-b22e-b960d19d69d7:
+            driver: LoadImage
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 加载图片 · 文件夹循环
+            comment: 按文件名顺序读取目录图片，读完从第一张继续。
+            parameters:
+              value:
+                IM Out: 0
+                Type: Directory
+                File: ''
+                Directory: D:\AIVisionWPF\examples\metal-weld\data
+                File Filter: '*.bmp'
+                Skip Failed File: true
+              bind: {}
+          7da95c96-2a89-516c-a8a9-4f48557042f9:
+            driver: HALCON DL Inference
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 焊点 HALCON 分割 · TensorRT FP16
+            comment: 使用 Welding 模型检测炸焊和虚焊，在 IM1 显示缺陷轮廓。
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 1
+                Model File: ./Examples/metal-weld/models/halcon-welding-fp16/model.hdl
+                Preprocess File: ./Examples/metal-weld/models/halcon-welding-fp16/dl_preprocess_params.hdict
+                Inference Device: tensorrt
+                Precision: float16
+                Min Confidence: 0.5
+                Background ID: 0
+                Defect Class IDs: '1,2'
+                Use Region: false
+              bind:
+                IM In:
+                  _binded: true
+                  _target:
+                    _uuid: 57d6712f-052e-5a38-b22e-b960d19d69d7
+                    _variable:
+                    - _name: Image
+  default: main
+  recipe: []
+  variables: []
+project_version: 2
+...

@@ -1,0 +1,74 @@
+layout:
+- IM: 0
+  zIndex: 20
+  left: 0
+  top: 0
+  width: 50
+  height: 100
+- IM: 1
+  zIndex: 19
+  left: 50
+  top: 0
+  width: 50
+  height: 100
+programs:
+  define:
+    main:
+      operations:
+        order:
+        - 57d6712f-052e-5a38-b22e-b960d19d69d7
+        - 7da95c96-2a89-516c-a8a9-4f48557042f9
+        define:
+          57d6712f-052e-5a38-b22e-b960d19d69d7:
+            driver: LoadImage
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 加载图片 · 文件夹循环
+            comment: 按文件名顺序读取目录图片，读完从第一张继续。
+            parameters:
+              value:
+                IM Out: 0
+                Type: Directory
+                File: ''
+                Directory: D:/AIVisionWPF/examples/metal-weld/data
+                File Filter: '*.bmp'
+                Skip Failed File: true
+              bind: {}
+          7da95c96-2a89-516c-a8a9-4f48557042f9:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 整图 ONNX 分割检测
+            comment: 以完整原图推理，将缺陷掩膜和候选框映射回原图坐标。
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 1
+                Model File: D:/AIVisionWPF/examples/metal-weld/models/gap_bootstrap_v1/model.onnx
+                Inference Device: Cpu
+                Use Region: false
+              bind:
+                IM In:
+                  _binded: true
+                  _target:
+                    _uuid: 57d6712f-052e-5a38-b22e-b960d19d69d7
+                    _variable:
+                    - _name: Image
+  default: main
+  recipe: []
+  variables:
+  - name: Seal.State
+    type: string
+    default: 未运行
+  - name: Seal.DetectedNg
+    type: bool
+    default: false
+  - name: Seal.AppearanceCount
+    type: int
+    default: 0
+  - name: Seal.Message
+    type: string
+    default: ''
+project_version: 2

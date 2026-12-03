@@ -1,0 +1,207 @@
+using System.Collections.Concurrent;
+using AiVisionStudio.Services;
+
+namespace AiVisionStudio.Algorithm.Impl;
+
+/// <summary>多通道采集：先收齐本批帧，再统一发布，停止或失败时不输出半批结果。</summary>
+public sealed class NativeCaptureOp : IOperator
+{
+    private sealed record Channel(int Index, int Slot, int TimeoutMs, DeviceProfile Device);
+    private sealed record Captured(Channel Channel, DeviceFrame Frame);
+
+    public string Driver => "Capture";
+
+    /// <summary>并行等待各相机；全部采集完成后转移缓冲区所有权。</summary>
+    public bool Run(OpContext context, ParamBag parameters)
+    {
+        long requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        parameters.Context ??= context;
+        var channels = ReadChannels(context.Devices, parameters);
+        ValidateOutputAccess(context, channels);
+        if (channels.Any(c => c.Device.SupportsCaptureBudget && c.Device.CaptureBudgetMs > 0))
+            foreach (var channel in channels)
+                context.ClearCaptureSlot(channel.Slot);
+
+        using var batch = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+        var firstDeadline = channels.Where(c => c.Device.TimesCaptureRequest && c.Device.CaptureBudgetMs > 0)
+            .MinBy(c => c.Device.CaptureBudgetMs);
+        if (firstDeadline != null)
+        {
+            double elapsed = CaptureBudget.ConfirmFrameReady(firstDeadline.Device, requestedAt, System.Diagnostics.Stopwatch.GetTimestamp());
+            batch.CancelAfter((int)Math.Ceiling(firstDeadline.Device.CaptureBudgetMs - elapsed));
+        }
+        var acquired = new ConcurrentBag<Captured>();
+        try
+        {
+            var tasks = channels.Select(channel => AcquireChannelAsync(channel, context, batch, acquired, requestedAt)).ToArray();
+            Task.WhenAll(tasks).GetAwaiter().GetResult();
+            if (context.CancellationToken.IsCancellationRequested)
+                return false;
+
+            var completed = acquired.OrderBy(entry => entry.Channel.Index).ToArray();
+            if (Array.Find(completed, entry => entry.Frame.FailureMessage != null) is { } failed)
+            {
+                context.Log($"通道 {failed.Channel.Index}（{failed.Channel.Device.Name}）：{failed.Frame.FailureMessage}", true);
+                return false;
+            }
+            if (firstDeadline != null)
+            {
+                if (batch.IsCancellationRequested)
+                    throw new TimeoutException($"{firstDeadline.Device.Name} 取图超出 {firstDeadline.Device.CaptureBudgetMs} ms 预算");
+                CaptureBudget.ConfirmFrameReady(firstDeadline.Device, requestedAt, System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+            foreach (var entry in completed) PublishImage(context, entry);
+            long readyAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                foreach (var entry in completed)
+                    entry.Frame.ConfirmReady(entry.Channel.Device, requestedAt, readyAt);
+            }
+            catch (TimeoutException)
+            {
+                foreach (var channel in channels) context.ClearCaptureSlot(channel.Slot);
+                throw;
+            }
+            foreach (var entry in completed) PublishOutput(context, entry, requestedAt, readyAt);
+            return true;
+        }
+        finally
+        {
+            // 已发布的 Mat 已置空；未发布或失败的帧在此统一归还。
+            foreach (var entry in acquired)
+                entry.Frame.Dispose();
+        }
+    }
+
+    internal static IEnumerable<DeviceProfile> CaptureProfiles(IReadOnlyList<DeviceProfile> devices, ParamBag parameters)
+        => ReadChannels(devices, parameters).Select(channel => channel.Device);
+
+    /// <summary>解析配置快照，并在启动任何设备前检查通道、槽位和超时。</summary>
+    private static List<Channel> ReadChannels(IReadOnlyList<DeviceProfile> devices, ParamBag parameters)
+    {
+        var channels = new List<Channel>();
+        var slots = new HashSet<int>();
+        var members = parameters.Has("Channels") ? parameters.StringList("Channels").ToHashSet() : null;
+        for (var index = 0; index < 8; index++)
+        {
+            var channelName = "Channel " + index;
+            if (members != null && !members.Contains(channelName))
+                continue;
+            var group = parameters.Group(channelName);
+            if (group?.GetValueOrDefault("Enable") is not true)
+                continue;
+            var name = Convert.ToString(group.GetValueOrDefault("Sensor"));
+            var device = devices.SingleOrDefault(d => d.Id == name || d.Name == name)
+                ?? throw new ArgumentException($"通道 {index} 未配置传感器：{name}");
+            if (!device.Enabled)
+                throw new InvalidOperationException("采集设备已禁用：" + device.Name);
+
+            var slot = Convert.ToInt32(group.GetValueOrDefault("IM Out") ?? index);
+            var timeout = Convert.ToInt32(group.GetValueOrDefault("Timeout") ?? 1000);
+            if (slot < 0 || slot > 31 || !slots.Add(slot))
+                throw new ArgumentException("采集通道输出槽位无效或重复");
+            if (timeout < 0)
+                throw new ArgumentException("采集超时不能为负");
+            var snapshot = device.Copy();
+            if (snapshot.Protocol == "海康 MVS")
+            {
+                if (ReadOverride(group, "Exposure") is { } exposure)
+                {
+                    if (exposure <= 0)
+                        throw new ArgumentException($"通道 {index} 的曝光时间必须大于 0 μs");
+                    snapshot.ExposureUs = exposure;
+                }
+                if (ReadOverride(group, "Gain") is { } gain)
+                    snapshot.Gain = gain;
+            }
+            channels.Add(new Channel(index, slot, timeout, snapshot));
+        }
+        if (channels.Count == 0)
+            throw new ArgumentException("至少启用一个采集通道");
+        return channels;
+    }
+
+    private static double? ReadOverride(IReadOnlyDictionary<string, object> channel, string key)
+    {
+        if (channel.GetValueOrDefault(key) is not IReadOnlyDictionary<string, object> setting
+            || setting.GetValueOrDefault("Enable") is not true)
+            return null;
+        var number = setting.GetValueOrDefault("Value");
+        if (number is not (long or double or int or float))
+            throw new ArgumentException($"相机参数 {key} 缺少有效数值");
+        var value = Convert.ToDouble(number);
+        if (!float.IsFinite((float)value))
+            throw new ArgumentException($"相机参数 {key} 超出范围");
+        return value;
+    }
+
+    /// <summary>先验证流程分支的输出权限，避免完成硬件采集后才发现槽位冲突。</summary>
+    private static void ValidateOutputAccess(OpContext context, IEnumerable<Channel> channels)
+    {
+        foreach (var channel in channels)
+        {
+            context.Images.CheckWrite?.Invoke(channel.Slot);
+            context.Clouds.CheckWrite?.Invoke(channel.Slot);
+        }
+    }
+
+    /// <summary>区分用户停止、同批失败取消和真正超时；面阵硬触发等待信号直到停止。</summary>
+    private static async Task AcquireChannelAsync(Channel channel, OpContext context,
+        CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(batch.Token);
+        var hardwareTrigger = channel.Device.Protocol is "海康 MVS" or "深视3D" && channel.Device.TriggerMode == "硬触发";
+        if (!hardwareTrigger && channel.TimeoutMs > 0)
+            timeout.CancelAfter(channel.TimeoutMs);
+        try
+        {
+            var frame = await DeviceService.AcquireAsync(channel.Device, context.ProjectDir, timeout.Token, context.DeviceRuntime, requestedAt).ConfigureAwait(false);
+            acquired.Add(new Captured(channel, frame));
+            if (frame.FailureMessage != null)
+            {
+                batch.Cancel();
+                return;
+            }
+            if (frame.IsCanceled || timeout.IsCancellationRequested)
+            {
+                if (context.CancellationToken.IsCancellationRequested || batch.IsCancellationRequested)
+                    return;
+                throw new TimeoutException($"通道 {channel.Index} 采集超时：{channel.Device.Name}（{channel.TimeoutMs} ms）");
+            }
+            if (frame.Image == null && frame.Cloud == null || frame.Image?.Empty() == true || frame.Cloud?.Count == 0)
+                throw new InvalidOperationException("采集设备未返回有效帧：" + channel.Device.Name);
+        }
+        catch
+        {
+            // 任一通道失败时通知仍在等硬触发的其他通道退出，再由 WhenAll 收齐清理。
+            batch.Cancel();
+            throw;
+        }
+    }
+
+    /// <summary>成功后发布图像或点云，并保留原有通道输出变量契约。</summary>
+    private static void PublishImage(OpContext context, Captured entry)
+    {
+        if (entry.Frame.Image is { } image)
+        {
+            context.SetImage(entry.Channel.Slot, image);
+            entry.Frame.Image = null;
+        }
+        else
+        {
+            CloudSetOp.Publish(context, entry.Channel.Slot, entry.Frame.Cloud);
+        }
+    }
+
+    private static void PublishOutput(OpContext context, Captured entry, long requestedAt, long readyAt)
+    {
+        var output = new Dictionary<string, object>
+        {
+            ["IM Out"] = entry.Channel.Slot,
+            ["Device"] = entry.Channel.Device.Name
+        };
+        entry.Frame.WriteTimings(entry.Channel.Device, context.DeviceRuntime,
+            $"{context.OperationUuid}/Channel {entry.Channel.Index}", requestedAt, readyAt, (key, value) => output[key] = value);
+        context.Vars.Set("Channel " + entry.Channel.Index, output);
+    }
+}

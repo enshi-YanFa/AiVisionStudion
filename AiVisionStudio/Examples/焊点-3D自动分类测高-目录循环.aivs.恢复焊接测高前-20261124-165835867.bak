@@ -1,0 +1,1043 @@
+compactLayout: stackPair
+layout:
+- IM: 0
+  title: 原始点云
+  cloudView: Top
+  cloudFrameFrom: 0
+  zIndex: 1
+  left: 0
+  top: 0
+  width: 50
+  height: 100
+- IM: 1
+  title: 测量点云
+  cloudView: Top
+  cloudFrameFrom: 0
+  showInfo: false
+  zIndex: 2
+  left: 50
+  top: 0
+  width: 50
+  height: 100
+programs:
+  define:
+    3:
+      operations:
+        order:
+        - d5a501f6-0fd9-5be5-9853-cc38587ce933
+        - 3bd05ef0-0eb6-5830-b16a-8d8c84440efe
+        - 5e2fe807-5e32-490d-9370-000000000002
+        - 5e2fe807-5e32-490d-9370-000000000003
+        - 5e2fe807-5e32-490d-9370-000000000004
+        - 5e2fe807-5e32-490d-9370-000000000005
+        - ef63bb83-6dae-58a8-8fbb-22f65976cf3d
+        - 5e2fe807-5e32-490d-9370-000000000006
+        - 5e2fe807-5e32-490d-9370-000000000007
+        - 5e2fe807-5e32-490d-9370-000000000008
+        - b903aa73-45db-47de-9469-e6a53a188236
+        - 5e2fe807-5e32-490d-9370-000000000010
+        - 5e2fe807-5e32-490d-9370-000000000011
+        - 5e2fe807-5e32-490d-9370-000000000012
+        - f0b028ce-2264-46b0-8dec-6839809c2303
+        - c1ee280e-5894-41c9-afac-4d17693b515d
+        - 5e2fe807-5e32-490d-9370-000000000015
+        - d5a1e5eb-cd67-58c1-9b95-0cda25a4e03c
+        - 5e2fe807-5e32-490d-9370-000000000016
+        - 5e2fe807-5e32-490d-9370-000000000017
+        - 5e2fe807-5e32-490d-9370-000000000018
+        - 4443cf2d-8ed7-591c-a1c3-1c4cfadcc8a3
+        - bcfeb4d4-c2bd-55d2-8cdf-16e14a830ca7
+        - c3e02bf0-2828-470c-86de-7ef5ae910d7c
+        - 5e2b53bf-214f-44ec-b851-8ccf35e0f965
+        - 7865a40d-dbc4-4c9c-9dbc-712ea3692f14
+        - b2f33d47-a782-56f7-95ff-7ea0f8c57a74
+        - 326b859d-d226-59f9-a391-7680a3726c55
+        - 57a95eb7-adec-50fb-9834-36e18d7ec968
+        - d9a02d32-7da4-5f99-a0b9-7e85c178590c
+        define:
+          d5a501f6-0fd9-5be5-9853-cc38587ce933:
+            driver: LoadPointCloud
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 加载点云 · 目录循环
+            comment: 完整扫描送入 IM0，本批扫描导入时校正一次 Z 方向。
+            parameters:
+              value:
+                Clear Result IM: 1
+                IM Out: 0
+                Type: Directory
+                File: ''
+                Directory: D:\AIVisionWPF\examples\metal-weld\data
+                Remove Invalid Points for PCD: true
+                Invert Z Axis: true
+                File Filter: '*.ecd;*.ply;*.pcd'
+                Skip Failed File: true
+              bind: {}
+          5e2fe807-5e32-490d-9370-000000000002:
+            driver: 3D XY Height Grid
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: XY 高度栅格 · 采样原始点云
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                Minimum Pitch: 0.055
+                Maximum Pitch: 0.15
+              bind:
+                Source:
+                  _binded: true
+                  _target:
+                    _uuid: d5a501f6-0fd9-5be5-9853-cc38587ce933
+                    _variable:
+                    - _name: Fullpath
+          5e2fe807-5e32-490d-9370-000000000003:
+            driver: 3D Level Height Grid
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 高度栅格校平 · 去除整体倾斜
+            comment: 校平栅格用于找边。两侧最终拟合均使用 IM0 的实测坐标。
+            parameters:
+              value:
+                Minimum Residual: 0.023
+                Iterations: 6
+                Minimum Samples: 200
+              bind:
+                Grid:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000002
+                    _variable:
+                    - _name: Grid
+          5e2fe807-5e32-490d-9370-000000000004:
+            driver: 3D Circular Step
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 找圆形台阶 · 定位外边缘
+            comment: ''
+            parameters:
+              value:
+                Minimum Height: 0.2
+                Minimum Radius: 2.55
+                Maximum Radius: 4.1
+                Minimum Coverage: 0.7
+                Polarity: Auto
+                Minimum Area: 9
+                Maximum Area: 64
+                Ray Count: 144
+              bind:
+                Grid:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000003
+                    _variable:
+                    - _name: Grid
+          5e2fe807-5e32-490d-9370-000000000005:
+            driver: 3D Circular Aperture
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 检测圆孔 · 确定避孔区域
+            comment: ''
+            parameters:
+              value:
+                Prefer Solid Center: true
+                Minimum Radius: 0.7
+                Maximum Radius: 1.85
+                Maximum Offset: 0.65
+                Minimum Material Coverage: 0.55
+                Allow Partial: true
+                Band Start: 2.05
+                Band End: 2.45
+                Core Radius: 1
+                Height Tolerance: 0.35
+                Minimum Step Depth: 0.45
+                Ray Count: 144
+                Exclusion Margin: 0.18
+              bind:
+                Grid:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000003
+                    _variable:
+                    - _name: Grid
+                Circle:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000004
+                    _variable:
+                    - _name: Circle
+          5e2fe807-5e32-490d-9370-000000000006:
+            driver: 3D Radial Sampling Region
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 测量面 · 设置采样区
+            comment: 在台阶内选取实际材料点，剔除孔和孔边。
+            parameters:
+              value:
+                IM In: 0
+                Pitch: 0.12
+                Half Size: 75
+                Minimum Scale: 0
+                Minimum Offset: 0
+                Maximum Scale: 1
+                Maximum Offset: -0.12
+                Seed Minimum Scale: 0
+                Seed Minimum Offset: -1
+                Seed Maximum Scale: 0.72
+                Seed Maximum Offset: 0
+                Primary Seed Scale: true
+                Alternate Seed Maximum Scale: 0.86
+                Exclude Radius: 0
+              bind:
+                Center X:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Center X
+                Center Y:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Center Y
+                Radius:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Radius
+                Primary Seed Scale:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Opening Known
+                Exclude X:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Exclusion X
+                Exclude Y:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Exclusion Y
+                Exclude Radius:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Exclusion Radius
+          5e2fe807-5e32-490d-9370-000000000007:
+            driver: 3D Robust Seed Plane
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 测量面 · 估计种子平面
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                Minimum Cells: 95
+                Minimum Triangle Area: 0.35
+                Trials: 100
+                Minimum Normal Z: 0.65
+                Maximum Median Error: 0.045
+                Minimum Tolerance: 0.02
+                Maximum Tolerance: 0.075
+                Sigma Multiplier: 3.5
+              bind:
+                Samples:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000006
+                    _variable:
+                    - _name: Samples
+          5e2fe807-5e32-490d-9370-000000000008:
+            driver: 3D Connected Plane Region
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 测量面 · 提取连通实测点
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                Minimum Cells: 95
+                Minimum Sector Cells: 2
+                Maximum Missing Sectors: 36
+                Minimum Coverage: 0.55
+                Maximum Slope: 0.32
+                Sector Count: 36
+                Minimum Neighbors: 2
+                Sample Radius Scale: 0.4
+              bind:
+                Samples:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000006
+                    _variable:
+                    - _name: Samples
+                Plane:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000007
+                    _variable:
+                    - _name: Plane
+                Tolerance:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000007
+                    _variable:
+                    - _name: Tolerance
+          b903aa73-45db-47de-9469-e6a53a188236:
+            driver: 3D Plane
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 测量面 · 拟合 3D 平面
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 0
+                Use Region: true
+                Region:
+                  Type: pointset
+                Operation:
+                  Estimate plane: true
+                  Transform Point Cloud: false
+              bind:
+                Region:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000008
+                    _variable:
+                    - _name: Region
+          5e2fe807-5e32-490d-9370-000000000010:
+            driver: 3D Radial Sampling Region
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 周围基准面 · 设置采样区
+            comment: 在台阶外选取顶盖面种子，保留多个方向的表面点。
+            parameters:
+              value:
+                IM In: 0
+                Pitch: 0.12
+                Half Size: 75
+                Minimum Scale: 1
+                Minimum Offset: 0.75
+                Maximum Scale: 0
+                Maximum Offset: 9
+                Seed Minimum Scale: 1
+                Seed Minimum Offset: 1.2
+                Seed Maximum Scale: 0
+                Seed Maximum Offset: 10
+                Primary Seed Scale: true
+                Alternate Seed Maximum Scale: 0
+                Exclude Radius: 0
+              bind:
+                Center X:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Center X
+                Center Y:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Center Y
+                Radius:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                    _variable:
+                    - _name: Radius
+          5e2fe807-5e32-490d-9370-000000000011:
+            driver: 3D Robust Seed Plane
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 周围基准面 · 估计种子平面
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                Minimum Cells: 240
+                Minimum Triangle Area: 1.5
+                Trials: 100
+                Minimum Normal Z: 0.65
+                Maximum Median Error: 0.045
+                Minimum Tolerance: 0.02
+                Maximum Tolerance: 0.075
+                Sigma Multiplier: 3.5
+              bind:
+                Samples:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000010
+                    _variable:
+                    - _name: Samples
+          5e2fe807-5e32-490d-9370-000000000012:
+            driver: 3D Connected Plane Region
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 周围基准面 · 提取连通实测点
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                Minimum Cells: 240
+                Minimum Sector Cells: 5
+                Maximum Missing Sectors: 13
+                Minimum Coverage: 0.55
+                Maximum Slope: 0.32
+                Sector Count: 36
+                Minimum Neighbors: 2
+                Sample Radius Scale: 1.6
+              bind:
+                Samples:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000010
+                    _variable:
+                    - _name: Samples
+                Plane:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000011
+                    _variable:
+                    - _name: Plane
+                Tolerance:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000011
+                    _variable:
+                    - _name: Tolerance
+          f0b028ce-2264-46b0-8dec-6839809c2303:
+            driver: 3D Plane
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 周围基准面 · 拟合 3D 平面
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 0
+                Use Region: true
+                Region:
+                  Type: pointset
+                Operation:
+                  Estimate plane: true
+                  Transform Point Cloud: false
+              bind:
+                Region:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000012
+                    _variable:
+                    - _name: Region
+          c1ee280e-5894-41c9-afac-4d17693b515d:
+            driver: 3D Distance
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 3D 距离 · 测量面重心至基准面
+            comment: signed_distance 是沿周围基准面正法向的距离，单位 mm。
+            parameters:
+              value:
+                IM In: 0
+                Mode: Distance from point
+                Distance from point:
+                  First Object:
+                    Type: point3d
+                  Second Object:
+                    Type: plane
+                Measurement direction:
+                  Direction: shortest distance
+              bind:
+                Distance from point:
+                  First Object:
+                    _binded: true
+                    _target:
+                      _uuid: b903aa73-45db-47de-9469-e6a53a188236
+                      _variable:
+                      - _name: Centroid
+                  Second Object:
+                    _binded: true
+                    _target:
+                      _uuid: f0b028ce-2264-46b0-8dec-6839809c2303
+                      _variable:
+                      - _name: Plane
+          5e2fe807-5e32-490d-9370-000000000015:
+            driver: Value Check
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 校验法向及遮挡时的高度差
+            comment: 两个平面均需朝向正 Z。孔缘受遮挡时，将拟合高差与可见材料的观测高度再核对。
+            parameters:
+              value:
+                _input_list:
+                - condition0
+                - condition1
+                - condition2
+                Relationship of Conditions: And
+                Invert: false
+                condition0:
+                  Enable: true
+                  Mode: Inclusive
+                  Lower Limit: 0.65
+                  Upper Limit: 1.0000001
+                  Reference: 0
+                  Invert: false
+                condition1:
+                  Enable: true
+                  Mode: Inclusive
+                  Lower Limit: 0.65
+                  Upper Limit: 1.0000001
+                  Reference: 0
+                  Invert: false
+                condition2:
+                  Enable: true
+                  Mode: Inclusive
+                  Lower Limit: -0.12
+                  Upper Limit: 0.12
+                  Reference: 0
+                  Invert: false
+              bind:
+                condition0:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: b903aa73-45db-47de-9469-e6a53a188236
+                      _variable:
+                      - _name: Normal Z
+                condition1:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: f0b028ce-2264-46b0-8dec-6839809c2303
+                      _variable:
+                      - _name: Normal Z
+                condition2:
+                  Enable:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Has Observed Height
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: c1ee280e-5894-41c9-afac-4d17693b515d
+                      _variable:
+                      - _name: signed_distance
+                  Reference:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Observed Height
+          5e2fe807-5e32-490d-9370-000000000016:
+            driver: 3D Region
+            version: 5
+            enabled: true
+            breakpoint: false
+            name: 3D 区域 · 合并两面的实测点集
+            comment: 测量通过校验后，合并参与两次平面拟合的原始点索引。
+            parameters:
+              value:
+                IM In: 0
+                Mode: add
+                Region1:
+                  Enable: true
+                  Region:
+                    Type: pointset
+                Region2:
+                  Enable: true
+                  Region:
+                    Type: pointset
+              bind:
+                Region1:
+                  Enable:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000015
+                      _variable:
+                      - _name: ResultAll
+                  Region:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000008
+                      _variable:
+                      - _name: Region
+                Region2:
+                  Enable:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000015
+                      _variable:
+                      - _name: ResultAll
+                  Region:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000012
+                      _variable:
+                      - _name: Region
+          5e2fe807-5e32-490d-9370-000000000017:
+            driver: 3D CutFilter
+            version: 6
+            enabled: true
+            breakpoint: false
+            name: 3D 点云裁切 · 输出测量点到 IM1
+            comment: IM1 使用框架默认点云视图，保留采集点的 XYZ 坐标和强度。
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 1
+                Cutting Mode: Region
+                Use Region: true
+                Region:
+                  Type: pointset
+              bind:
+                Region:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000016
+                    _variable:
+                    - _name: Region
+          5e2fe807-5e32-490d-9370-000000000018:
+            driver: SavePointCloud
+            version: 2
+            enabled: true
+            breakpoint: false
+            name: 保存点云 · 导出两面的实测点
+            comment: ''
+            parameters:
+              value:
+                IM In: 1
+                Method: Source filename
+                Directory: ./测高结果点云
+                Suffix: .height.ply
+              bind:
+                Source Cloud:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000017
+                    _variable:
+                    - _name: Cloud
+                Source File:
+                  _binded: true
+                  _target:
+                    _uuid: d5a501f6-0fd9-5be5-9853-cc38587ce933
+                    _variable:
+                    - _name: Fullpath
+          bcfeb4d4-c2bd-55d2-8cdf-16e14a830ca7:
+            driver: Value Setting
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 变量赋值 · 发布本轮测量结果
+            comment: ''
+            parameters:
+              value:
+                Mode: Publish bindings
+                Status Variable: 测量状态
+                Accept Input: true
+                _input_list:
+                - condition0
+                - condition1
+                - condition2
+                - condition3
+                - condition4
+                condition0:
+                  Global Name: 点云文件
+                  Required: false
+                  Multiplier: 1
+                condition1:
+                  Global Name: 平面高差 (mm)
+                  Required: true
+                  Multiplier: 1
+                condition2:
+                  Global Name: 平面高差 (µm)
+                  Required: true
+                  Multiplier: 1000
+                condition3:
+                  Global Name: 高差绝对值 (mm)
+                  Required: true
+                  Multiplier: 1
+                condition4:
+                  Global Name: 结果点云文件
+                  Required: false
+                  Multiplier: 1
+              bind:
+                Accept Input:
+                  _binded: true
+                  _target:
+                    _uuid: 5e2fe807-5e32-490d-9370-000000000015
+                    _variable:
+                    - _name: ResultAll
+                condition0:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: d5a501f6-0fd9-5be5-9853-cc38587ce933
+                      _variable:
+                      - _name: Filename
+                condition1:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: c1ee280e-5894-41c9-afac-4d17693b515d
+                      _variable:
+                      - _name: signed_distance
+                condition2:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: c1ee280e-5894-41c9-afac-4d17693b515d
+                      _variable:
+                      - _name: signed_distance
+                condition3:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: c1ee280e-5894-41c9-afac-4d17693b515d
+                      _variable:
+                      - _name: distance
+                condition4:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000018
+                      _variable:
+                      - _name: File
+          c3e02bf0-2828-470c-86de-7ef5ae910d7c:
+            driver: If
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 本轮测高有效
+            parameters:
+              value:
+                _input_list: [condition0]
+                Relationship of Conditions: And
+                Invert: false
+                condition0:
+                  Enable: true
+                  Type: Bool
+                  Bool Value: false
+                  Bool Compare: Equal
+                  Bool Compare Value: true
+                  Invert: false
+              bind:
+                condition0:
+                  Bool Value:
+                    _binded: true
+                    _target:
+                      _uuid: bcfeb4d4-c2bd-55d2-8cdf-16e14a830ca7
+                      _variable:
+                      - _name: Result
+            comment: ''
+          5e2b53bf-214f-44ec-b851-8ccf35e0f965:
+            driver: 3D Display Data
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 3D 数据显示 · 测量面高差
+            comment: 在测量面实测点旁显示校验后的平面高差，数值单位为 mm。
+            parameters:
+              value:
+                IM In: 1
+                Display Mode: Data
+                _input_list: [data0]
+                data0:
+                  X: 0
+                  Y: 0
+                  Z: 0
+                  Decimals: 5
+                  Prefix: ''
+                  Suffix: ''
+                  Font Size: 32
+                  Related Situation: true
+                  OK Color: '#79D53B'
+                  NG Color: '#79D53B'
+                  Display: true
+              bind:
+                data0:
+                  Content:
+                    _binded: true
+                    _target:
+                      _uuid: bcfeb4d4-c2bd-55d2-8cdf-16e14a830ca7
+                      _variable:
+                      - _name: 平面高差 (mm)
+                  X:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000008
+                      _variable:
+                      - _name: Sample Point
+                      - _name: X
+                  Y:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000008
+                      _variable:
+                      - _name: Sample Point
+                      - _name: Y
+                  Z:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000008
+                      _variable:
+                      - _name: Sample Point
+                      - _name: Z
+          7865a40d-dbc4-4c9c-9dbc-712ea3692f14:
+            driver: End If
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 结束高差显示
+            parameters:
+              value: {}
+              bind: {}
+            comment: ''
+          3bd05ef0-0eb6-5830-b16a-8d8c84440efe:
+            driver: Value Setting
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 清空上轮测高结果
+            comment: ''
+            parameters:
+              value:
+                Mode: Publish bindings
+                _input_list:
+                - condition0
+                - condition1
+                - condition2
+                - condition3
+                - condition4
+                - condition5
+                condition0:
+                  Global Name: 点云文件
+                  Required: false
+                  Multiplier: 1
+                condition1:
+                  Global Name: 平面高差 (mm)
+                  Required: false
+                  Multiplier: 1
+                condition2:
+                  Global Name: 平面高差 (µm)
+                  Required: false
+                  Multiplier: 1
+                condition3:
+                  Global Name: 高差绝对值 (mm)
+                  Required: false
+                  Multiplier: 1
+                condition4:
+                  Global Name: 结果点云文件
+                  Required: false
+                  Multiplier: 1
+                condition5:
+                  Global Name: 测量状态
+                  Required: false
+                  Multiplier: 1
+                  Value: 中央盖面未确认
+              bind:
+                condition0:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: d5a501f6-0fd9-5be5-9853-cc38587ce933
+                      _variable:
+                      - _name: Filename
+          ef63bb83-6dae-58a8-8fbb-22f65976cf3d:
+            driver: If
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 仅测已确认的中央实心盖面
+            comment: ''
+            parameters:
+              value:
+                _input_list:
+                - condition0
+                - condition1
+                Relationship of Conditions: And
+                Invert: false
+                condition0:
+                  Enable: true
+                  Type: Bool
+                  Bool Value: false
+                  Bool Compare: Equal
+                  Bool Compare Value: true
+                  Invert: false
+                condition1:
+                  Enable: true
+                  Type: Bool
+                  Bool Value: false
+                  Bool Compare: Equal
+                  Bool Compare Value: false
+                  Invert: false
+              bind:
+                condition0:
+                  Bool Value:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Opening Known
+                condition1:
+                  Bool Value:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Has Opening
+          d5a1e5eb-cd67-58c1-9b95-0cda25a4e03c:
+            driver: If
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 仅提取校验通过的测量点
+            comment: ''
+            parameters:
+              value:
+                _input_list:
+                - condition0
+                Relationship of Conditions: And
+                Invert: false
+                condition0:
+                  Enable: true
+                  Type: Bool
+                  Bool Value: false
+                  Bool Compare: Equal
+                  Bool Compare Value: true
+                  Invert: false
+              bind:
+                condition0:
+                  Bool Value:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000015
+                      _variable:
+                      - _name: ResultAll
+          4443cf2d-8ed7-591c-a1c3-1c4cfadcc8a3:
+            driver: End If
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 结束测量点提取
+            comment: ''
+            parameters:
+              value: {}
+              bind: {}
+          b2f33d47-a782-56f7-95ff-7ea0f8c57a74:
+            driver: Else
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 开孔或中心无法确认
+            comment: ''
+            parameters:
+              value: {}
+              bind: {}
+          326b859d-d226-59f9-a391-7680a3726c55:
+            driver: Value Setting
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 发布本轮未测高原因
+            comment: ''
+            parameters:
+              value:
+                Mode: Publish bindings
+                _input_list:
+                - condition0
+                condition0:
+                  Global Name: 测量状态
+                  Required: true
+                  Multiplier: 1
+              bind:
+                condition0:
+                  Value:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Center Status
+          57a95eb7-adec-50fb-9834-36e18d7ec968:
+            driver: 3D Display Data
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 原始点云 · 显示未测高原因
+            comment: ''
+            parameters:
+              value:
+                IM In: 0
+                Display Mode: Data
+                _input_list:
+                - data0
+                data0:
+                  X: 0
+                  Y: 0
+                  Z: 0
+                  Font Size: 15
+                  Display: true
+                  OK Color: '#FFDB75'
+                  NG Color: '#FFDB75'
+              bind:
+                data0:
+                  Content:
+                    _binded: true
+                    _target:
+                      _uuid: 326b859d-d226-59f9-a391-7680a3726c55
+                      _variable:
+                      - _name: 测量状态
+                  X:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Center X
+                  Y:
+                    _binded: true
+                    _target:
+                      _uuid: 5e2fe807-5e32-490d-9370-000000000005
+                      _variable:
+                      - _name: Center Y
+          d9a02d32-7da4-5f99-a0b9-7e85c178590c:
+            driver: End If
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 结束中央盖面判定
+            comment: ''
+            parameters:
+              value: {}
+              bind: {}
+  default: 3
+  recipe:
+  - name: Recipe
+    path: ./Recipes/Recipe.json
+    selected: true
+  variables: []
+project_version: 2
+...

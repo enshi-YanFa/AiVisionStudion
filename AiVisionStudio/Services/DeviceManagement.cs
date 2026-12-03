@@ -1,0 +1,236 @@
+using System.IO;
+using System.Text.Json;
+using AiVisionStudio.Algorithm.Impl;
+using YamlDotNet.RepresentationModel;
+
+namespace AiVisionStudio.Services;
+
+public partial class MainViewModel
+{
+    public DeviceRuntime DeviceRuntime => _engine.Context.DeviceRuntime;
+    /// <summary>读取当前工程的设备配置，不创建硬件连接。</summary>
+    public IReadOnlyList<DeviceProfile> ReadDevices()
+    {
+        return NativeDeviceConfiguration.Read(SelectedProgram?.Root ?? Programs.FirstOrDefault()?.Root);
+    }
+    /// <summary>验证草稿和算子引用后，作为一次可撤销修改保存设备列表。</summary>
+    public void ApplyDevices(IEnumerable<DeviceProfile> devices)
+    {
+        RequireManagementEdit();
+        var rows = devices.Select(d => d.Copy()).ToList();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>();
+        foreach (var row in rows)
+        {
+            row.Validate();
+            if (!names.Add(row.Name.Trim()) || !ids.Add(row.Id))
+                throw new ArgumentException("设备名或标识重复：" + row.Name);
+            row.Name = row.Name.Trim();
+        }
+        var old = ReadDevices();
+        if (rows.Count(d => d.IsCaptureSignalSource) > 1)
+            throw new ArgumentException("请只启用一个连续运行拍照指令源");
+        foreach (var removed in old.Where(d => !rows.Any(r => r.Id == d.Id)))
+            foreach (var operation in Programs.SelectMany(p => p.Operations).Where(o => o.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or "SendString" or "ReciveString" or "Read I/O" or "Write I/O" or "Wait I/O" || o.Driver.StartsWith("Modbus")))
+            {
+                var parameters = Algorithm.ParamBag.FromYaml(operation.ParametersRaw as YamlNode);
+                var selected = parameters.Str("Device", parameters.Str("Target"));
+                if (selected == removed.Id || selected == removed.Name)
+                    throw new InvalidOperationException("设备仍被算子引用，请先移除调用：" + operation.Name);
+            }
+        if (!ApplyParameters())
+            throw new InvalidOperationException("请先修正无效参数");
+        var json = JsonSerializer.Serialize(rows);
+        bool stopped = DeviceRuntime.ReconcileDevices(rows);
+        if (JsonSerializer.Serialize(old) == json)
+        {
+            Status = stopped ? "设备配置未变化；已停止与当前配置不匹配的监听" : "设备配置未变化";
+            return;
+        }
+        BeforeEdit();
+        Put(ManagementPrograms(), "es_devices", json);
+        AfterEdit();
+        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName)
+            LoadParams();
+        Status = stopped ? "设备配置已应用，已停止变更或移除的监听。需要使用新配置时请连接 / 启动。"
+            : "设备配置已应用，保存工程后持久化";
+    }
+    /// <summary>设备窗口单次采集。主窗口停止和设备窗口停止使用同一取消链。</summary>
+    public Task AcquireDeviceAsync(DeviceProfile device, CancellationToken token = default, Action<string> onWarning = null)
+        => AcquireDeviceAsync(device, token, onWarning, testConnection: false);
+
+    internal async Task AcquireDeviceAsync(DeviceProfile device, CancellationToken token, Action<string> onWarning, bool testConnection)
+    {
+        RequireManagementEdit();
+        var snapshot = device.Copy();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _interactiveCancellation = cancellation;
+        IsRunning = true;
+        try
+        {
+            Status = snapshot.Protocol == "海康 MVS" && testConnection ? $"正在连接 {snapshot.Name}"
+                : snapshot.Protocol == "海康 MVS" && snapshot.TriggerMode == "硬触发"
+                ? $"{snapshot.Name}：等待硬触发 {snapshot.TriggerSource} / {snapshot.TriggerActivation}，点击停止退出"
+                : snapshot.Protocol == "深视3D" && snapshot.TriggerMode == "硬触发"
+                ? $"{snapshot.Name}：等待外部 I/O 启动一批并完成扫描，点击停止退出"
+                : $"{snapshot.Name}：正在采集";
+            var directory = string.IsNullOrEmpty(ProjectPath)
+                ? AppContext.BaseDirectory
+                : Path.GetDirectoryName(Path.GetFullPath(ProjectPath))!;
+            if (snapshot.Protocol == "海康 MVS")
+            {
+                if (DeviceRuntime.HikCameras?.ManualRun == true)
+                    await DeviceRuntime.EndCameraBatchAsync();
+                if (cancellation.IsCancellationRequested)
+                {
+                    Status = testConnection ? "连接已停止" : "采集已停止";
+                    return;
+                }
+                if (testConnection)
+                {
+                    bool opened = await DeviceRuntime.ConnectHikCameraAsync(snapshot, cancellation.Token);
+                    Status = opened ? $"{snapshot.Name} 已连接" : "连接已停止";
+                    return;
+                }
+                DeviceRuntime.BeginCameraBatch();
+            }
+            if (testConnection)
+            {
+                Status = await DeviceService.TestAsync(snapshot, directory, cancellation.Token, DeviceRuntime, onWarning);
+                return;
+            }
+            using var frame = await DeviceService.AcquireAsync(snapshot, directory, cancellation.Token, DeviceRuntime);
+            if (frame.IsCanceled || cancellation.IsCancellationRequested)
+            {
+                Status = "采集已停止";
+                return;
+            }
+            if (!string.IsNullOrEmpty(frame.FailureMessage))
+            {
+                Status = $"{snapshot.Name}：{frame.FailureMessage}";
+                Log(Status, true);
+                if (snapshot.Protocol == "海康 MVS")
+                    onWarning?.Invoke(frame.FailureMessage);
+                return;
+            }
+
+            PublishDeviceFrame(snapshot, frame);
+            Status = $"{snapshot.Name} 已采集到 IM{snapshot.ImageSlot}";
+        }
+        finally
+        {
+            // 窗口关闭期间请求的资源释放，必须等 SDK 归还帧并停止取流后执行。
+            await EndInteractiveRunAsync();
+        }
+    }
+
+    internal async Task DisconnectDeviceAsync(DeviceProfile device)
+    {
+        RequireManagementEdit();
+        DeviceRuntime.Stop(device.Id);
+        if (device.Protocol == "海康 MVS" || DeviceRuntime.IsHikCameraConnected(device.Id))
+        {
+            IsRunning = true;
+            try
+            {
+                await DeviceRuntime.DisconnectHikCameraAsync(device.Copy());
+                if (DeviceRuntime.HikCameras?.ManualRun == true) await DeviceRuntime.EndCameraBatchAsync();
+            }
+            finally { await EndInteractiveRunAsync(); }
+        }
+    }
+
+    /// <summary>只发布完整成功帧；转移图像所有权并使旧的算子输出失效。</summary>
+    private void PublishDeviceFrame(DeviceProfile device, DeviceFrame frame)
+    {
+        if (frame.Image != null)
+        {
+            _engine.Context.SetImage(device.ImageSlot, frame.Image);
+            frame.Image = null;
+        }
+        else
+        {
+            _engine.Context.Images.Remove(device.ImageSlot);
+            _engine.Context.Profiles.Remove(device.ImageSlot);
+            _engine.Context.Clouds.Set(device.ImageSlot, frame.Cloud);
+        }
+        _engine.InvalidateExecution();
+        InvalidateNativeExecution();
+        _engine.Context.OpOutputs.Clear();
+        RefreshGlobalVars();
+        ImageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>将已保存的设备配置引用插入当前流程，配置本身不复制到算子。</summary>
+    public void AddDeviceOperation(DeviceProfile device)
+    {
+        var capture = device.Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "海康 MVS" or "深视3D" or "SDK 适配器";
+        var action = device.Protocol switch
+        {
+            "TCP 服务器" or "Modbus TCP 服务器" or "Modbus RTU 从站" => "Start / Connect",
+            _ when DeviceService.UsesRegisters(device.Protocol) => "Read Holding Registers",
+            _ => "Send / Receive"
+        };
+        var values = new YamlMappingNode { { "Device", device.Id } };
+        if (capture)
+            values.Add("IM Out", device.ImageSlot.ToString());
+        else
+        {
+            values.Add("Action", action);
+            values.Add("Request", "");
+            values.Add("Value", "0");
+        }
+        InsertDeviceOperation(device, capture ? "ES Device Acquire" : "ES Device Exchange",
+            device.Name + (capture ? "采集" : "通信"), values);
+    }
+
+    /// <summary>把选定的写入值加入流程，实际写入发生在该步骤执行时。</summary>
+    public void AddSsznWriteOperation(DeviceProfile device, string key, int value)
+    {
+        if (device.Protocol != "深视3D")
+            throw new ArgumentException("请选择深视3D控制器");
+        var parameter = SsznParameterCatalog.Get(key);
+        parameter.Validate(value);
+        var values = new YamlMappingNode
+        {
+            { "Device", device.Id }, { "Action", "Write" }, { "Parameter", parameter.Key },
+            { "Value", value.ToString(System.Globalization.CultureInfo.InvariantCulture) }
+        };
+        InsertDeviceOperation(device, SsznParameterOp.DriverName, device.Name + " · 写入" + parameter.Name, values,
+            WriteStepIndex(device));
+    }
+
+    // 从采集步骤插入时让设置对本批即生效。接着添加的同设备设置依次排列在其后。
+    private int WriteStepIndex(DeviceProfile device)
+    {
+        var selected = SelectedOperation;
+        if (selected?.Driver is not ("ES Device Acquire" or SsznParameterOp.DriverName)) return Operations.Count;
+        var target = Algorithm.ParamBag.FromYaml(selected.ParametersRaw as YamlNode).Str("Device");
+        int index = Operations.IndexOf(selected);
+        if (index < 0 || (target != device.Id && target != device.Name)) return Operations.Count;
+        return selected.Driver == "ES Device Acquire" ? index : index + 1;
+    }
+
+    private void InsertDeviceOperation(DeviceProfile device, string driver, string name, YamlMappingNode values, int? position = null)
+    {
+        RequireManagementEdit();
+        if (!ReadDevices().Any(d => d.Id == device.Id && d.Protocol == device.Protocol))
+            throw new InvalidOperationException("请先应用设备配置");
+        if (!ApplyParameters())
+            throw new InvalidOperationException("请先修正无效参数");
+        var op = new Models.Operation
+        {
+            Driver = driver,
+            Name = name,
+            ParametersRaw = new YamlMappingNode { { "value", values } }
+        };
+        BeforeEdit();
+        var index = position ?? Operations.Count;
+        SelectedProgram.Operations.Insert(index, op);
+        Operations.Insert(index, op);
+        Renumber();
+        AfterEdit();
+        SelectedOperation = op;
+        Status = "已添加设备算子：" + op.Name;
+    }
+}

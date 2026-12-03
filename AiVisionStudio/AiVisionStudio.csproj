@@ -1,0 +1,94 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>AiVisionStudio</AssemblyName>
+    <RootNamespace>AiVisionStudio</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Brand\ESVision.ico</ApplicationIcon>
+    <Title>ES-Vision-Studio</Title>
+    <Product>ES-Vision-Studio</Product>
+    <Company>恩视智能</Company>
+    <Platforms>AnyCPU;x64</Platforms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <!-- Resolve the .NET runtime compiler from the selected SDK in both Visual Studio and dotnet builds. -->
+    <StudioRoslynDirectory>$([System.IO.Path]::GetDirectoryName('$(NETCoreSdkBundledVersionsProps)'))\Roslyn\bincore</StudioRoslynDirectory>
+  </PropertyGroup>
+  <PropertyGroup>
+    <HikMvsSdkFile>DotNet\win64\netstandard2.0\MvCameraControl.Net.dll</HikMvsSdkFile>
+    <HikMvsManagedSdk Condition="'$(HikMvsManagedSdk)' == '' and '$(MVCAM_COMMON_RUNENV)' != '' and Exists('$(MVCAM_COMMON_RUNENV)\$(HikMvsSdkFile)')">$(MVCAM_COMMON_RUNENV)\$(HikMvsSdkFile)</HikMvsManagedSdk>
+    <HikMvsManagedSdk Condition="'$(HikMvsManagedSdk)' == '' and Exists('$(MSBuildProgramFiles32)\MVS\Development\$(HikMvsSdkFile)')">$(MSBuildProgramFiles32)\MVS\Development\$(HikMvsSdkFile)</HikMvsManagedSdk>
+    <HikMvsManagedSdk Condition="'$(HikMvsManagedSdk)' == ''">$(MSBuildProjectDirectory)\..\..\Soft\MVS\MVS\Development\$(HikMvsSdkFile)</HikMvsManagedSdk>
+    <DefineConstants Condition="Exists('$(HikMvsManagedSdk)')">$(DefineConstants);HIK_MVS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(HikMvsManagedSdk)')">
+    <Reference Include="MvCameraControl.Net">
+      <HintPath>$(HikMvsManagedSdk)</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Match the HDevelop XL installation; HALCON remains optional for other workstations. -->
+  <PropertyGroup>
+    <HalconSdkRoot Condition="'$(HalconSdkRoot)' == ''">$(HALCONROOT)</HalconSdkRoot>
+    <HalconDotNetDir>$(HalconSdkRoot)\bin\dotnet35</HalconDotNetDir>
+    <HalconSdkAvailable Condition="'$(HalconSdkRoot)' != '' and Exists('$(HalconDotNetDir)\halcondotnetxl.dll') and Exists('$(HalconDotNetDir)\hdevenginedotnetxl.dll')">true</HalconSdkAvailable>
+    <DefineConstants Condition="'$(HalconSdkAvailable)' == 'true'">$(DefineConstants);HALCON_DL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(HalconSdkAvailable)' == 'true'">
+    <Reference Include="halcondotnetxl" HintPath="$(HalconDotNetDir)\halcondotnetxl.dll" Private="true" />
+    <Reference Include="hdevenginedotnetxl" HintPath="$(HalconDotNetDir)\hdevenginedotnetxl.dll" Private="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Ship the compiler from the SDK used to build Studio. Workstations running recipes
+         only need the desktop runtime; script execution never invokes dotnet build. -->
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(StudioRoslynDirectory)\Microsoft.CodeAnalysis.dll" Private="true" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(StudioRoslynDirectory)\Microsoft.CodeAnalysis.CSharp.dll" Private="true" />
+    <ProjectReference Include="..\SealInspection.Kernel\SealInspection.Kernel.csproj" />
+    <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260627" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Windows" Version="1.21.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.21.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Drivers\SSZN\SR7Link.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <!-- SR7Link uses the host EXE directory for frequency.ssp, not the DLL directory. -->
+    <None Update="Drivers\SSZN\frequency.ssp">
+      <TargetPath>frequency.ssp</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <None Update="Drivers\SSZN\README.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <Resource Include="Assets\Brand\EnshiLogo.png" />
+    <Resource Include="Assets\Brand\ESVision.ico" />
+    <None Update="Assets\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Assets\HmiEarthTexture.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Assets\HmiThumbnails\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Assets\ThirdParty\*.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

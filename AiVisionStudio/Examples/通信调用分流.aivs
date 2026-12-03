@@ -1,0 +1,78 @@
+project_version: 2
+created_version: v4.5.1
+modified_version: v4.5.1
+layout:
+  - {IM: 0, zIndex: 9, width: 100, height: 100, left: 0, top: 0}
+devices:
+  order: [c9fa30ee-91fe-49f4-b902-6311e1241fb3]
+  define:
+    c9fa30ee-91fe-49f4-b902-6311e1241fb3:
+      driver: TcpServer
+      version: 1
+      enabled: true
+      name: TcpServer
+      parameters:
+        value: {Host Address: 127.0.0.1, Host Port: 37123}
+programs:
+  default: main
+  variables: []
+  recipe: []
+  define:
+    main:
+      operations:
+        order: [6f6308fb-411c-47be-b6bb-177ff2922928, 1d86986a-f028-45c8-8dea-807776d6ea55]
+        define:
+          6f6308fb-411c-47be-b6bb-177ff2922928:
+            driver: ReciveString
+            version: 1
+            enabled: true
+            name: 接收流程编号
+            parameters:
+              value: {Device: TcpServer, Timeout: 30000}
+          1d86986a-f028-45c8-8dea-807776d6ea55:
+            driver: Call
+            version: 2
+            enabled: true
+            name: 按收到的编号调用
+            parameters:
+              value: {Target: '', Show Overlays: true}
+              bind:
+                Target:
+                  _binded: true
+                  _global: false
+                  _target:
+                    _uuid: 6f6308fb-411c-47be-b6bb-177ff2922928
+                    _variable: [{_array: false, _name: Recived}]
+    '1':
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f341]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f341:
+            driver: SendString
+            version: 1
+            enabled: true
+            name: 流程1回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: TcpServer, Content: 'FLOW1_OK'}
+    '2':
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f342]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f342:
+            driver: SendString
+            version: 1
+            enabled: true
+            name: 流程2回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: TcpServer, Content: 'FLOW2_OK'}
+    '3':
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f343]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f343:
+            driver: SendString
+            version: 1
+            enabled: true
+            name: 流程3回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: TcpServer, Content: 'FLOW3_OK'}

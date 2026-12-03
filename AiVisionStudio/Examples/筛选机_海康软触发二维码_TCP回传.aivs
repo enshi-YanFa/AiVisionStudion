@@ -1,0 +1,429 @@
+{
+  "created": "2026-11-20",
+  "created_version": "v4.5.1",
+  "modified": "2026-11-21",
+  "modified_version": "v4.5.1",
+  "layout": [
+    {
+      "IM": 0,
+      "zIndex": 9,
+      "width": 100,
+      "height": 100,
+      "left": 0,
+      "top": 0
+    }
+  ],
+  "programs": {
+    "default": "main",
+    "define": {
+      "main": {
+        "operations": {
+          "order": [
+            "aea3257c-0f23-4349-8d1b-4fe00827c831",
+            "f03dad5b-b692-45f9-b43e-9946859cb367",
+            "69908b31-7423-4cfd-8914-c8b00029aeb2",
+            "85bbcc3b-a226-40a5-a364-2af2d3908d4b",
+            "4ecaa72d-b1b4-4eff-9546-a69efb7ad2cf",
+            "eca00351-c945-4d21-b07a-ac0dc8078ba8",
+            "775b0479-6601-40a1-a7b2-8d9e9484a982"
+          ],
+          "define": {
+            "aea3257c-0f23-4349-8d1b-4fe00827c831": {
+              "name": "海康软触发拍一张",
+              "driver": "ES Device Acquire",
+              "version": 1,
+              "enabled": true,
+              "breakpoint": false,
+              "comment": "",
+              "parameters": {
+                "value": {
+                  "Device": "15295b973fe340a8bdc0195474d73cf6",
+                  "IM Out": 0
+                },
+                "bind": {}
+              }
+            },
+            "f03dad5b-b692-45f9-b43e-9946859cb367": {
+              "name": "取得本次新图像",
+              "driver": "If",
+              "version": 1,
+              "enabled": true,
+              "breakpoint": false,
+              "comment": "",
+              "parameters": {
+                "value": {
+                  "_input_list": [
+                    "condition0"
+                  ],
+                  "condition0": {
+                    "Enable": true,
+                    "Type": "Bool",
+                    "Bool Value": false,
+                    "Bool Compare": "Equal",
+                    "Bool Compare Value": true,
+                    "Invert": false
+                  },
+                  "Relationship of Conditions": "And",
+                  "Invert": false
+                },
+                "bind": {
+                  "condition0": {
+                    "Bool Value": {
+                      "_binded": true,
+                      "_target": {
+                        "_uuid": "aea3257c-0f23-4349-8d1b-4fe00827c831",
+                        "_variable": [
+                          {
+                            "_name": "Result"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "69908b31-7423-4cfd-8914-c8b00029aeb2": {
+              "enabled": true,
+              "parameters": {
+                "bind": {
+                  "Region": {
+                    "_binded": false,
+                    "rect2d": {
+                      "Center": {
+                        "X": {
+                          "_binded": false
+                        },
+                        "Y": {
+                          "_binded": false
+                        }
+                      },
+                      "Size": {
+                        "Width": {
+                          "_binded": false
+                        },
+                        "Height": {
+                          "_binded": false
+                        }
+                      },
+                      "Rotation": {
+                        "_binded": false
+                      }
+                    },
+                    "polygon2d": {
+                      "Points": {
+                        "_binded": false
+                      }
+                    }
+                  },
+                  "Points Information": {
+                    "_binded": false,
+                    "Base Point": {
+                      "_binded": false,
+                      "Point": {
+                        "X": {
+                          "_binded": false
+                        },
+                        "Y": {
+                          "_binded": false
+                        }
+                      },
+                      "Angle": {
+                        "_binded": false
+                      },
+                      "ScaleX": {
+                        "_binded": false
+                      },
+                      "ScaleY": {
+                        "_binded": false
+                      }
+                    },
+                    "Run Point": {
+                      "_binded": false,
+                      "Point": {
+                        "X": {
+                          "_binded": false
+                        },
+                        "Y": {
+                          "_binded": false
+                        }
+                      },
+                      "Angle": {
+                        "_binded": false
+                      },
+                      "ScaleX": {
+                        "_binded": false
+                      },
+                      "ScaleY": {
+                        "_binded": false
+                      }
+                    }
+                  },
+                  "Min Unit Width": {
+                    "_binded": false
+                  },
+                  "Erode Num": {
+                    "_binded": false
+                  },
+                  "Time Out": {
+                    "_binded": false
+                  },
+                  "Text Display Attribute": {
+                    "Font Size": {
+                      "_binded": false
+                    }
+                  },
+                  "Result Area Attribute": {
+                    "Thickness": {
+                      "_binded": false
+                    }
+                  },
+                  "Detection Area Attribute": {
+                    "Thickness": {
+                      "_binded": false
+                    }
+                  },
+                  "Base Point Display": {
+                    "Thickness": {
+                      "_binded": false
+                    }
+                  },
+                  "Running Point Display": {
+                    "Thickness": {
+                      "_binded": false
+                    }
+                  }
+                },
+                "value": {
+                  "IM In": 0,
+                  "ROI Region Type": "Graphic type",
+                  "Use Region": false,
+                  "Region": {
+                    "Type": "rect2d",
+                    "rect2d": {
+                      "Center": {
+                        "X": 10,
+                        "Y": 10
+                      },
+                      "Size": {
+                        "Width": 0,
+                        "Height": 0
+                      },
+                      "Rotation": 0
+                    },
+                    "polygon2d": {
+                      "Points": [
+                        {
+                          "X": 0,
+                          "Y": 0
+                        }
+                      ]
+                    },
+                    "circle2d": {
+                      "Center": {
+                        "X": 10,
+                        "Y": 10
+                      },
+                      "Radius": 0
+                    },
+                    "ring2d": {
+                      "Center": {
+                        "X": 10,
+                        "Y": 10
+                      },
+                      "Inner Radius": 0,
+                      "Outer Radius": 0
+                    },
+                    "sector2d": {
+                      "Center": {
+                        "X": 10,
+                        "Y": 10
+                      },
+                      "Inner Radius": 0,
+                      "Outer Radius": 0,
+                      "Start Angle": 0,
+                      "Angle Range": 90
+                    },
+                    "ellipse2d": {
+                      "Center": {
+                        "X": 10,
+                        "Y": 10
+                      },
+                      "Long Axis": 0,
+                      "Short Axis": 0,
+                      "Rotation": 0
+                    }
+                  },
+                  "Position Fix": false,
+                  "Points Information": {
+                    "Base Point": {
+                      "Point": {
+                        "X": 0,
+                        "Y": 0
+                      },
+                      "Angle": 0,
+                      "ScaleX": 1,
+                      "ScaleY": 1
+                    },
+                    "Run Point": {
+                      "Point": {
+                        "X": 0,
+                        "Y": 0
+                      },
+                      "Angle": 0,
+                      "ScaleX": 1,
+                      "ScaleY": 1
+                    }
+                  },
+                  "Mask Im In": 3,
+                  "Decode Type": "QRCode",
+                  "Min Unit Width": -1,
+                  "Code Shape": "Square",
+                  "DM Square Module Index": "IndexDmAuto",
+                  "DM Rect Module Index": "IndexDmRectAuto",
+                  "QR Module Index": "IndexQrAuto",
+                  "Dot Matrix Type": "Normal Image",
+                  "Kernel Size": "D3",
+                  "Erode Num": 0,
+                  "Code Polar": "Dark On Light",
+                  "Time Out": 300,
+                  "Print Quality Type": "Empty",
+                  "Text Display": true,
+                  "Text Display Attribute": {
+                    "OK Color": "#66FF00",
+                    "NG Color": "#FF0000",
+                    "Font Size": 24
+                  },
+                  "Result Area": true,
+                  "Result Area Attribute": {
+                    "OK Color": "#66FF00",
+                    "NG Color": "#FF0000",
+                    "Thickness": 1
+                  },
+                  "Detection Area": false,
+                  "Detection Area Attribute": {
+                    "OK Color": "#0000FF",
+                    "NG Color": "#FF0000",
+                    "Thickness": 1
+                  },
+                  "Base Point": false,
+                  "Base Point Display": {
+                    "OK Color": "#00FF00",
+                    "NG Color": "#FF0000",
+                    "Thickness": 1
+                  },
+                  "Running Point": false,
+                  "Running Point Display": {
+                    "OK Color": "#00FF00",
+                    "NG Color": "#FF0000",
+                    "Thickness": 1
+                  },
+                  "Code Number": 1
+                }
+              },
+              "name": "识别本次图像的二维码",
+              "version": 1,
+              "driver": "Basic 2D Code Reader"
+            },
+            "85bbcc3b-a226-40a5-a364-2af2d3908d4b": {
+              "name": "识别成功才发送码文",
+              "driver": "If",
+              "version": 1,
+              "enabled": true,
+              "breakpoint": false,
+              "comment": "",
+              "parameters": {
+                "value": {
+                  "_input_list": [
+                    "condition0"
+                  ],
+                  "condition0": {
+                    "Enable": true,
+                    "Type": "Bool",
+                    "Bool Value": false,
+                    "Bool Compare": "Equal",
+                    "Bool Compare Value": true,
+                    "Invert": false
+                  },
+                  "Relationship of Conditions": "And",
+                  "Invert": false
+                },
+                "bind": {
+                  "condition0": {
+                    "Bool Value": {
+                      "_binded": true,
+                      "_target": {
+                        "_uuid": "69908b31-7423-4cfd-8914-c8b00029aeb2",
+                        "_variable": [
+                          {
+                            "_name": "Result"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "4ecaa72d-b1b4-4eff-9546-a69efb7ad2cf": {
+              "name": "TCP 发送本次二维码",
+              "driver": "SendString",
+              "version": 1,
+              "enabled": true,
+              "breakpoint": false,
+              "comment": "",
+              "parameters": {
+                "value": {
+                  "Device": "1296ac241dd343148658b6d1fe668350",
+                  "Content": "",
+                  "Literal CRLF Line": true
+                },
+                "bind": {
+                  "Content": {
+                    "_binded": true,
+                    "_target": {
+                      "_uuid": "69908b31-7423-4cfd-8914-c8b00029aeb2",
+                      "_variable": [
+                        {
+                          "_name": "Text"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "eca00351-c945-4d21-b07a-ac0dc8078ba8": {
+              "name": "结束码文发送判断",
+              "driver": "End If",
+              "version": 1,
+              "enabled": true,
+              "breakpoint": false,
+              "comment": "",
+              "parameters": {
+                "value": {},
+                "bind": {}
+              }
+            },
+            "775b0479-6601-40a1-a7b2-8d9e9484a982": {
+              "name": "结束本次读码",
+              "driver": "End If",
+              "version": 1,
+              "enabled": true,
+              "breakpoint": false,
+              "comment": "",
+              "parameters": {
+                "value": {},
+                "bind": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "variables": [],
+    "recipe": [],
+    "es_devices": "[{\"Id\":\"df93859e02de4b5a8566d657bcb6c2ba\",\"Name\":\"Modbus TCP 拍照触发服务器\",\"Category\":\"Modbus\",\"Protocol\":\"Modbus TCP 服务器\",\"Enabled\":true,\"Host\":\"0.0.0.0\",\"Port\":502,\"TriggerCycleByTcp\":false,\"TriggerCycleByModbus\":true,\"CaptureCommand\":\"1\",\"PauseCommand\":\"0\",\"CameraIndex\":0,\"SerialNumber\":\"\",\"TriggerMode\":\"连续\",\"TriggerSource\":\"Line0\",\"ExposureUs\":0.0,\"SsznSdkPath\":\"\",\"SsznDeviceId\":0,\"SsznHead\":0,\"SsznYPitchMm\":0.02,\"SsznBatchTimeoutMs\":10000,\"SsznMaxPoints\":16000000,\"SsznOriginX\":0.0,\"SsznOriginY\":0.0,\"SsznUseEncoder\":false,\"SsznEncoderMmPerPulse\":0.0,\"TriggerSelector\":\"FrameStart\",\"TriggerActivation\":\"RisingEdge\",\"Address\":\"D0\",\"File\":\"\",\"ImageSlot\":0,\"TimeoutMs\":3000,\"Gain\":null,\"UnitId\":1,\"Register\":100,\"RegisterCount\":1,\"ComPort\":\"COM1\",\"BaudRate\":115200,\"DataBits\":8,\"Parity\":\"n\",\"StopBits\":1,\"Terminator\":\"\\\\n\",\"AssemblyPath\":\"\",\"TypeName\":\"\",\"OptionsJson\":\"{}\",\"NativeDriver\":\"\",\"NativeParametersJson\":\"{}\",\"InspectionDeadlineMs\":500,\"ReplyDeadlineMs\":680},{\"Id\":\"15295b973fe340a8bdc0195474d73cf6\",\"Name\":\"海康软触发相机\",\"Category\":\"相机\",\"Protocol\":\"海康 MVS\",\"Enabled\":true,\"Host\":\"127.0.0.1\",\"Port\":5000,\"TriggerCycleByTcp\":false,\"TriggerCycleByModbus\":false,\"CaptureCommand\":\"1\",\"PauseCommand\":\"0\",\"CameraIndex\":0,\"SerialNumber\":\"\",\"TriggerMode\":\"软触发\",\"TriggerSource\":\"Line0\",\"ExposureUs\":0.0,\"SsznSdkPath\":\"\",\"SsznDeviceId\":0,\"SsznHead\":0,\"SsznYPitchMm\":0.02,\"SsznBatchTimeoutMs\":10000,\"SsznMaxPoints\":16000000,\"SsznOriginX\":0.0,\"SsznOriginY\":0.0,\"SsznUseEncoder\":false,\"SsznEncoderMmPerPulse\":0.0,\"TriggerSelector\":\"FrameStart\",\"TriggerActivation\":\"RisingEdge\",\"Address\":\"D0\",\"File\":\"\",\"ImageSlot\":0,\"TimeoutMs\":5000,\"Gain\":null,\"UnitId\":1,\"Register\":0,\"RegisterCount\":1,\"ComPort\":\"COM1\",\"BaudRate\":115200,\"DataBits\":8,\"Parity\":\"n\",\"StopBits\":1,\"Terminator\":\"\\\\n\",\"AssemblyPath\":\"\",\"TypeName\":\"\",\"OptionsJson\":\"{}\",\"NativeDriver\":\"\",\"NativeParametersJson\":\"{}\",\"CaptureBudgetMs\":400},{\"Id\":\"1296ac241dd343148658b6d1fe668350\",\"Name\":\"二维码 TCP 接收端\",\"Category\":\"通信\",\"Protocol\":\"TCP 客户端\",\"Enabled\":true,\"Host\":\"127.0.0.1\",\"Port\":6000,\"TimeoutMs\":200,\"Terminator\":\"\\\\r\\\\n\"}]"
+  },
+  "project_version": 2
+}

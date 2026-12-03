@@ -1,0 +1,86 @@
+project_version: 2
+created_version: v4.5.1
+modified_version: v4.5.1
+layout:
+  - {IM: 0, zIndex: 9, width: 100, height: 100, left: 0, top: 0}
+devices:
+  order: [c9fa30ee-91fe-49f4-b902-6311e1241fb3, a64656cb-a415-4c84-83c0-8cecbe87bcc0]
+  define:
+    c9fa30ee-91fe-49f4-b902-6311e1241fb3:
+      driver: ModbusTcpServer
+      version: 1
+      enabled: true
+      name: 本机模拟从站
+      parameters:
+        value: {Host Address: 127.0.0.1, Host Port: 37124}
+    a64656cb-a415-4c84-83c0-8cecbe87bcc0:
+      driver: ModbusTcpClient
+      version: 1
+      enabled: true
+      name: 本机寄存器
+      parameters:
+        value: {Remote Host Address: 127.0.0.1, Remote Host Port: 37124}
+programs:
+  default: main
+  variables: []
+  recipe: []
+  define:
+    main:
+      operations:
+        order: [6f6308fb-411c-47be-b6bb-177ff2922928, 1d86986a-f028-45c8-8dea-807776d6ea55]
+        define:
+          6f6308fb-411c-47be-b6bb-177ff2922928:
+            driver: ModbusReadRegister
+            version: 1
+            enabled: true
+            name: 接收流程编号
+            parameters:
+              value: {Device: 本机寄存器, Slave Address: 1, Address: 0, Number: 1, Format: Unsigned, Type: Holding Register}
+          1d86986a-f028-45c8-8dea-807776d6ea55:
+            driver: Call
+            version: 2
+            enabled: true
+            name: 按收到的编号调用
+            parameters:
+              value: {Target: '', Show Overlays: true}
+              bind:
+                Target:
+                  _binded: true
+                  _global: false
+                  _target:
+                    _uuid: 6f6308fb-411c-47be-b6bb-177ff2922928
+                    _variable: [{_array: true, _index: 0, _name: Values}]
+    '1':
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f341]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f341:
+            driver: ModbusWriteRegister
+            version: 1
+            enabled: true
+            name: 流程1回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: 本机寄存器, Slave Address: 1, Address: 1, Format: Unsigned, Type: Holding Register, _input_list: [input0], input0: {Int Value: 1}}
+    '2':
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f342]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f342:
+            driver: ModbusWriteRegister
+            version: 1
+            enabled: true
+            name: 流程2回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: 本机寄存器, Slave Address: 1, Address: 1, Format: Unsigned, Type: Holding Register, _input_list: [input0], input0: {Int Value: 2}}
+    '3':
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f343]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f343:
+            driver: ModbusWriteRegister
+            version: 1
+            enabled: true
+            name: 流程3回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: 本机寄存器, Slave Address: 1, Address: 1, Format: Unsigned, Type: Holding Register, _input_list: [input0], input0: {Int Value: 3}}
+

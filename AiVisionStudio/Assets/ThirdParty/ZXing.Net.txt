@@ -1,0 +1,9 @@
+ZXing.Net 0.16.11
+Copyright ZXing.Net contributors and ZXing authors.
+License: Apache License, Version 2.0.
+Project: https://github.com/micjahn/ZXing.Net
+Package: https://www.nuget.org/packages/ZXing.Net/0.16.11
+License text: https://www.apache.org/licenses/LICENSE-2.0
+The complete license is included alongside this notice as Apache-2.0.txt.
+
+Used for CPU barcode and QR/Data Matrix decoding. This integration does not implement ISO print-quality grading or every vendor-specific symbology exposed by imported projects.

@@ -1,0 +1,26 @@
+{
+  "recipe": [
+    {
+      "name": "\u9ED8\u8BA4\u68C0\u6D4B",
+      "threshold": 127,
+      "enabled": true
+    }
+  ],
+  "_es_schema": [
+    {
+      "name": "name",
+      "type": "string",
+      "default": "\u9ED8\u8BA4\u68C0\u6D4B"
+    },
+    {
+      "name": "threshold",
+      "type": "float",
+      "default": "127"
+    },
+    {
+      "name": "enabled",
+      "type": "bool",
+      "default": "true"
+    }
+  ]
+}

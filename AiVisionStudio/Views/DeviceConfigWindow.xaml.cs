@@ -1,0 +1,635 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using AiVisionStudio.Services;
+using AiVisionStudio.Views;
+
+/// <summary>
+/// 编辑当前工程的设备副本，并负责连接测试、采集和停止操作。
+/// 布局与绑定定义在 XAML；应用配置后才会修改工程设备定义。
+/// </summary>
+public sealed partial class DeviceConfigWindow : Window
+{
+    public sealed record CatalogEntry(string Category, string Protocol)
+    {
+        public bool IsExpanded => false;
+    }
+    public sealed record CatalogGroup(string Name, bool IsExpanded, IReadOnlyList<CatalogEntry> Entries);
+
+    public ObservableCollection<DeviceProfile> Devices { get; } = new();
+    public IReadOnlyList<CatalogGroup> CatalogGroups { get; }
+    public IReadOnlyList<string> TriggerModes { get; } = ["连续", "软触发", "硬触发"];
+    public IReadOnlyList<string> TriggerSources { get; } = ["Line0", "Line1", "Line2", "Line3", "EncoderModuleOut"];
+    public IReadOnlyList<string> TriggerSelectors { get; } = ["FrameStart", "FrameBurstStart", "LineStart"];
+    public IReadOnlyList<string> TriggerActivations { get; } = ["RisingEdge", "FallingEdge"];
+    public IReadOnlyList<string> ParityModes { get; } = ["n", "e", "o", "m", "s"];
+
+    private readonly MainViewModel _vm;
+    private readonly object _root;
+    private readonly DispatcherTimer _listenerTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+    private IReadOnlyList<HikCameraInfo> _discoveredCameras = Array.Empty<HikCameraInfo>();
+    private Task<IReadOnlyList<HikCameraInfo>> _cameraSearch;
+    private bool _updatingCameraChoices;
+    private CancellationTokenSource _cancel;
+    private bool _busy;
+    private bool _closeAfter;
+    private bool _closed;
+    private enum OperationScope { Device, EditorOnly, CameraParameters }
+
+    /// <summary>载入设备草稿；记录工程身份以阻止跨工程应用旧窗口的配置。</summary>
+    public DeviceConfigWindow(MainViewModel vm)
+    {
+        _vm = vm ?? throw new ArgumentNullException(nameof(vm));
+        _root = vm.SelectedProgram?.Root;
+        CatalogGroups = CreateCatalog();
+        foreach (var device in vm.ReadDevices())
+            Devices.Add(device.Copy());
+
+        InitializeComponent();
+        WindowScreenBehavior.Attach(this);
+        DataContext = this;
+        _listenerTimer.Tick += (_, _) => RefreshListenerStatus();
+        IsVisibleChanged += (_, _) => RefreshSections();
+        RefreshSections();
+
+        if (Devices.Count > 0)
+            _list.SelectedIndex = 0;
+        else
+            _status.Text = "新增相机、PLC 或通信设备，应用后保存到当前工程。";
+    }
+
+    /// <summary>提供目录数据；节点模板和新增按钮由 XAML 呈现。</summary>
+    private static IReadOnlyList<CatalogGroup> CreateCatalog()
+    {
+        static CatalogGroup Group(string name, params string[] protocols) =>
+            new(name, name is "相机" or "通信", protocols.Select(p => new CatalogEntry(name, p)).ToArray());
+
+        return
+        [
+            Group("通信", "串口", "TCP 客户端", "TCP 服务器", "UDP"),
+            Group("I/O", "虚拟 I/O"),
+            Group("Modbus", "Modbus RTU 主站", "Modbus RTU 从站", "Modbus TCP", "Modbus TCP 服务器"),
+            Group("PLC", PlcSdkBridge.ProtocolTypes.Keys.ToArray()),
+            Group("相机", "海康 MVS", "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "SDK 适配器")
+        ];
+    }
+
+    /// <summary>生成不重名的设备，并选择新建草稿供用户继续填写。</summary>
+    private void AddDevice(string category = "相机", string protocol = "图像文件", string prefix = "设备")
+    {
+        Ready();
+        var number = 1;
+        while (Devices.Any(d => d.Name == prefix + number))
+            number++;
+
+        var profile = new DeviceProfile
+        {
+            Name = prefix + number,
+            Category = category,
+            Protocol = protocol,
+            TriggerMode = protocol == "深视3D" ? "软触发" : "连续",
+            Host = protocol == "深视3D" ? "" : protocol.Contains("服务器") ? "0.0.0.0" : "127.0.0.1",
+            Port = protocol.Contains("Modbus") ? 502 : 5000
+        };
+        Devices.Add(profile);
+        _list.SelectedItem = profile;
+    }
+
+    /// <summary>新增尚未指定实际输入的通用设备草稿。</summary>
+    private void OnAddDevice(object sender, RoutedEventArgs e) => Guard(() => AddDevice());
+
+    /// <summary>使用目录行的协议与分类预填新增设备。</summary>
+    private void OnAddProtocolDevice(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CatalogEntry entry })
+            Guard(() => AddDevice(entry.Category, entry.Protocol, entry.Protocol));
+    }
+
+    /// <summary>从草稿移除设备；应用时由服务检查算子引用。</summary>
+    private void OnDeleteDevice(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        Ready();
+        if (_list.SelectedItem is DeviceProfile profile)
+            Devices.Remove(profile);
+    });
+
+    /// <summary>接受当前草稿，但不隐式写入工程文件。</summary>
+    private void OnApply(object sender, RoutedEventArgs e) => Guard(Apply);
+
+    /// <summary>两个保存入口都将窗口内的设备草稿写入当前工程文件。</summary>
+    private void OnSaveProject(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        Apply();
+        _status.Text = _vm.TrySave()
+            ? $"设备参数已保存到 {_vm.ProjectPath}"
+            : $"设备参数未写入工程文件。{_vm.Status}";
+    });
+
+    /// <summary>应用草稿后向当前程序插入与设备协议对应的采集或通信算子。</summary>
+    private void OnAddOperation(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        Apply();
+        var device = _list.SelectedItem as DeviceProfile ?? throw new ArgumentException("请选择设备");
+        _vm.AddDeviceOperation(device);
+        _status.Text = _vm.Status;
+    });
+
+    /// <summary>选择设备时切换编辑上下文，不把旧控件值写入新设备。</summary>
+    private void OnDeviceSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (_editor == null)
+            return;
+
+        if (_editor.DataContext is DeviceProfile current && Devices.Contains(current))
+        {
+            if (ReferenceEquals(current, _list.SelectedItem)) return;
+            if (!CommitEditorFields(_editor))
+            {
+                // 换绑会清掉转换错误，并让后续保存写入上一次合法的数值。
+                _list.SelectedItem = current;
+                _status.Text = "请先修正当前设备中的无效参数，再切换设备。";
+                return;
+            }
+        }
+
+        _ssznControllers.ItemsSource = null;
+        _modbusResponse.Clear();
+        _modbusRequest.Text = "03 00 00 00 01";
+        _editor.DataContext = _list.SelectedItem;
+        _details.Visibility = _list.SelectedItem == null ? Visibility.Collapsed : Visibility.Visible;
+        _empty.Visibility = _list.SelectedItem == null ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSections();
+    }
+
+    /// <summary>等待协议绑定更新后显示适用字段。</summary>
+    private void OnProtocolChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // 绑定回写早于下一 Dispatcher 轮；此时再显示对应协议的参数区。
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!_closed)
+                RefreshSections();
+        });
+    }
+
+    /// <summary>按协议切换静态表单，不重建控件，保留输入绑定及验证状态。</summary>
+    private void RefreshSections()
+    {
+        if (FilesSection == null)
+            return;
+
+        var protocol = (_list.SelectedItem as DeviceProfile)?.Protocol ?? "";
+        var sszn = protocol == "深视3D";
+        var plc = PlcSdkBridge.ProtocolTypes.ContainsKey(protocol);
+        static void Show(FrameworkElement section, bool visible) =>
+            section.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+        Show(FilesSection, protocol is "图像文件" or "点云 PCD");
+        Show(CaptureBudgetSection, (_list.SelectedItem as DeviceProfile)?.SupportsCaptureBudget == true);
+        Show(UsbSection, protocol == "USB / DirectShow");
+        Show(HikSection, protocol == "海康 MVS");
+        Show(SsznSection, sszn);
+        RefreshSsznParameterRows();
+        _connect.Content = sszn ? "测试连接" : "连接 / 启动";
+        _connect.ToolTip = sszn ? "连接控制器后立即断开。使用“采集到 IM”读取一批点云。" :
+            protocol == "海康 MVS" ? "打开相机并保持连接。点击“采集到 IM”或运行流程时取图。" : null;
+        Show(_disconnect, !sszn);
+        Show(CaptureSignalSection, protocol == "TCP 服务器");
+        Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
+        Show(ShotDeadlineSection, protocol is "TCP 服务器" or "Modbus TCP 服务器");
+        Show(NetworkSection, plc || protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "Modbus TCP" or "Modbus TCP 服务器");
+        Show(RegistersSection, plc || protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站" or "虚拟 I/O");
+        Show(SerialSection, protocol is "串口" or "Modbus RTU 主站" or "Modbus RTU 从站");
+        Show(PlcSdkSection, plc);
+        Show(AdapterSection, protocol == "SDK 适配器");
+        Show(ModbusExchangeSection, protocol == "Modbus TCP");
+        Show(ExchangeSection, protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "串口");
+        RefreshListenerStatus();
+        if (protocol == "海康 MVS")
+        {
+            RefreshCameraChoices();
+            if (IsVisible && !_closed && _cameraSearch == null)
+                _ = SearchCamerasAsync(explicitSearch: false, CancellationToken.None);
+        }
+    }
+
+    private void RefreshListenerStatus()
+    {
+        var device = _list.SelectedItem as DeviceProfile;
+        bool server = device?.Protocol is "TCP 服务器" or "Modbus TCP 服务器";
+        bool camera = device?.Protocol == "海康 MVS";
+        bool modbusClient = device?.Protocol == "Modbus TCP";
+        bool showStatus = server || camera || modbusClient;
+        ListenerStatusRow.Visibility = showStatus ? Visibility.Visible : Visibility.Collapsed;
+        _listenerTimer.IsEnabled = showStatus && IsVisible && !_closed;
+        if (!showStatus) return;
+        if (!ReferenceEquals(_root, _vm.SelectedProgram?.Root))
+        {
+            ListenerStatusText.Text = "工程已切换，请重新打开设备配置";
+            return;
+        }
+
+        if (camera)
+        {
+            ListenerStatusText.Text = _vm.DeviceRuntime.IsHikCameraConnected(device) ? "相机已连接" : "相机未连接";
+            return;
+        }
+        if (modbusClient)
+        {
+            var local = _vm.DeviceRuntime.GetModbusClientEndpoint(device);
+            ListenerStatusText.Text = local == null ? "未连接" : $"已连接 · 本机 {local} → {device.Host}:{device.Port}";
+            return;
+        }
+        var listener = _vm.DeviceRuntime.GetListenerStatus(device.Id);
+        ListenerStatusText.Text = listener == null ? "未监听" : $"监听中 · {listener.Endpoint} · 已连接客户端 {listener.ClientCount} 个";
+    }
+
+    /// <summary>为文件采集设备选择本地图像或点云。</summary>
+    private void OnBrowseFile(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "图像或点云|*.png;*.jpg;*.bmp;*.tif;*.tiff;*.pcd|所有文件|*.*"
+        };
+        if (dialog.ShowDialog(this) != true || _list.SelectedItem is not DeviceProfile profile)
+            return;
+
+        profile.File = dialog.FileName;
+        RefreshEditor(profile);
+    }
+
+    /// <summary>序列号、路径等非通知属性发生外部修改时，重新读取一次草稿绑定。</summary>
+    private void RefreshEditor(DeviceProfile profile)
+    {
+        _editor.DataContext = null;
+        _editor.DataContext = profile;
+        RefreshSsznParameterRows();
+    }
+
+    /// <summary>海康保持连接，深视执行连接测试；采集按钮负责取图。</summary>
+    private void OnConnect(object sender, RoutedEventArgs e)
+    {
+        var protocol = (_list.SelectedItem as DeviceProfile)?.Protocol;
+        Start(async (profile, token) =>
+        {
+            string status;
+            if (profile.Protocol == "海康 MVS")
+            {
+                await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning, testConnection: true);
+                status = _vm.Status;
+            }
+            else if (profile.Protocol == "Modbus TCP")
+            {
+                await DeviceService.ConnectModbusTcpAsync(profile, _vm.DeviceRuntime, token);
+                status = $"Modbus TCP 已连接 {profile.Host}:{profile.Port}，站号 {profile.UnitId}。读写和发送共用此连接";
+            }
+            else
+                status = await DeviceService.TestAsync(profile, DirectoryPath(), token, _vm.DeviceRuntime, ShowCameraWarning);
+            if (!token.IsCancellationRequested)
+                _status.Text = $"{status}。如需保留修改的参数，请点击下方的“保存参数”。";
+        }, protocol == "深视3D" ? "测试控制器连接" : "连接 / 启动", capture: protocol is not ("深视3D" or "海康 MVS" or "Modbus TCP"));
+    }
+
+    /// <summary>关闭设备运行时持有的协议连接。</summary>
+    private void OnDisconnect(object sender, RoutedEventArgs e)
+    {
+        if (_list.SelectedItem == null) return;
+        StartCore(async (profile, _) =>
+        {
+            await _vm.DisconnectDeviceAsync(profile);
+            _status.Text = "设备已断开";
+        }, "断开设备", capture: false, scope: OperationScope.EditorOnly);
+    }
+
+    /// <summary>采集一帧并发布到设备配置的图像槽位。</summary>
+    private void OnAcquire(object sender, RoutedEventArgs e) =>
+        Start(async (profile, token) =>
+        {
+            await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning);
+            if (!token.IsCancellationRequested)
+                _status.Text = _vm.Status;
+        }, "采集", capture: true);
+
+    private void ShowCameraWarning(string message)
+    {
+        if (!_closeAfter && IsVisible)
+            MessageBox.Show(this, message, "相机配置提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    /// <summary>在后台枚举 SDK 可见相机，停止后忽略迟到的枚举结果。</summary>
+    private void OnEnumerateCameras(object sender, RoutedEventArgs e) =>
+        Start((_, token) => SearchCamerasAsync(explicitSearch: true, token), "搜索海康相机");
+
+    private async Task SearchCamerasAsync(bool explicitSearch, CancellationToken token)
+    {
+        if (_cameraSearch == null || _cameraSearch.IsCompleted)
+            _cameraSearch = Task.Run(HikMvsService.Enumerate);
+        try
+        {
+            var search = _cameraSearch;
+            var cameras = await search;
+            if (_closed || token.IsCancellationRequested || search != _cameraSearch) return;
+            _discoveredCameras = cameras;
+            RefreshCameraChoices();
+            if (explicitSearch) _status.Text = $"海康 MVS：发现 {cameras.Count} 台相机";
+        }
+        catch (Exception error) when (!explicitSearch)
+        {
+            if (!_closed && !_busy && _list.SelectedItem is DeviceProfile { Protocol: "海康 MVS" })
+                _status.Text = $"相机搜索失败：{error.GetBaseException().Message}";
+        }
+    }
+
+    private void OnCameraSerialEdited(object sender, KeyboardFocusChangedEventArgs e) => RefreshCameraChoices();
+
+    private void RefreshCameraChoices()
+    {
+        if (_list.SelectedItem is not DeviceProfile { Protocol: "海康 MVS" } profile) return;
+        var choices = _discoveredCameras;
+        var selected = string.IsNullOrWhiteSpace(profile.SerialNumber) ? null :
+            choices.FirstOrDefault(camera => camera.Serial == profile.SerialNumber);
+        if (selected == null && !string.IsNullOrWhiteSpace(profile.SerialNumber))
+        {
+            selected = new HikCameraInfo(profile.SerialNumber, $"已配置 · {profile.SerialNumber}", "");
+            choices = [selected, .. choices];
+        }
+        _updatingCameraChoices = true;
+        try
+        {
+            _cameras.ItemsSource = choices;
+            _cameras.SelectedItem = selected;
+        }
+        finally { _updatingCameraChoices = false; }
+    }
+
+    /// <summary>将枚举结果的稳定序列号填入当前设备草稿。</summary>
+    private void OnCameraSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (_busy || _updatingCameraChoices || _cameras.SelectedItem is not HikCameraInfo camera ||
+            _list.SelectedItem is not DeviceProfile { Protocol: "海康 MVS" } profile)
+            return;
+
+        profile.SerialNumber = camera.Serial;
+        _cameraSerial.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+        _status.Text = $"{camera.Model} / {camera.Serial} / {camera.Address}";
+    }
+
+    /// <summary>使用当前 SDK 路径搜索深视控制器；地址未填写时也允许发现设备。</summary>
+    private void OnSearchSszn(object sender, RoutedEventArgs e) =>
+        StartCore(async (profile, token) =>
+        {
+            var addresses = await Sszn3DService.SearchAsync(profile.SsznSdkPath, DirectoryPath(), 2000, token);
+            if (token.IsCancellationRequested)
+                return;
+            _ssznControllers.ItemsSource = addresses;
+            _status.Text = addresses.Count == 0
+                ? "未发现深视控制器。请核对网线、控制器供电和电脑网卡的 IPv4 网段，也可手动填写控制器地址测试连接。"
+                : $"深视3D：发现 {addresses.Count} 台控制器，选择地址后可测试连接。";
+        }, "搜索深视控制器", capture: false, OperationScope.EditorOnly);
+
+    /// <summary>将发现的控制器地址写入当前设备草稿，不自动连接或修改控制器设置。</summary>
+    private void OnSsznControllerSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (_busy || _ssznControllers.SelectedItem is not string address || _list.SelectedItem is not DeviceProfile profile)
+            return;
+        profile.Host = address;
+        RefreshEditor(profile);
+        _status.Text = "已选择深视控制器：" + address;
+    }
+
+    /// <summary>选择与当前进程架构一致的 SR7Link 原生 SDK，路径随工程保存。</summary>
+    private void OnBrowseSsznSdk(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "深视 SDK (SR7Link.dll)|SR7Link.dll|动态链接库|*.dll",
+            Title = "选择深视 SR7Link x64 SDK"
+        };
+        if (dialog.ShowDialog(this) != true || _list.SelectedItem is not DeviceProfile profile)
+            return;
+        profile.SsznSdkPath = dialog.FileName;
+        RefreshEditor(profile);
+    }
+
+    /// <summary>验证无符号寄存器值后发送一次写入请求。</summary>
+    private void OnWriteRegister(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        if (!ushort.TryParse(_registerValue.Text, out var value))
+            throw new ArgumentException("写入值须为 0..65535");
+
+        Start(async (profile, token) =>
+        {
+            await DeviceService.WriteRegisterAsync(profile, value, token, _vm.DeviceRuntime, DirectoryPath());
+            if (!token.IsCancellationRequested)
+                _status.Text = "寄存器写入已确认";
+        }, "写入寄存器");
+    });
+
+    /// <summary>读取配置范围的寄存器或虚拟点位。</summary>
+    private void OnReadRegisters(object sender, RoutedEventArgs e) =>
+        Start(async (profile, token) =>
+        {
+            var values = await DeviceService.ReadRegistersAsync(profile, token, _vm.DeviceRuntime, DirectoryPath());
+            if (!token.IsCancellationRequested)
+                _status.Text = string.Join(", ", values);
+        }, "读取寄存器");
+
+    /// <summary>在当前工程的设备会话上收发 Modbus PDU，并显示收到的原始响应。</summary>
+    private void OnModbusExchange(object sender, RoutedEventArgs e) =>
+        Start(async (profile, token) =>
+        {
+            _modbusResponse.Clear();
+            var pdu = ModbusPduText.Parse(_modbusRequest.Text);
+            var reply = await DeviceService.ExchangeModbusPduAsync(profile, pdu, token, _vm.DeviceRuntime);
+            if (token.IsCancellationRequested) return;
+            _modbusResponse.Text = ModbusPduText.Format(reply);
+            _status.Text = $"收到站号 {profile.UnitId} 的 Modbus TCP 回执，功能码 0x{reply[0]:X2}，{reply.Length} 字节。";
+        }, "发送 Modbus TCP 报文");
+
+    /// <summary>将用户输入按 UTF-8 发送，并显示设备实际响应。</summary>
+    private void OnExchange(object sender, RoutedEventArgs e) =>
+        Start(async (profile, token) =>
+        {
+            var request = _request.Text.Replace("\\r", "\r").Replace("\\n", "\n");
+            var response = await DeviceService.ExchangeAsync(profile, Encoding.UTF8.GetBytes(request), token, _vm.DeviceRuntime);
+            if (!token.IsCancellationRequested)
+            {
+                _response.Text = Encoding.UTF8.GetString(response);
+                _status.Text = $"收发完成：收到 {response.Length} 字节";
+            }
+        }, "收发测试");
+
+    /// <summary>发出停止请求；不在 UI 线程等待 SDK 返回或释放资源。</summary>
+    private void OnStop(object sender, RoutedEventArgs e) => RequestStop();
+
+    /// <summary>重复停止不会重复释放令牌，资源释放留给操作 finally 完成。</summary>
+    private void RequestStop()
+    {
+        if (!_busy || _cancel == null)
+            return;
+
+        _status.Text = "正在停止，等待设备释放…";
+        _stop.IsEnabled = false;
+        _cancel.Cancel();
+    }
+
+    /// <summary>相对文件和适配器路径以当前工程所在目录为基准。</summary>
+    private string DirectoryPath() => string.IsNullOrEmpty(_vm.ProjectPath)
+        ? AppContext.BaseDirectory
+        : Path.GetDirectoryName(Path.GetFullPath(_vm.ProjectPath))!;
+
+    /// <summary>在任何修改或设备操作前检查运行状态、工程身份和表单验证错误。</summary>
+    private void Ready(OperationScope scope = OperationScope.Device)
+    {
+        if (_busy)
+            throw new InvalidOperationException("请等待当前操作完成");
+        if (!_vm.CanEdit)
+            throw new InvalidOperationException("请先停止工程运行");
+        if (!ReferenceEquals(_root, _vm.SelectedProgram?.Root))
+            throw new InvalidOperationException("工程已切换，请关闭后重新打开设备配置");
+
+        if (scope == OperationScope.CameraParameters)
+        {
+            // 直接访问相机只依赖连接设置。防止数值框的转换错误让 SDK 收到上一次的设备号或头号。
+            if (Validation.GetHasError(_deviceTimeout) || Validation.GetHasError(_ssznDeviceId) || Validation.GetHasError(_ssznHead))
+                throw new ArgumentException("请修正连接超时、设备编号或传感器头的输入");
+        }
+        else if (!CommitEditorFields(_editor))
+            throw new ArgumentException("请修正参数中的无效输入");
+        Keyboard.ClearFocus();
+    }
+
+    /// <summary>按钮操作也提交仍在编辑的小数，保证保存及采集快照使用最后键入的值。</summary>
+    private static bool CommitEditorFields(DependencyObject value)
+    {
+        if (value is UIElement { Visibility: Visibility.Collapsed }) return true;
+        if (value is TextBox field && field.GetBindingExpression(TextBox.TextProperty) is
+            { IsDirty: true, ParentBinding.UpdateSourceTrigger: UpdateSourceTrigger.LostFocus } binding)
+            binding.UpdateSource();
+        if (Validation.GetHasError(value)) return false;
+
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(value); index++)
+        {
+            if (!CommitEditorFields(VisualTreeHelper.GetChild(value, index)))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>校验设备草稿后将其应用到工程；持久化仍由“保存工程”执行。</summary>
+    private void Apply()
+    {
+        Ready();
+        _vm.ApplyDevices(Devices);
+        _status.Text = _vm.Status;
+        RefreshListenerStatus();
+    }
+
+    /// <summary>将同步配置错误显示到窗口状态栏，避免事件异常穿透 UI 线程。</summary>
+    private void Guard(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception error)
+        {
+            _status.Text = error.Message;
+        }
+    }
+
+    /// <summary>锁定本次操作的配置快照，统一管理等待提示、停止、错误和窗口关闭。</summary>
+    private void Start(Func<DeviceProfile, CancellationToken, Task> action, string operation, bool capture = false)
+        => StartCore(action, operation, capture, OperationScope.Device);
+
+    /// <summary>锁定所选设备的快照，按操作范围验证输入，并等待 SDK 清理完毕后恢复编辑。</summary>
+    private async void StartCore(Func<DeviceProfile, CancellationToken, Task> action, string operation, bool capture, OperationScope scope)
+    {
+        if (_busy)
+        {
+            _status.Text = "请等待当前操作完成";
+            return;
+        }
+
+        CancellationTokenSource cancellation = null;
+        try
+        {
+            Ready(scope);
+            var profile = (_list.SelectedItem as DeviceProfile)?.Copy() ?? throw new ArgumentException("请选择设备");
+            if (scope == OperationScope.Device)
+                profile.Validate();
+            cancellation = _cancel = new CancellationTokenSource();
+            SetBusy(true);
+            _status.Text = capture && profile.Protocol == "海康 MVS" && profile.TriggerMode == "硬触发"
+                ? $"等待硬触发（{profile.TriggerSource} / {profile.TriggerActivation} / {profile.TriggerSelector}）；点击停止结束等待"
+                : capture && profile.Protocol == "深视3D" && profile.TriggerMode == "硬触发"
+                ? "等待深视控制器批次触发（外部 I/O）及扫描完成，点击停止结束等待"
+                : $"正在{operation}…";
+
+            await action(profile, cancellation.Token);
+            if (cancellation.IsCancellationRequested && scope != OperationScope.CameraParameters)
+                _status.Text = capture ? "采集已停止" : "操作已停止";
+        }
+        catch (OperationCanceledException) when (cancellation?.IsCancellationRequested == true)
+        {
+            // 用户停止属于正常结束，不显示错误，也不把取消误报为超时。
+            _status.Text = capture ? "采集已停止" : "操作已停止";
+        }
+        catch (OperationCanceledException)
+        {
+            _status.Text = "操作等待超时，请检查设备连接和超时设置";
+        }
+        catch (Exception error)
+        {
+            _status.Text = error.Message;
+        }
+        finally
+        {
+            SetBusy(false);
+            cancellation?.Dispose();
+            if (ReferenceEquals(_cancel, cancellation))
+                _cancel = null;
+            if (_closeAfter)
+                Close();
+        }
+    }
+
+    /// <summary>操作期间仅允许停止，防止输入、设备切换或另一次连接与当前 SDK 调用竞争。</summary>
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        _editor.IsEnabled = !busy;
+        _list.IsEnabled = !busy;
+        _catalog.IsEnabled = !busy;
+        _actions.IsEnabled = !busy;
+        _stop.IsEnabled = busy;
+        if (!busy) RefreshListenerStatus();
+    }
+
+    /// <summary>忙碌时先请求停止，待 SDK 释放资源后再关闭窗口。</summary>
+    private void OnWindowClosing(object sender, CancelEventArgs e)
+    {
+        if (!_busy)
+            return;
+
+        e.Cancel = true;
+        _closeAfter = true;
+        RequestStop();
+    }
+
+    /// <summary>窗口关闭后禁止排队的协议刷新继续访问控件。</summary>
+    private void OnWindowClosed(object sender, EventArgs e)
+    {
+        _closed = true;
+        _listenerTimer.Stop();
+        _cancel?.Dispose();
+        _cancel = null;
+    }
+}

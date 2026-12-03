@@ -1,0 +1,159 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+
+namespace AiVisionStudio.Services;
+
+public sealed record ProductionArchiveOptions(string RootDirectory, int RetentionDays = 10, int DayStartHour = 8,
+    int NightStartHour = 20, string RetentionMode = "Time", long MaxBytes = 10L * 1024 * 1024 * 1024);
+public sealed record ArchiveDefect(string Label, double Area);
+
+/// <summary>按生产日、班次、判定及缺陷类型归档；每次过站在最终目录原子发布一张 JPG。</summary>
+public static partial class ProductionArchive
+{
+    // Older archive groups and items use these markers. New groups consist only of directories and images.
+    private const string GroupMarker = ".esvision-group-v1";
+    private const string Manifest = ".esvision-item-v1";
+    private const string PendingPrefix = ".esvision-pending-";
+    private const string Signature = "ES-Vision-Studio/ProductionArchive/1";
+    private const string DateFormat = "yyyy-MM-dd";
+    private static readonly ConcurrentDictionary<string, Maintenance> Roots = new(StringComparer.OrdinalIgnoreCase);
+
+    public static string Save(ProductionArchiveOptions options, DateTimeOffset capturedAt,
+        string barcode, bool isOk, IReadOnlyList<ArchiveDefect> defects, string role, Action<string> writeFile,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(writeFile);
+        if (role is not ("原图.jpg" or "结果图.jpg")) throw new ArgumentException("请选择保存原图或渲染图", nameof(role));
+        var root = Validate(options);
+        token.ThrowIfCancellationRequested();
+        string label = isOk ? "OK" : "NG";
+        string day = ProductionDay(options, capturedAt).ToString(DateFormat, CultureInfo.InvariantCulture);
+        string shift = capturedAt.Hour >= options.DayStartHour && capturedAt.Hour < options.NightStartHour ? "白班" : "夜班";
+        string category = isOk ? null : SelectDefect(defects);
+        string stem = capturedAt.ToString("yyyyMMdd_HHmmssfff", CultureInfo.InvariantCulture) + "_" +
+            SafeSegment(barcode, "无条码") + "_" + label + "_" + Path.GetFileNameWithoutExtension(role);
+        var state = Roots.GetOrAdd(root, _ => new());
+        string folder, pending;
+        lock (state)
+        {
+            Directory.CreateDirectory(root);
+            RejectLink(root);
+            folder = EnsureGroup(root, day);
+            folder = EnsureGroup(folder, shift);
+            folder = EnsureGroup(folder, label);
+            if (category != null) folder = EnsureGroup(folder, category);
+            pending = Path.Combine(folder, PendingPrefix + Guid.NewGuid().ToString("N") + ".jpg");
+            // Reserve the staging path before maintenance or another process can consider its directory empty.
+            using var reservation = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            state.ActiveStages.Add(pending);
+        }
+
+        bool committed = false;
+        try
+        {
+            writeFile(pending);
+            token.ThrowIfCancellationRequested();
+            long bytes = new FileInfo(pending).Length;
+            if (bytes == 0) throw new IOException("归档没有生成有效的 JPG 文件");
+            if (options.RetentionMode == "Capacity" && bytes > options.MaxBytes)
+                throw new IOException($"本张 JPG 为 {bytes:N0} 字节，超过归档容量上限 {options.MaxBytes:N0} 字节，请提高容量上限。");
+            string final;
+            lock (state)
+            {
+                token.ThrowIfCancellationRequested();
+                final = Publish(pending, folder, stem);
+                committed = true;
+                ScheduleMaintenance(options, state, bytes, final);
+            }
+            return final;
+        }
+        finally
+        {
+            lock (state) state.ActiveStages.Remove(pending);
+            if (!committed)
+            {
+                try { File.Delete(pending); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { Trace.TraceWarning("归档暂存清理失败：" + ex.Message); }
+            }
+        }
+    }
+
+    private static string EnsureGroup(string parent, string name)
+    {
+        var folder = Path.Combine(parent, name);
+        Directory.CreateDirectory(folder);
+        RejectLink(folder);
+        return folder;
+    }
+
+    private static string Publish(string pending, string folder, string stem)
+    {
+        for (int number = 1; ; number++)
+        {
+            string name = number == 1 ? stem + ".jpg" : $"{stem}_{number.ToString(CultureInfo.InvariantCulture)}.jpg";
+            string final = Path.Combine(folder, name);
+            try
+            {
+                File.Move(pending, final, overwrite: false);
+                return final;
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 80 or 183 || File.Exists(final))
+            {
+                // Consecutive stations can share the same timestamp and barcode. Preserve both captures.
+            }
+        }
+    }
+
+    private static string SelectDefect(IReadOnlyList<ArchiveDefect> defects)
+    {
+        var largest = defects?.Where(d => d != null && !string.IsNullOrWhiteSpace(d.Label)
+                && double.IsFinite(d.Area) && d.Area >= 0)
+            .OrderByDescending(d => d.Area).ThenBy(d => d.Label, StringComparer.Ordinal).FirstOrDefault();
+        return SafeSegment(largest?.Label, "未分类");
+    }
+
+    private static string SafeSegment(string value, string fallback)
+    {
+        string text = string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+        var invalid = Path.GetInvalidFileNameChars();
+        text = new string(text.Take(60).Select(c => char.IsControl(c) || Array.IndexOf(invalid,c) >= 0 ? '_' : c).ToArray());
+        if (char.IsHighSurrogate(text[^1])) text = text[..^1];
+        text = text.TrimEnd(' ', '.');
+        if (text.Length == 0) return fallback;
+        string first = text.Split('.')[0].ToUpperInvariant();
+        bool reserved = first is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+            || first.Length == 4 && (first.StartsWith("COM", StringComparison.Ordinal) || first.StartsWith("LPT", StringComparison.Ordinal))
+                && "123456789¹²³".Contains(first[3]);
+        return reserved ? "_" + text : text;
+    }
+
+    private static bool SimpleName(string name) => !string.IsNullOrWhiteSpace(name) && name != "." && name != ".."
+        && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !name.EndsWith(' ') && !name.EndsWith('.');
+
+    private static DateOnly ProductionDay(ProductionArchiveOptions options, DateTimeOffset time)
+    {
+        var date = DateOnly.FromDateTime(time.DateTime);
+        return time.Hour < options.DayStartHour ? date.AddDays(-1) : date;
+    }
+
+    private static string Validate(ProductionArchiveOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrWhiteSpace(options.RootDirectory)) throw new ArgumentException("请设置生产归档目录");
+        if (options.RetentionMode is not ("Time" or "Capacity")) throw new ArgumentException("请选择按时间或按容量保留存图");
+        if (options.RetentionMode == "Time" && options.RetentionDays < 1) throw new ArgumentException("保留生产日数须至少为 1");
+        if (options.RetentionMode == "Capacity" && options.MaxBytes < 1) throw new ArgumentException("归档容量上限须大于 0");
+        if (options.DayStartHour < 0 || options.NightStartHour > 23 || options.DayStartHour >= options.NightStartHour)
+            throw new ArgumentException("白班和夜班开始小时须为 0 至 23，白班须早于夜班");
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.RootDirectory));
+    }
+
+    private static void RejectLink(string path)
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("归档目录含链接或联接点：" + path);
+    }
+}

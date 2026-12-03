@@ -1,0 +1,75 @@
+<UserControl x:Class="AiVisionStudio.Views.ImageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:AiVisionStudio.Views"
+             Background="{StaticResource Panel}" ClipToBounds="True">
+    <Grid Background="{StaticResource Panel}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border x:Name="DepthScaleBar" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource Panel}" Padding="8,2">
+          <TextBlock x:Name="DepthScaleText" Foreground="{StaticResource Accent}" HorizontalAlignment="Right"
+                     FontSize="12" ToolTip="显示倍率仅影响点云外观，坐标和测量结果使用原始单位。" />
+      </Border>
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="ViewTools" Margin="0,3,0,0" />
+      </ScrollViewer>
+      <Grid x:Name="Host" Grid.Row="1" Grid.Column="1" Background="{StaticResource RowBg}" ClipToBounds="True">
+        <Canvas>
+            <Image x:Name="Img" Stretch="Fill" RenderTransformOrigin="0,0" SnapsToDevicePixels="True">
+                <Image.RenderTransform>
+                    <MatrixTransform x:Name="Mat" />
+                </Image.RenderTransform>
+            </Image>
+        </Canvas>
+
+        <!-- 3D 点云视图（云模式时代替 Image） -->
+        <local:CloudView3D x:Name="Cloud3D" Visibility="Collapsed" />
+        <local:ProfileView x:Name="Profile" Visibility="Collapsed" />
+        <local:NativeOverlay2D x:Name="Native2D" />
+        <local:NativeOverlay2D x:Name="Measure2D" />
+        <local:NativeOverlay2D x:Name="Geometry2D" />
+
+        <TextBlock x:Name="Placeholder" Text="" Foreground="#FF777777" FontSize="14"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+        <Grid x:Name="CaptionLayer" IsHitTestVisible="False">
+            <TextBlock x:Name="TextOverlay" Foreground="#7CFF7C" FontFamily="Consolas" FontSize="14" FontWeight="Bold"
+                       Margin="12,8,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
+            <ItemsControl x:Name="ViewportResultsPanel" HorizontalAlignment="Right" VerticalAlignment="Top"
+                          Margin="6,7,8,0" MaxWidth="208" Focusable="False">
+                <ItemsControl.Style>
+                    <Style TargetType="ItemsControl">
+                        <Style.Triggers>
+                            <Trigger Property="HasItems" Value="False"><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </ItemsControl.Style>
+                <ItemsControl.Template>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <Border Padding="9,4" CornerRadius="4" Background="#E21C252C"
+                                BorderThickness="1" BorderBrush="#84658897">
+                            <ItemsPresenter />
+                        </Border>
+                    </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="72" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Label}" FontSize="12" Foreground="#CCDFE7"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" FontSize="13" FontWeight="SemiBold" Foreground="White"
+                                       TextTrimming="CharacterEllipsis"><Run Text="{Binding Value, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Unit, Mode=OneWay}" /></TextBlock>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Grid>
+        <Border x:Name="InfoBar" IsHitTestVisible="False" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="8"
+                Background="#99000000" CornerRadius="3" Padding="8,3" Visibility="Collapsed">
+            <TextBlock x:Name="InfoText" Foreground="#FFF1F5FA" FontSize="11" TextWrapping="Wrap" />
+        </Border>
+      </Grid>
+    </Grid>
+</UserControl>

@@ -1,0 +1,62 @@
+using AiVisionStudio.Algorithm;
+using System.Diagnostics;
+using OpenCvSharp;
+
+namespace AiVisionStudio.Services;
+
+internal readonly record struct HikFrameTiming(long WaitStarted, long BufferReady, long CopyFinished);
+
+/// <summary>一次采集的独立结果。图像所有权交给接收方，停止状态不携带图像或点云。</summary>
+public sealed class DeviceFrame : IDisposable
+{
+    /// <summary>用户停止了本次等待；调用方不得把此状态发布为新帧或 NG。</summary>
+    public bool IsCanceled
+    {
+        get; init;
+    }
+    /// <summary>设备连接或本批数据校验失败的原因，供界面和流程报告。</summary>
+    public string FailureMessage { get; init; }
+    public double? CaptureElapsedMs { get; internal set; }
+    internal HikFrameTiming? HikTiming { get; set; }
+
+    internal void ConfirmReady(DeviceProfile device, long requestedAt, long readyAt)
+    {
+        if (device.TimesCaptureRequest)
+            CaptureElapsedMs = CaptureBudget.ConfirmFrameReady(device, requestedAt, readyAt);
+        else if (HikTiming.HasValue && !CaptureElapsedMs.HasValue)
+            CaptureElapsedMs = Stopwatch.GetElapsedTime(requestedAt, readyAt).TotalMilliseconds;
+    }
+
+    internal void WriteTimings(DeviceProfile device, DeviceRuntime runtime, string operation,
+        long requestedAt, long readyAt, Action<string, object> set)
+    {
+        if (CaptureElapsedMs is not double elapsed) return;
+        set("CaptureElapsedMs", elapsed);
+        if (HikTiming is { } timing)
+        {
+            set("CameraPrepareMs", Stopwatch.GetElapsedTime(requestedAt, timing.WaitStarted).TotalMilliseconds);
+            set("FrameWaitMs", Stopwatch.GetElapsedTime(timing.WaitStarted, timing.BufferReady).TotalMilliseconds);
+            set("FrameCopyMs", Stopwatch.GetElapsedTime(timing.BufferReady, timing.CopyFinished).TotalMilliseconds);
+            set("FrameHandoffMs", Stopwatch.GetElapsedTime(timing.CopyFinished, readyAt).TotalMilliseconds);
+        }
+        if (device.TimesCaptureRequest && runtime.TracksCaptureSeries)
+        {
+            var stats = runtime.RecordElapsedTime(operation, elapsed);
+            set("MaxCaptureElapsedMs", stats.MaxMs);
+            set("TimedCaptureCount", stats.Count);
+        }
+    }
+    public Mat Image
+    {
+        get; set;
+    }
+    public PointCloud Cloud
+    {
+        get; set;
+    }
+    /// <summary>创建正常停止结果，避免把设备等待取消转换为异常控制流。</summary>
+    public static DeviceFrame Canceled() => new() { IsCanceled = true };
+    /// <summary>释放尚未交给图像池的帧；成功发布后调用方须把 Image 置空。</summary>
+    public void Dispose() => Image?.Dispose();
+}
+

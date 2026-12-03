@@ -1,0 +1,48 @@
+{
+  "InputWidth": 1024,
+  "InputHeight": 1024,
+  "Labels": [
+    "背景",
+    "疑似焊道缺口或不连续"
+  ],
+  "Mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "Std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "OutputIsLogits": true,
+  "OutputName": "logits",
+  "Layout": "NCHW",
+  "Confidence": 0.75,
+  "MinAreaPixels": 150,
+  "CropMarginPixels": 32,
+  "ModelSha256": "26a36b1d7c08276552a6c3971ab24628f3bb8e915d92e599207284eba5cedf96",
+  "Architecture": "unet_resnet18",
+  "OnnxParityMaxAbs": [
+    0.000133514404296875,
+    0.0015015602111816406,
+    0.0008873939514160156
+  ],
+  "OnnxProbabilityMaxAbs": [
+    4.649162292480469e-06,
+    0.0003369152545928955,
+    0.00023180246353149414
+  ],
+  "OnnxPixelDecisionAgreement": [
+    1.0,
+    0.9999980926513672,
+    0.9999990463256836
+  ],
+  "ProductionValidated": false,
+  "Experiment": "BOOTSTRAP_DRAFT_LABELS_REPEATED_PARTS",
+  "PostprocessThresholdStatus": "EXPERIMENTAL_NOT_VALIDATED",
+  "TrainingImages": 6,
+  "SamePartCheckImages": 2,
+  "IndependentTestParts": 0,
+  "AnnotationSource": "ASSISTANT_DRAFT_FROM_USER_ARROWS"
+}

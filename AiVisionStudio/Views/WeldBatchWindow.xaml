@@ -1,0 +1,187 @@
+<Window x:Class="AiVisionStudio.Views.WeldBatchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:view="clr-namespace:AiVisionStudio.Views"
+        Title="ES-Vision-Studio · 焊点 2D / 3D 批量与循环检测"
+        Width="1380" Height="900" MinWidth="760" MinHeight="560" FontSize="13"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Panel}" Foreground="{DynamicResource Text}"
+        SizeChanged="OnWindowSizeChanged" Closing="OnWindowClosing" Closed="OnWindowClosed">
+    <Window.Resources>
+        <Style x:Key="BatchAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Margin" Value="5,0,0,0" />
+            <Setter Property="Padding" Value="8,5" />
+        </Style>
+        <Style x:Key="BatchLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="5,0,8,0" />
+        </Style>
+        <Style x:Key="BatchFlag" TargetType="CheckBox">
+            <Setter Property="Margin" Value="12,0,8,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Window.Resources>
+
+    <DockPanel Margin="16" Background="{DynamicResource Panel}">
+        <TextBlock DockPanel.Dock="Top" Text="批量与循环检测" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,10" />
+        <Expander x:Name="setupGroup" x:FieldModifier="private" DockPanel.Dock="Top"
+                  Header="输入、配方与循环设置" IsExpanded="True" Margin="0,0,0,5">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" MaxHeight="245">
+                <StackPanel x:Name="settings" x:FieldModifier="private">
+                    <CheckBox x:Name="watchEnabled" x:FieldModifier="private"
+                              Content="文件夹实时检测（新文件到达自动检测）" Margin="5,3,5,8"
+                              Checked="OnFolderModeChanged" Unchecked="OnFolderModeChanged" />
+                    <StackPanel x:Name="watchControls" x:FieldModifier="private" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,5">
+                            <Button DockPanel.Dock="Left" Content="2D 收图目录…" Width="95" Margin="5,0,8,0" Click="OnChoosePhotoFolder" />
+                            <TextBox x:Name="watchPhoto" x:FieldModifier="private" MinWidth="100" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,5">
+                            <Button DockPanel.Dock="Left" Content="3D ECD 目录…" Width="95" Margin="5,0,8,0" Click="OnChooseScanFolder" />
+                            <TextBox x:Name="watchScan" x:FieldModifier="private" MinWidth="100" />
+                        </DockPanel>
+                        <WrapPanel Margin="0,3">
+                            <TextBlock Text="扫描 ms" Style="{StaticResource BatchLabel}" />
+                            <TextBox x:Name="watchPoll" x:FieldModifier="private" Text="500" Width="60" />
+                            <TextBlock Text="写完等待 ms" Style="{StaticResource BatchLabel}" />
+                            <TextBox x:Name="watchStable" x:FieldModifier="private" Text="1500" Width="60" />
+                            <ComboBox x:Name="watchPairing" x:FieldModifier="private" ItemsSource="{Binding PairingModes}" SelectedIndex="0" MinWidth="150" />
+                            <TextBlock Text="2D 后缀" Style="{StaticResource BatchLabel}" />
+                            <TextBox x:Name="watchPhotoSuffix" x:FieldModifier="private" Width="60" />
+                            <TextBlock Text="3D 后缀" Style="{StaticResource BatchLabel}" />
+                            <TextBox x:Name="watchScanSuffix" x:FieldModifier="private" Width="60" />
+                        </WrapPanel>
+                        <WrapPanel>
+                            <CheckBox x:Name="watchExisting" x:FieldModifier="private" Content="启动时检测已有文件" IsChecked="True" Margin="5" />
+                            <CheckBox x:Name="watchRecursive" x:FieldModifier="private" Content="包含子文件夹" Margin="5" />
+                            <CheckBox x:Name="watchBoth" x:FieldModifier="private" Content="联合检测两路都更新后再测" IsChecked="True" Margin="5" />
+                            <CheckBox x:Name="watchReset" x:FieldModifier="private" Content="本次重新检测历史文件" Margin="5" />
+                            <CheckBox x:Name="watchCopy" x:FieldModifier="private" Content="保留输入副本" Margin="5" />
+                        </WrapPanel>
+                        <TextBlock Text="监控使用下方的新文件配方。同名示例：0001.bmp + 0001.ecd；有后缀时填 _2D / _3D。列表映射使用列表各行自己的配方。"
+                                   TextWrapping="Wrap" FontSize="12" Margin="5" />
+                    </StackPanel>
+
+                    <WrapPanel>
+                        <TextBlock Text="添加模式" Style="{StaticResource BatchLabel}" />
+                        <ComboBox x:Name="mode" x:FieldModifier="private" ItemsSource="{Binding Modes}" SelectedIndex="2" Width="120" SelectionChanged="OnModeChanged" />
+                        <Button Content="载入 8 组样本" Style="{StaticResource BatchAction}" Click="OnLoadSamples" />
+                        <Button Content="添加多张 2D 图片" Style="{StaticResource BatchAction}" Click="OnAddPhotoFiles" />
+                        <Button Content="添加多个 3D ECD" Style="{StaticResource BatchAction}" Click="OnAddScanFiles" />
+                        <Button Content="移除选中" Style="{StaticResource BatchAction}" Click="OnRemoveSelected" />
+                        <Button Content="清空列表" Style="{StaticResource BatchAction}" Click="OnClearRows" />
+                        <Button Content="保存配方 / 列表…" Style="{StaticResource BatchAction}" Click="OnSaveQueue" />
+                        <Button Content="载入配方 / 列表…" Style="{StaticResource BatchAction}" Click="OnLoadQueue" />
+                    </WrapPanel>
+                    <WrapPanel Margin="0,5,0,0">
+                        <TextBlock Text="新文件配方" Style="{StaticResource BatchLabel}" />
+                        <ComboBox x:Name="recipe" x:FieldModifier="private" Width="300" DisplayMemberPath="Title" />
+                        <Button Content="导入配方工程…" Style="{StaticResource BatchAction}" Click="OnImportRecipe" />
+                        <Button Content="配方应用到选中" Style="{StaticResource BatchAction}" Click="OnApplyRecipe" />
+                        <Button Content="设置选中行 2D…" Style="{StaticResource BatchAction}" Click="OnReplacePhoto" />
+                        <Button Content="设置选中行 3D…" Style="{StaticResource BatchAction}" Click="OnReplaceScan" />
+                    </WrapPanel>
+                    <TextBlock Text="已知样本按配方表关联；新文件仅按同名配对，不按导入顺序配对。可选中行手动指定图片 / ECD。新增文件请先核对配方 ROI 和阈值。"
+                               TextWrapping="Wrap" Margin="0,6,0,4" FontSize="12" />
+                    <WrapPanel Margin="0,5">
+                        <TextBlock Text="循环次数" Style="{StaticResource BatchLabel}" />
+                        <TextBox x:Name="cycles" x:FieldModifier="private" Text="1" Width="50" />
+                        <CheckBox x:Name="forever" x:FieldModifier="private" Content="持续循环" Style="{StaticResource BatchFlag}" Checked="OnForeverChanged" Unchecked="OnForeverChanged" />
+                        <TextBlock Text="项间隔 ms" Style="{StaticResource BatchLabel}" />
+                        <TextBox x:Name="interval" x:FieldModifier="private" Text="200" Width="65" />
+                        <CheckBox x:Name="continueErrors" x:FieldModifier="private" Content="出错继续下一项" IsChecked="True" Style="{StaticResource BatchFlag}" />
+                        <CheckBox x:Name="keep" x:FieldModifier="private" Content="保留每轮图像和报告" Style="{StaticResource BatchFlag}" />
+                    </WrapPanel>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Left" Content="输出目录…" Margin="0,0,8,0" Click="OnChooseOutputFolder" />
+                        <TextBox x:Name="output" x:FieldModifier="private" MinWidth="200" />
+                    </DockPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Expander>
+
+        <StackPanel DockPanel.Dock="Bottom">
+            <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="start" x:FieldModifier="private" Content="开始检测" MinWidth="100" Margin="5" Click="OnStart" />
+                <Button x:Name="stop" x:FieldModifier="private" Content="停止" MinWidth="80" Margin="5" IsEnabled="False" Click="OnStop" />
+                <Button Content="打开结果目录" Style="{StaticResource BatchAction}" Click="OnOpenResults" />
+                <TextBlock Text="文件列表可循环；文件夹模式自动检测新文件。CSV 记录全部结果，质量结果与执行错误分开。"
+                           VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12" Margin="10,0,0,0" />
+            </WrapPanel>
+            <TextBlock x:Name="status" x:FieldModifier="private" Text="选择文件或载入样本后开始检测" TextWrapping="Wrap" Margin="0,8,0,4" />
+            <ProgressBar x:Name="progress" x:FieldModifier="private" Height="5" Minimum="0" Maximum="1" />
+        </StackPanel>
+
+        <Grid Margin="0,12,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="1.1*" MinHeight="110" />
+                <RowDefinition Height="5" />
+                <RowDefinition Height="1.5*" MinHeight="100" />
+            </Grid.RowDefinitions>
+            <DataGrid x:Name="table" x:FieldModifier="private" ItemsSource="{Binding Rows}" AutoGenerateColumns="False"
+                      IsReadOnly="True" CanUserAddRows="False" SelectionMode="Extended"
+                      EnableRowVirtualization="True" EnableColumnVirtualization="True" SelectionChanged="OnResultSelected">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="样本" Binding="{Binding Name}" Width="180" />
+                    <DataGridTextColumn Header="检测" Binding="{Binding Mode}" Width="90" />
+                    <DataGridTextColumn Header="轮次" Binding="{Binding Cycle}" Width="55" />
+                    <DataGridTextColumn Header="结果" Binding="{Binding State}" Width="85" />
+                    <DataGridTextColumn Header="2D / 3D 候选" Binding="{Binding Counts}" Width="105" />
+                    <DataGridTextColumn Header="耗时 ms" Binding="{Binding Time}" Width="85" />
+                    <DataGridTextColumn Header="2D 图片" Binding="{Binding Photo}" Width="240" />
+                    <DataGridTextColumn Header="3D 文件" Binding="{Binding Scan}" Width="110" />
+                    <DataGridTextColumn Header="配方" Binding="{Binding Recipe}" Width="210" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" ResizeDirection="Rows" />
+            <DockPanel Grid.Row="2">
+                <TextBlock x:Name="previewTitle" x:FieldModifier="private" DockPanel.Dock="Top"
+                           Text="选择结果查看 2D 标注 / 3D 点云 / 展开图 / 截面" Margin="8" TextWrapping="Wrap" />
+                <TabControl>
+                    <TabItem Header="2D 检测标注">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="5">
+                                <TextBlock Text="缩放" Style="{StaticResource BatchLabel}" />
+                                <Slider x:Name="photoZoom" x:FieldModifier="private" Tag="Photo" Minimum="1" Maximum="8" Value="1" Width="140" VerticalAlignment="Center" ValueChanged="OnPreviewZoomChanged" />
+                                <Button Content="适应窗口" Tag="Photo" Style="{StaticResource BatchAction}" Click="OnFitImage" />
+                            </WrapPanel>
+                            <ScrollViewer x:Name="photoScroll" x:FieldModifier="private" Tag="Photo" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SizeChanged="OnPreviewSizeChanged">
+                                <Image x:Name="photo" x:FieldModifier="private" Stretch="Uniform" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="3D 结果 · 拖动旋转 / 滚轮缩放">
+                        <Border Background="#1E2228"><view:CloudView3D x:Name="cloud" x:FieldModifier="private" /></Border>
+                    </TabItem>
+                    <TabItem Header="高度展开">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="5">
+                                <TextBlock Text="缩放" Style="{StaticResource BatchLabel}" />
+                                <Slider x:Name="polarZoom" x:FieldModifier="private" Tag="Polar" Minimum="1" Maximum="8" Value="1" Width="140" VerticalAlignment="Center" ValueChanged="OnPreviewZoomChanged" />
+                                <Button Content="适应窗口" Tag="Polar" Style="{StaticResource BatchAction}" Click="OnFitImage" />
+                            </WrapPanel>
+                            <ScrollViewer x:Name="polarScroll" x:FieldModifier="private" Tag="Polar" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SizeChanged="OnPreviewSizeChanged">
+                                <Image x:Name="polar" x:FieldModifier="private" Stretch="Uniform" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="实测截面">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="5">
+                                <TextBlock Text="缩放" Style="{StaticResource BatchLabel}" />
+                                <Slider x:Name="profileZoom" x:FieldModifier="private" Tag="Profile" Minimum="1" Maximum="8" Value="1" Width="140" VerticalAlignment="Center" ValueChanged="OnPreviewZoomChanged" />
+                                <Button Content="适应窗口" Tag="Profile" Style="{StaticResource BatchAction}" Click="OnFitImage" />
+                            </WrapPanel>
+                            <ScrollViewer x:Name="profileScroll" x:FieldModifier="private" Tag="Profile" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SizeChanged="OnPreviewSizeChanged">
+                                <Image x:Name="profile" x:FieldModifier="private" Stretch="Uniform" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="结果详情">
+                        <TextBox x:Name="details" x:FieldModifier="private" IsReadOnly="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" BorderThickness="0" Padding="12" />
+                    </TabItem>
+                </TabControl>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

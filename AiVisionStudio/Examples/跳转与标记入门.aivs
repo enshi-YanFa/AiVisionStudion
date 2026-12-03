@@ -1,0 +1,99 @@
+project_version: 2
+layout:
+  - {IM: 0, title: 分支演示, zIndex: 1, left: 0, top: 0, width: 100, height: 100}
+programs:
+  default: main
+  es_devices: '[]'
+  recipe: []
+  variables:
+    - {creator: Custom, name: 分支结果, type: string, default: '', description: 本次执行的分支写入的结果}
+    - {creator: Custom, name: 本次结果, type: string, default: '', description: IM0 显示的结果}
+  define:
+    main:
+      resultView: 0
+      resultFields:
+        - {operation: 89b89039-e844-4844-8162-b8658051aa07, output: 本次结果, label: 本次结果}
+      operations:
+        order:
+          - 89b89039-e844-4844-8162-b8658051aa01
+          - 89b89039-e844-4844-8162-b8658051aa02
+          - 89b89039-e844-4844-8162-b8658051aa03
+          - 89b89039-e844-4844-8162-b8658051aa04
+          - 89b89039-e844-4844-8162-b8658051aa05
+          - 89b89039-e844-4844-8162-b8658051aa06
+          - 89b89039-e844-4844-8162-b8658051aa07
+        define:
+          89b89039-e844-4844-8162-b8658051aa01:
+            driver: Jump
+            name: 模拟 NG 时跳转
+            version: 1
+            enabled: true
+            comment: 双击本行。关闭“激活条件”模拟 OK，打开模拟 NG。保存并关闭参数窗口后按 F5 运行整个流程。
+            parameters:
+              value: {Target: NG 入口, Active: false, Reverse Active: false}
+              bind: {}
+          89b89039-e844-4844-8162-b8658051aa02:
+            driver: Value Setting
+            name: OK 分支 · 放行
+            version: 1
+            enabled: true
+            comment: 第一行的跳转未激活时，流程顺序执行到这里，记录 OK。
+            parameters:
+              value:
+                Mode: Publish bindings
+                _input_list: [condition0]
+                condition0: {Global Name: 分支结果, Value: OK · 放行, Required: true}
+              bind: {}
+          89b89039-e844-4844-8162-b8658051aa03:
+            driver: Jump
+            name: OK 已处理，跳到结束
+            version: 1
+            enabled: true
+            comment: OK 已经写入。此处始终跳到“结束”，避免继续执行下面的 NG 分支。
+            parameters:
+              value: {Target: 结束, Active: true, Reverse Active: false}
+              bind: {}
+          89b89039-e844-4844-8162-b8658051aa04:
+            driver: Mark
+            name: NG 入口
+            version: 1
+            enabled: true
+            comment: 本标记是第一行的跳转目标。跳到这里后，继续执行下一行。
+            parameters:
+              value: {Mark: NG 入口}
+              bind: {}
+          89b89039-e844-4844-8162-b8658051aa05:
+            driver: Value Setting
+            name: NG 分支 · 剔除
+            version: 1
+            enabled: true
+            comment: 写入模拟的 NG 结果，然后顺序进入“结束”。
+            parameters:
+              value:
+                Mode: Publish bindings
+                _input_list: [condition0]
+                condition0: {Global Name: 分支结果, Value: NG · 剔除, Required: true}
+              bind: {}
+          89b89039-e844-4844-8162-b8658051aa06:
+            driver: Mark
+            name: 结束
+            version: 1
+            enabled: true
+            comment: 两条分支在这里汇合，随后都会显示本次结果。
+            parameters:
+              value: {Mark: 结束}
+              bind: {}
+          89b89039-e844-4844-8162-b8658051aa07:
+            driver: Value Setting
+            name: 显示本次结果
+            version: 1
+            enabled: true
+            comment: 读取本轮分支写入的值，在 IM0 显示“OK · 放行”或“NG · 剔除”。
+            parameters:
+              value:
+                Mode: Publish bindings
+                _input_list: [condition0]
+                condition0: {Global Name: 本次结果, Required: true}
+              bind:
+                condition0:
+                  Value: {_global: true, _variable: 分支结果}

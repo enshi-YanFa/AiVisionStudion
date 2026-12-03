@@ -1,0 +1,131 @@
+using System.IO;
+using System.Reflection;
+using AiVisionStudio.Algorithm;
+using OpenCvSharp;
+
+namespace AiVisionStudio.Services;
+
+public static partial class DeviceService
+{
+    /// <summary>从工程指定的程序集创建设备适配器；不把缺少驱动降级成模拟图像。</summary>
+    private static IVisionDeviceAdapter Adapter(DeviceProfile p, string directory)
+    {
+        if (string.IsNullOrWhiteSpace(p.AssemblyPath))
+            throw new NotSupportedException("设备 " + p.NativeDriver + " 尚未配置自有 SDK 适配器，原始参数已保留");
+        var path = ResolveFile(directory, p.AssemblyPath);
+        if (!System.IO.File.Exists(path))
+            throw new FileNotFoundException("SDK 适配器未安装：" + path);
+        var type = Assembly.LoadFrom(path).GetType(p.TypeName, true)!;
+        return Activator.CreateInstance(type) as IVisionDeviceAdapter ?? throw new InvalidOperationException("驱动须实现 IVisionDeviceAdapter");
+    }
+    /// <summary>使用配置快照获取一帧。停止返回显式状态，不把取消当作采集失败。</summary>
+    public static Task<DeviceFrame> AcquireAsync(DeviceProfile profile, string directory, CancellationToken token = default)
+        => AcquireAsync(profile, directory, token, null);
+
+    internal static async Task<DeviceFrame> AcquireAsync(DeviceProfile profile, string directory, CancellationToken token, DeviceRuntime runtime, long requestedAt = 0)
+    {
+        if (requestedAt == 0) requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        ArgumentNullException.ThrowIfNull(profile);
+        var snapshot = profile.Copy();
+        snapshot.Validate();
+        if (!snapshot.Enabled)
+            throw new InvalidOperationException("设备已禁用");
+        if (token.IsCancellationRequested)
+            return DeviceFrame.Canceled();
+
+        if (snapshot.Protocol == "海康 MVS")
+        {
+            var batch = runtime?.CameraBatchFor(snapshot);
+            if (snapshot.CaptureBudgetMs == 0)
+                return await HikMvsService.AcquireAsync(snapshot, token, null, batch).ConfigureAwait(false);
+            var received = runtime?.CaptureBudgetReceivedAt ?? 0;
+            snapshot.CaptureStarted = snapshot.TimesCaptureRequest ? requestedAt
+                : received > 0 ? received : System.Diagnostics.Stopwatch.GetTimestamp();
+            return await CaptureBudget.RunAsync(snapshot, ct => HikMvsService.AcquireAsync(snapshot, ct, null, batch), token).ConfigureAwait(false);
+        }
+        if (snapshot.Protocol == "深视3D")
+            return await Sszn3DService.AcquireAsync(snapshot, directory, token).ConfigureAwait(false);
+        if (snapshot.Protocol == "SDK 适配器")
+            return await AcquireAdapterAsync(snapshot, directory, token).ConfigureAwait(false);
+
+        // 不向 Task.Run 传取消令牌：取消由任务内部返回正常状态，避免生成取消异常任务。
+        return await Task.Run(() => AcquireLocal(snapshot, directory, token)).ConfigureAwait(false);
+    }
+
+    /// <summary>隔离第三方适配器的取消约定，并检查结果恰好包含一种有效数据。</summary>
+    private static async Task<DeviceFrame> AcquireAdapterAsync(DeviceProfile profile, string directory, CancellationToken token)
+    {
+        using var adapter = Adapter(profile, directory);
+        DeviceFrame frame;
+        try
+        {
+            frame = await adapter.AcquireAsync(profile, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return DeviceFrame.Canceled();
+        }
+        if (token.IsCancellationRequested)
+        {
+            frame?.Dispose();
+            return DeviceFrame.Canceled();
+        }
+        if (frame == null || frame.IsCanceled || (frame.Image == null && frame.Cloud == null)
+            || frame.Image?.Empty() == true || frame.Cloud?.Count == 0 || (frame.Image != null && frame.Cloud != null))
+        {
+            frame?.Dispose();
+            throw new InvalidDataException("SDK 必须返回一份有效图像或点云");
+        }
+        return frame;
+    }
+
+    /// <summary>文件和 USB 采集在后台执行，返回前再次检查停止，避免发布迟到的帧。</summary>
+    private static DeviceFrame AcquireLocal(DeviceProfile profile, string directory, CancellationToken token)
+    {
+        if (token.IsCancellationRequested)
+            return DeviceFrame.Canceled();
+        if (profile.Protocol == "点云 PCD")
+        {
+            var cloud = PcdIO.Load(ResolveFile(directory, profile.File));
+            return token.IsCancellationRequested ? DeviceFrame.Canceled() : new DeviceFrame { Cloud = cloud };
+        }
+
+        Mat image = profile.Protocol switch
+        {
+            "图像文件" => Cv2.ImDecode(File.ReadAllBytes(ResolveFile(directory, profile.File)), ImreadModes.Unchanged),
+            "USB / DirectShow" => ReadUsbFrame(profile.CameraIndex),
+            _ => throw new InvalidOperationException("该协议不提供图像采集，请使用收发测试或寄存器操作")
+        };
+        if (token.IsCancellationRequested)
+        {
+            image.Dispose();
+            return DeviceFrame.Canceled();
+        }
+        if (image.Empty())
+        {
+            image.Dispose();
+            throw new InvalidDataException("采集图像为空");
+        }
+        return new DeviceFrame { Image = image };
+    }
+
+    /// <summary>复制一帧 USB 图像，读取失败时释放未交出的缓冲区。</summary>
+    private static Mat ReadUsbFrame(int index)
+    {
+        using var camera = new VideoCapture(index, VideoCaptureAPIs.DSHOW);
+        if (!camera.IsOpened())
+            throw new IOException("相机打开失败，请检查索引、占用情况和驱动");
+        var image = new Mat();
+        try
+        {
+            if (!camera.Read(image))
+                throw new IOException("相机未返回帧");
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
+    }
+}

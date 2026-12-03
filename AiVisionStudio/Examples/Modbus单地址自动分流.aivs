@@ -1,0 +1,147 @@
+project_version: 2
+created_version: v4.5.1
+modified_version: v4.5.1
+layout:
+- {IM: 0, zIndex: 9, width: 100, height: 100, left: 0, top: 0}
+programs:
+  default: main
+  es_devices: |-
+    [{"Id":"c9fa30ee-91fe-49f4-b902-6311e1241fb3","Name":"本机模拟从站","Category":"Modbus","Protocol":"Modbus TCP 服务器","Host":"127.0.0.1","Port":37125,"UnitId":1,"Register":100,"RegisterCount":1,"TriggerCycleByModbus":true},{"Id":"4b7b04a6-e8a7-43ad-8d0b-66537e06ef70","Name":"本机回执客户端","Category":"Modbus","Protocol":"Modbus TCP","Host":"127.0.0.1","Port":37125,"UnitId":1}]
+  variables: []
+  recipe: []
+  define:
+    main:
+      operations:
+        order: [6f6308fb-411c-47be-b6bb-177ff2922928, 1d86986a-f028-45c8-8dea-807776d6ea55]
+        define:
+          6f6308fb-411c-47be-b6bb-177ff2922928:
+            driver: ES Device Exchange
+            version: 1
+            enabled: true
+            name: 接收流程编号
+            parameters:
+              value: {Device: c9fa30ee-91fe-49f4-b902-6311e1241fb3, Action: Read Holding Registers}
+            breakpoint: false
+            comment: ''
+          1d86986a-f028-45c8-8dea-807776d6ea55:
+            driver: Call
+            version: 2
+            enabled: true
+            name: 按收到的编号调用
+            parameters:
+              value: {Target: '', Show Overlays: true}
+              bind:
+                Target:
+                  _binded: true
+                  _global: false
+                  _target:
+                    _uuid: 6f6308fb-411c-47be-b6bb-177ff2922928
+                    _variable: [{_array: false, _name: Value}]
+            breakpoint: false
+            comment: ''
+    1:
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f341, 4b5c8eca-4cf6-45f1-8b4c-72234929b6fa]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f341:
+            driver: ModbusWriteRegister
+            version: 1
+            enabled: true
+            name: 流程1完成回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: 本机回执客户端, Slave Address: 1, Address: 101, Format: Unsigned, Type: Holding Register, _input_list: [input0], input0: {Int Value: 1}}
+            breakpoint: false
+            comment: ''
+          4b5c8eca-4cf6-45f1-8b4c-72234929b6fa:
+            driver: Info Popup
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 提示弹窗
+            comment: ''
+            parameters:
+              value:
+                Popup Type: Notice
+                Title: 流程1
+                Content: 1
+                Timeout Enable: false
+                Timeout: 2000
+                Input Type: String
+              bind:
+                Title:
+                  _binded: false
+                Content:
+                  _binded: false
+                Timeout:
+                  _binded: false
+    2:
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f342, 48a5fa7d-0b79-4f7c-ac21-fd1fd9d74ee0]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f342:
+            driver: ModbusWriteRegister
+            version: 1
+            enabled: true
+            name: 流程2完成回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: 本机回执客户端, Slave Address: 1, Address: 101, Format: Unsigned, Type: Holding Register, _input_list: [input0], input0: {Int Value: 2}}
+            breakpoint: false
+            comment: ''
+          48a5fa7d-0b79-4f7c-ac21-fd1fd9d74ee0:
+            driver: Info Popup
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 提示弹窗
+            comment: ''
+            parameters:
+              value:
+                Popup Type: Notice
+                Title: 流程2
+                Content: 2
+                Timeout Enable: false
+                Timeout: 2000
+                Input Type: String
+              bind:
+                Title:
+                  _binded: false
+                Content:
+                  _binded: false
+                Timeout:
+                  _binded: false
+    3:
+      operations:
+        order: [22957532-7a07-4ef2-b40e-72950d47f343, a63bf90f-4d09-4de5-96d1-b29d6d650233]
+        define:
+          22957532-7a07-4ef2-b40e-72950d47f343:
+            driver: ModbusWriteRegister
+            version: 1
+            enabled: true
+            name: 流程3完成回执
+            parameters:
+              value: {Active: true, Reverse Active: false, Device: 本机回执客户端, Slave Address: 1, Address: 101, Format: Unsigned, Type: Holding Register, _input_list: [input0], input0: {Int Value: 3}}
+            breakpoint: false
+            comment: ''
+          a63bf90f-4d09-4de5-96d1-b29d6d650233:
+            driver: Info Popup
+            version: 1
+            enabled: true
+            breakpoint: false
+            name: 提示弹窗
+            comment: ''
+            parameters:
+              value:
+                Popup Type: Notice
+                Title: 流程3
+                Content: 3
+                Timeout Enable: false
+                Timeout: 2000
+                Input Type: String
+              bind:
+                Title:
+                  _binded: false
+                Content:
+                  _binded: false
+                Timeout:
+                  _binded: false
+...

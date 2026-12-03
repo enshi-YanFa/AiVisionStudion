@@ -1,0 +1,45 @@
+layout:
+- {IM: 0, zIndex: 20, left: 0, top: 0, width: 50, height: 100}
+- {IM: 1, zIndex: 19, left: 50, top: 0, width: 50, height: 100}
+programs:
+  define:
+    main:
+      operations:
+        order: [c5550401-adae-46e2-8be4-1672949bcb75, afdee711-5a9d-4cac-b854-036b65743cb8]
+        define:
+          c5550401-adae-46e2-8be4-1672949bcb75:
+            driver: LoadImage
+            version: 1
+            enabled: true
+            name: 加载示例图像
+            parameters:
+              value:
+                IM Out: 0
+                Type: File
+                File: 'C:/Users/LENOVO/AppData/Roaming/MVTec/HALCON-26.05-Progress/examples/images/pill/ginseng/contamination/pill_ginseng_contamination_007.png'
+              bind: {}
+          afdee711-5a9d-4cac-b854-036b65743cb8:
+            driver: HALCON DL Inference
+            version: 1
+            enabled: true
+            name: HALCON XL 模型推理
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 1
+                Model File: 'C:/Users/LENOVO/AppData/Roaming/MVTec/HALCON-26.05-Progress/examples/hdevelop/Deep-Learning/Classification/classify_pill_defects.hdl'
+                Preprocess File: 'C:/Users/LENOVO/AppData/Roaming/MVTec/HALCON-26.05-Progress/examples/hdevelop/Deep-Learning/Classification/classify_pill_defects_preprocess_param.hdict'
+                Inference Device: tensorrt
+                Precision: float32
+                Use Region: false
+              bind:
+                IM In:
+                  _binded: true
+                  _target:
+                    _uuid: c5550401-adae-46e2-8be4-1672949bcb75
+                    _variable:
+                    - _name: Image
+  default: main
+  recipe: []
+  variables: []
+project_version: 2

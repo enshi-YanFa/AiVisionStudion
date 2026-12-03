@@ -1,0 +1,57 @@
+[
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Contracts\\GeometryRecipeXml.cs",
+    "file": "src/SealInspection.Kernel/Contracts/GeometryRecipeXml.cs",
+    "sha256": "43a6ece77793965eead515e53c47d96f02ce9bbbb7c366d800db5a13b122b57d"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Contracts\\Models.cs",
+    "file": "src/SealInspection.Kernel/Contracts/Models.cs",
+    "sha256": "4408a9299be0a2d47185213f7a924da49700467e842f8d5b7d78b93ddca5d63a"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Contracts\\ReportCsv.cs",
+    "file": "src/SealInspection.Kernel/Contracts/ReportCsv.cs",
+    "sha256": "e95e9a4f712712f53997583122a2e51f91daea761a8814a4204fc4bf185d10bd"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Geometry\\EcdReader.cs",
+    "file": "src/SealInspection.Kernel/Geometry/EcdReader.cs",
+    "sha256": "20e3ea83876af49f4eb20cb9e9c35e116ef623c899b633b1b48b6d634d1ea1c2"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Geometry\\GeometricDetector.cs",
+    "file": "src/SealInspection.Kernel/Geometry/GeometricDetector.cs",
+    "sha256": "442868d57b18a8df8cad1a9400e0d9103920fb5471e9a842cb95d5ab0c6d3e84"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Geometry\\Numerics.cs",
+    "file": "src/SealInspection.Kernel/Geometry/Numerics.cs",
+    "sha256": "7cd881eae00e67115d62398b7332b64ed0865222d7d3df9214c0433f7db32525"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Geometry\\WeldContinuity.cs",
+    "file": "src/SealInspection.Kernel/Geometry/WeldContinuity.cs",
+    "sha256": "8fe11000a80e1793bcb88ccaf2861f5b4c06dbb20cd3610d7f54a14542550523"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.DeepLearning\\CudaDependencies.cs",
+    "file": "src/SealInspection.Kernel/DeepLearning/CudaDependencies.cs",
+    "sha256": "8d8c585513a19d3ab5b52d6e7348131eaf1659a0a6385704d337ad3cc745a951"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.DeepLearning\\OnnxSegmentation.cs",
+    "file": "src/SealInspection.Kernel/DeepLearning/OnnxSegmentation.cs",
+    "sha256": "4080cf033cdddb031e7226f301b02056b09314c4e5c191c6390185599b17dc16"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Fusion\\JointInspector.cs",
+    "file": "src/SealInspection.Kernel/Fusion/JointInspector.cs",
+    "sha256": "253771737d25a12ef6cb73193053c380f91a653ef378cf83614b41cdc86348ea"
+  },
+  {
+    "source": "C:\\Users\\LENOVO\\Downloads\\密封钉(1)\\SealInspection\\src\\SealInspection.Fusion\\RegistrationLoader.cs",
+    "file": "src/SealInspection.Kernel/Fusion/RegistrationLoader.cs",
+    "sha256": "e3552cf7a228a32909ade21ab7d8b1b836665818cae83fda849e03b5a295c082"
+  }
+]

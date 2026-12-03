@@ -1,0 +1,285 @@
+using System.ComponentModel;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AiVisionStudio.Services;
+
+/// <summary>可序列化的设备配置。运行前复制快照，避免编辑表单影响正在执行的采集。</summary>
+public sealed class DeviceProfile : INotifyPropertyChanged
+{
+    public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信"];
+    public static readonly string[] Protocols = ["海康 MVS", "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", .. PlcSdkBridge.ProtocolTypes.Keys];
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    private string _name = "设备1", _category = "相机", _protocol = "图像文件";
+    public string Name
+    {
+        get => _name; set
+        {
+            _name = value;
+            Changed();
+        }
+    }
+    
+    public string Category
+    {
+        get => _category; set
+        {
+            _category = value;
+            Changed();
+        }
+    }
+    public string Protocol
+    {
+        get => _protocol; set
+        {
+            _protocol = value;
+            Changed();
+        }
+    }
+    public bool Enabled { get; set; } = true;
+    public string Host { get; set; } = "127.0.0.1";
+    public int Port { get; set; } = 5000;
+    public bool TriggerCycleByTcp { get; set; }
+    public bool TriggerCycleByModbus { get; set; }
+    internal bool IsCaptureSignalSource => Enabled && Protocol switch
+    {
+        "TCP 服务器" => TriggerCycleByTcp,
+        "Modbus TCP 服务器" => TriggerCycleByModbus,
+        _ => false
+    };
+    public string CaptureCommand { get; set; } = "1";
+    public string PauseCommand { get; set; } = "0";
+    public int CameraIndex
+    {
+        get; set;
+    }
+    public string SerialNumber { get; set; } = "";
+    private string _triggerMode = "连续";
+    public string TriggerMode
+    {
+        get => _triggerMode;
+        set
+        {
+            if (_triggerMode == value) return;
+            _triggerMode = value;
+            Changed();
+            Changed(nameof(SsznBatchStartMode));
+        }
+    }
+
+    /// <summary>旧深视工程的“连续”在每次执行时发一次软件触发。保留该行为和原有工程字段。</summary>
+    [JsonIgnore]
+    public string SsznBatchStartMode
+    {
+        get => TriggerMode == "连续" ? "软触发" : TriggerMode;
+        set
+        {
+            if (value is "立即启动" or "软触发" or "硬触发") TriggerMode = value;
+        }
+    }
+    public string TriggerSource { get; set; } = "Line0";
+    public double ExposureUs
+    {
+        get; set;
+    }
+
+    /// <summary>深视 SR7Link 原生库路径；空值时由采集服务查找部署目录及 SDK。</summary>
+    public string SsznSdkPath { get; set; } = "";
+    /// <summary>SR7Link 控制器逻辑编号，同一进程内取 0..3。</summary>
+    public int SsznDeviceId { get; set; }
+    /// <summary>传感器头，0 为 A、1 为 B；实际是否支持由控制器确认。</summary>
+    public int SsznHead { get; set; }
+    /// <summary>固定行距模式的实际物方 Y 间距，单位 mm；须按运动标定。</summary>
+    public double SsznYPitchMm { get; set; } = 0.02;
+    /// <summary>完整批次等待上限；硬触发可设为 0，持续等待直到用户停止。</summary>
+    public int SsznBatchTimeoutMs { get; set; } = 10000;
+    /// <summary>一批点云的采样点数上限，限制未受控的内存分配。</summary>
+    public int SsznMaxPoints { get; set; } = 16000000;
+    public double SsznOriginX { get; set; }
+    public double SsznOriginY { get; set; }
+    /// <summary>使用扫描返回的编码器位置建立 Y 坐标，而非固定行距。</summary>
+    public bool SsznUseEncoder { get; set; }
+    /// <summary>编码器物方位移当量，单位 mm/脉冲；启用编码器时须为正数。</summary>
+    public double SsznEncoderMmPerPulse { get; set; }
+
+
+    public string TriggerSelector { get; set; } = "FrameStart";
+
+    // FrameStart：整帧触发
+    // LineStart：线扫逐行触发
+
+    public string TriggerActivation { get; set; } = "RisingEdge";
+
+    // RisingEdge：上升沿
+    // FallingEdge：下降沿
+
+    public string Address { get; set; } = "D0";
+    public string File { get; set; } = "";
+    public int ImageSlot
+    {
+        get; set;
+    }
+    public int TimeoutMs { get; set; } = 3000;
+    public int CaptureBudgetMs { get; set; }
+    public bool CaptureBudgetFromRequest { get; set; }
+    public int InspectionDeadlineMs { get; set; }
+    public int ReplyDeadlineMs { get; set; }
+    internal bool SupportsCaptureBudget => Protocol == "海康 MVS";
+    internal bool TimesCaptureRequest => SupportsCaptureBudget && CaptureBudgetFromRequest;
+    internal bool SorterSoftTrigger => SupportsCaptureBudget && CaptureBudgetMs > 0 && TriggerMode == "软触发" && TriggerSelector == "FrameStart";
+    internal long CaptureStarted { get; set; }
+    internal TimeSpan CaptureRemaining => TimeSpan.FromMilliseconds(CaptureBudgetMs) - System.Diagnostics.Stopwatch.GetElapsedTime(CaptureStarted);
+    public double? Gain { get; set; }
+    public int UnitId { get; set; } = 1;
+    public int Register
+    {
+        get; set;
+    }
+    public int RegisterCount { get; set; } = 1;
+    public string ComPort { get; set; } = "COM1";
+    public int BaudRate { get; set; } = 115200;
+    public int DataBits { get; set; } = 8;
+    public string Parity { get; set; } = "n";
+    public int StopBits { get; set; } = 1;
+    public string Terminator { get; set; } = "\\n";
+    public string AssemblyPath { get; set; } = "";
+    public string TypeName { get; set; } = "";
+    public string OptionsJson { get; set; } = "{}";
+    public string NativeDriver { get; set; } = "";
+    public string NativeParametersJson { get; set; } = "{}";
+    public event PropertyChangedEventHandler PropertyChanged;
+    private void Changed([CallerMemberName] string property = null) => PropertyChanged?.Invoke(this, new(property));
+    /// <summary>配置字段均为值类型或不可变字符串；拍摄快照保留原值，并与界面的变更订阅分离。</summary>
+    public DeviceProfile Copy()
+    {
+        var snapshot = (DeviceProfile)MemberwiseClone();
+        snapshot.PropertyChanged = null;
+        return snapshot;
+    }
+    /// <summary>执行公共约束和当前协议约束；具体 GenICam 枚举由相机 SDK 校验。</summary>
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Id))
+            throw new ArgumentException("设备标识不能为空");
+        if (string.IsNullOrWhiteSpace(Name) || Name.Length > 80)
+            throw new ArgumentException("设备名须为 1–80 个字符");
+        if (!Categories.Contains(Category) || !Protocols.Contains(Protocol))
+            throw new ArgumentException("设备分类或协议无效");
+        if (ImageSlot < 0 || ImageSlot > 31)
+            throw new ArgumentException("图像槽位须为 IM0..IM31");
+        ValidateTimeout();
+        if (SupportsCaptureBudget && CaptureBudgetMs is < 0 or > 3600000)
+            throw new ArgumentException("取图预算须为 0..3600000 毫秒，0 表示使用原采集策略");
+        if (IsCaptureSignalSource && (InspectionDeadlineMs != 0 || ReplyDeadlineMs != 0) &&
+            (InspectionDeadlineMs <= 0 || ReplyDeadlineMs < InspectionDeadlineMs || ReplyDeadlineMs > 3600000))
+            throw new ArgumentException("检测和回传时限须同时为 0，或满足 0 < 检测时限 ≤ 回传时限 ≤ 3600000 ms");
+
+        ValidateCamera();
+        ValidateSszn();
+        ValidateTransport();
+        ValidateAdapter();
+    }
+
+    private void ValidateTimeout()
+    {
+        if (TimeoutMs < 100 || TimeoutMs > 60000)
+            throw new ArgumentException("超时须为 100..60000 毫秒");
+    }
+
+    /// <summary>读写相机寄存器只需要有效的通信地址、编号、传感头与超时。</summary>
+    internal void ValidateSsznConnection()
+    {
+        ValidateTimeout();
+        ValidateSsznTarget();
+    }
+
+    private void ValidateSsznTarget()
+    {
+        if (!IPAddress.TryParse(Host, out var address) || address.AddressFamily != AddressFamily.InterNetwork)
+            throw new ArgumentException("深视控制器地址须为有效 IPv4 地址");
+        if (SsznDeviceId is < 0 or > 3)
+            throw new ArgumentException("深视设备编号须为 0..3，同一控制器请使用固定编号");
+        if (SsznHead is < 0 or > 1)
+            throw new ArgumentException("深视传感器头须为 0（A）或 1（B）");
+    }
+
+    /// <summary>验证完整批次和物理坐标配置。</summary>
+    private void ValidateSszn()
+    {
+        if (Protocol != "深视3D")
+            return;
+        ValidateSsznTarget();
+        if (SsznBatchStartMode is not ("立即启动" or "软触发" or "硬触发"))
+            throw new ArgumentException("请选择立即启动一批、软件触发一批或外部 I/O 触发一批");
+        if (SsznBatchTimeoutMs is < 0 or > 3600000 || SsznBatchTimeoutMs == 0 && SsznBatchStartMode != "硬触发")
+            throw new ArgumentException("深视批次等待须为 1..3600000 毫秒，仅外部 I/O 触发一批可设为 0 以持续等待");
+        if (SsznMaxPoints is < 1 or > 16000000)
+            throw new ArgumentException("深视单批最大点数须为 1..16000000");
+        if (!double.IsFinite(SsznYPitchMm) || SsznYPitchMm <= 0)
+            throw new ArgumentException("深视 Y 行距须为正的有限值（mm），请按实际运动标定");
+        if (!double.IsFinite(SsznOriginX) || !double.IsFinite(SsznOriginY))
+            throw new ArgumentException("深视坐标原点须为有限值（mm）");
+        if (!double.IsFinite(SsznEncoderMmPerPulse) || SsznEncoderMmPerPulse < 0 || SsznUseEncoder && SsznEncoderMmPerPulse <= 0)
+            throw new ArgumentException("深视编码器当量须为非负有限值；启用编码器时须大于 0（mm/脉冲）");
+    }
+
+    /// <summary>检查采集输入和面阵触发的必要字段，不假设所有相机支持同一选择器。</summary>
+    private void ValidateCamera()
+    {
+        if (Protocol is "图像文件" or "点云 PCD" && string.IsNullOrWhiteSpace(File))
+            throw new ArgumentException("请选择采集文件");
+        if (Protocol is "USB / DirectShow" or "海康 MVS" && CameraIndex < 0)
+            throw new ArgumentException("相机索引不能为负");
+        if (!double.IsFinite(ExposureUs) || ExposureUs < 0)
+            throw new ArgumentException("曝光时间须为非负有限值，0 表示保持相机当前值");
+        if (Protocol != "海康 MVS")
+            return;
+        if (TriggerMode is not ("连续" or "软触发" or "硬触发"))
+            throw new ArgumentException("海康触发模式须为连续、软触发或硬触发");
+        if (string.IsNullOrWhiteSpace(TriggerSelector))
+            throw new ArgumentException("请选择触发选择器（面阵通常使用 FrameStart 或 FrameBurstStart）");
+        if (TriggerMode == "硬触发" && (string.IsNullOrWhiteSpace(TriggerSource) || string.IsNullOrWhiteSpace(TriggerActivation)))
+            throw new ArgumentException("硬触发须指定输入源和有效边沿");
+    }
+
+    /// <summary>检查网络、寄存器和串口范围，不在配置验证阶段连接外部设备。</summary>
+    private void ValidateTransport()
+    {
+        if (Protocol == "TCP 服务器" && TriggerCycleByTcp)
+        {
+            foreach (var command in new[] { CaptureCommand, PauseCommand })
+                if (string.IsNullOrWhiteSpace(command) || command.IndexOfAny(['\r', '\n']) >= 0 ||
+                    System.Text.Encoding.UTF8.GetByteCount(command) > CaptureSignalGate.MaxCommandBytes)
+                    throw new ArgumentException("拍照和暂停指令必须是非空的单行文本，最长 256 个 UTF-8 字节");
+            if (CaptureCommand == PauseCommand)
+                throw new ArgumentException("拍照和暂停须使用不同的指令");
+        }
+        if (Protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "Modbus TCP" or "Modbus TCP 服务器"
+            && (string.IsNullOrWhiteSpace(Host) || Port < 1 || Port > 65535))
+            throw new ArgumentException("请输入有效地址和端口");
+        if (DeviceService.UsesRegisters(Protocol)
+            && (UnitId < 0 || UnitId > 255 || Register < 0 || Register > 65535 || RegisterCount < 1 || RegisterCount > 125 || Register + RegisterCount > 65536))
+            throw new ArgumentException("单元号、寄存器地址或数量无效");
+        if (Protocol is not ("串口" or "Modbus RTU 主站" or "Modbus RTU 从站"))
+            return;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(ComPort ?? "", @"^COM[1-9][0-9]*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || BaudRate <= 0 || DataBits < 5 || DataBits > 8 || !new[] { "n", "e", "o", "m", "s" }.Contains(Parity) || StopBits is not (1 or 2))
+            throw new ArgumentException("串口参数无效");
+    }
+
+    /// <summary>保留尚未接入的原始驱动定义；已指定自有适配器时检查其配置完整性。</summary>
+    private void ValidateAdapter()
+    {
+        if (Protocol != "SDK 适配器" || !string.IsNullOrEmpty(NativeDriver) && string.IsNullOrEmpty(AssemblyPath))
+            return;
+        if (string.IsNullOrWhiteSpace(AssemblyPath) || string.IsNullOrWhiteSpace(TypeName))
+            throw new ArgumentException("请选择 SDK 适配器程序集并填写驱动类名");
+        using var document = JsonDocument.Parse(OptionsJson);
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("SDK 参数须为 JSON 对象");
+    }
+}
+
