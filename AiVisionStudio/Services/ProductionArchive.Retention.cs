@@ -44,6 +44,7 @@ public static partial class ProductionArchive
         public readonly HashSet<string> ActiveStages = new(StringComparer.OrdinalIgnoreCase);
         public ProductionArchiveOptions Policy;
         public DateOnly? CheckedDay;
+        public DateOnly? CheckedLegacyDay;
         public CapacityIndex Capacity;
         public List<ArchiveEntry> PublishedDuringScan;
         public DateTimeOffset NextScan;
@@ -77,9 +78,8 @@ public static partial class ProductionArchive
             }
             else
             {
-                var date = DateOnly.FromDateTime(stamp);
-                if (stamp.Hour < options.DayStartHour) date = date.AddDays(-1);
-                if (date.DayNumber < Cutoff(options, now)) { state.CheckedDay = null; state.TimeRevision++; }
+                if (DateOnly.FromDateTime(stamp).DayNumber < Cutoff(options, DateOnly.FromDateTime(now.DateTime)))
+                { state.CheckedDay = null; state.TimeRevision++; }
             }
             if (state.Busy || !Due(state, now)) return;
             state.Busy = true;
@@ -92,7 +92,7 @@ public static partial class ProductionArchive
         if (now < state.RetryAfter) return false;
         return state.Policy.RetentionMode == "Capacity"
             ? state.Capacity == null || now >= state.NextScan || state.Capacity.Bytes > state.Policy.MaxBytes
-            : state.CheckedDay != ProductionDay(state.Policy, now);
+            : state.CheckedDay != DateOnly.FromDateTime(now.DateTime) || state.CheckedLegacyDay != LegacyProductionDay(state.Policy, now);
     }
 
     private static void RunMaintenance(Maintenance state)
@@ -138,8 +138,8 @@ public static partial class ProductionArchive
         lock (state.PruneGate) ApplyRetention(options, state, now, true, token);
     }
 
-    private static int Cutoff(ProductionArchiveOptions options, DateTimeOffset now)
-        => ProductionDay(options, now).DayNumber - (options.RetentionDays - 1);
+    private static int Cutoff(ProductionArchiveOptions options, DateOnly day)
+        => day.DayNumber - (options.RetentionDays - 1);
 
     private static void ApplyRetention(ProductionArchiveOptions policy, Maintenance state, DateTimeOffset now, bool force, CancellationToken token)
     {
@@ -148,9 +148,11 @@ public static partial class ProductionArchive
         RejectLink(root);
         if (policy.RetentionMode == "Time")
         {
+            var day = DateOnly.FromDateTime(now.DateTime);
+            var legacyDay = LegacyProductionDay(policy, now);
             long revision;
             lock (state) revision = state.TimeRevision;
-            foreach (var entry in Scan(root, Cutoff(policy, now), state, token))
+            foreach (var entry in Scan(root, (Cutoff(policy, day), Cutoff(policy, legacyDay)), state, token))
             {
                 lock (state)
                 {
@@ -159,7 +161,11 @@ public static partial class ProductionArchive
                 }
             }
             lock (state)
-                if (state.Policy == policy && state.TimeRevision == revision) state.CheckedDay = ProductionDay(policy, now);
+                if (state.Policy == policy && state.TimeRevision == revision)
+                {
+                    state.CheckedDay = day;
+                    state.CheckedLegacyDay = legacyDay;
+                }
             return;
         }
 
@@ -206,49 +212,69 @@ public static partial class ProductionArchive
         }
     }
 
-    private static IEnumerable<ArchiveEntry> Scan(string root, int? cutoff, Maintenance state, CancellationToken token)
+    private static IEnumerable<ArchiveEntry> Scan(string root, (int Calendar, int Legacy)? cutoffs, Maintenance state, CancellationToken token)
     {
         foreach (string datePath in Directories(root))
         {
             token.ThrowIfCancellationRequested();
             if (!DateOnly.TryParseExact(Path.GetFileName(datePath), DateFormat, CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var day)) continue;
-            bool inspectPayloads = !cutoff.HasValue || day.DayNumber < cutoff.Value;
             foreach (string shift in Directories(datePath))
             {
                 if (Path.GetFileName(shift) is not ("白班" or "夜班")) continue;
-                foreach (string result in Directories(shift))
+                foreach (string group in Directories(shift))
                 {
-                    string status = Path.GetFileName(result);
+                    string status = Path.GetFileName(group);
+                    if (IsArchiveMode(status))
+                    {
+                        bool inspect = !cutoffs.HasValue || day.DayNumber < cutoffs.Value.Calendar;
+                        foreach (string result in Directories(group))
+                        {
+                            string resultName = Path.GetFileName(result);
+                            if (resultName is not ("OK" or "NG")) continue;
+                            foreach (var entry in ScanLeaf(root, result, day, resultName, inspect, false, state, token))
+                                yield return entry;
+                        }
+                        continue;
+                    }
+
                     if (status is not ("OK" or "NG")) continue;
-                    IEnumerable<string> leaves = status == "OK" ? [result] : Directories(result);
+                    bool inspectLegacy = !cutoffs.HasValue || day.DayNumber < cutoffs.Value.Legacy;
+                    IEnumerable<string> leaves = status == "OK" ? [group] : Directories(group);
                     foreach (var leaf in leaves)
                     {
-                        string pattern = inspectPayloads ? "*.jpg" : PendingPrefix + "*.jpg";
-                        foreach (var path in Entries(leaf, false, pattern))
-                        {
-                            token.ThrowIfCancellationRequested();
-                            if (Path.GetFileName(path).StartsWith(PendingPrefix, StringComparison.Ordinal))
-                                PruneOrphanStage(root, path, state);
-                            else if (inspectPayloads && TryStamp(Path.GetFileName(path), day, status, out var time) && TryLength(path, out long length))
-                                yield return new ArchiveEntry(path, time, length);
-                        }
-                        if (inspectPayloads)
-                        {
-                            foreach (var path in Directories(leaf))
-                            {
-                                token.ThrowIfCancellationRequested();
-                                var legacy = ReadLegacy(path, day, status, false);
-                                if (legacy != null) yield return legacy;
-                            }
-                        }
+                        foreach (var entry in ScanLeaf(root, leaf, day, status, inspectLegacy, true, state, token))
+                            yield return entry;
                         if (status == "NG") RetireGroupMarker(root, leaf, state);
                     }
-                    RetireGroupMarker(root, result, state);
+                    RetireGroupMarker(root, group, state);
                 }
                 RetireGroupMarker(root, shift, state);
             }
             RetireGroupMarker(root, datePath, state);
+        }
+    }
+
+    private static IEnumerable<ArchiveEntry> ScanLeaf(string root, string leaf, DateOnly day, string status,
+        bool inspectPayloads, bool legacyLayout, Maintenance state, CancellationToken token)
+    {
+        string pattern = inspectPayloads ? "*.jpg" : PendingPrefix + "*.jpg";
+        foreach (var path in Entries(leaf, false, pattern))
+        {
+            token.ThrowIfCancellationRequested();
+            string name = Path.GetFileName(path);
+            if (name.StartsWith(PendingPrefix, StringComparison.Ordinal))
+                PruneOrphanStage(root, path, state);
+            else if (inspectPayloads && TryStamp(name, day, status, legacyLayout, out var time) && TryLength(path, out long length))
+                yield return new ArchiveEntry(path, time, length);
+        }
+
+        if (!legacyLayout || !inspectPayloads) yield break;
+        foreach (var path in Directories(leaf))
+        {
+            token.ThrowIfCancellationRequested();
+            var entry = ReadLegacy(path, day, status, false);
+            if (entry != null) yield return entry;
         }
     }
 
@@ -279,7 +305,7 @@ public static partial class ProductionArchive
         }
     }
 
-    private static bool TryStamp(string name, DateOnly day, string status, out DateTime stamp)
+    private static bool TryStamp(string name, DateOnly day, string status, bool legacyLayout, out DateTime stamp)
     {
         stamp = default;
         var match = FlatName.Match(name);
@@ -287,7 +313,7 @@ public static partial class ProductionArchive
             !DateTime.TryParseExact(match.Groups["stamp"].Value, StampFormat, CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out stamp)) return false;
         int offset = DateOnly.FromDateTime(stamp).DayNumber - day.DayNumber;
-        return offset is 0 or 1;
+        return offset == 0 || legacyLayout && offset == 1;
     }
 
     private static bool TryLength(string path, out long bytes)
@@ -366,7 +392,7 @@ public static partial class ProductionArchive
             {
                 if (reader.ReadLine() != Signature) return null;
                 string stem = reader.ReadLine();
-                if (!SimpleName(stem) || !TryStamp(stem + "原图.jpg", day, status, out stamp) ||
+                if (!SimpleName(stem) || !TryStamp(stem + "原图.jpg", day, status, true, out stamp) ||
                     stamp.ToString("HHmmssfff", CultureInfo.InvariantCulture) != name[..9]) return null;
                 string role;
                 while ((role = reader.ReadLine()) != null)
@@ -389,14 +415,17 @@ public static partial class ProductionArchive
         string parent = Path.GetDirectoryName(entry.Path)!;
         string[] parts = Path.GetRelativePath(root, parent).Split(Path.DirectorySeparatorChar);
         if (parts.Length is not (3 or 4) || !DateOnly.TryParseExact(parts[0], DateFormat, CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var day) || parts[1] is not ("白班" or "夜班") ||
-            !(parts[2] == "OK" && parts.Length == 3 || parts[2] == "NG" && parts.Length == 4)) return;
+            DateTimeStyles.None, out var day) || parts[1] is not ("白班" or "夜班")) return;
+        bool legacyLayout = !IsArchiveMode(parts[2]);
+        if (legacyLayout ? !(parts[2] == "OK" && parts.Length == 3 || parts[2] == "NG" && parts.Length == 4)
+            : parts.Length != 4 || parts[3] is not ("OK" or "NG")) return;
+        string status = legacyLayout ? parts[2] : parts[3];
         try
         {
             if (!RealDirectory(root, parent)) return;
             if (entry.Legacy)
             {
-                if (Directory.Exists(entry.Path)) { RejectLink(entry.Path); ReadLegacy(entry.Path, day, parts[2], true); }
+                if (legacyLayout && Directory.Exists(entry.Path)) { RejectLink(entry.Path); ReadLegacy(entry.Path, day, status, true); }
             }
             else if (TryLength(entry.Path, out _)) File.Delete(entry.Path);
             RemoveEmptyParents(root, parent);

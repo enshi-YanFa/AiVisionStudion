@@ -26,7 +26,6 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="28" />
         </Grid.RowDefinitions>
-        <v:TechBackdrop Grid.RowSpan="4"/>
 
         <!-- ============ 标题栏 ============ -->
         <Grid Grid.Row="0" Background="{StaticResource Bg}" MouseLeftButtonDown="OnTitleBarDrag">
@@ -258,8 +257,13 @@
                                 <TextBlock Text="{Binding ProjectName}" FontSize="11" Foreground="{StaticResource Text}"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </DockPanel>
-                            <TreeView x:Name="ProgramTree" ItemsSource="{Binding Programs}" Background="Transparent" BorderThickness="0" IsEnabled="{Binding CanEdit}"
+                            <TreeView x:Name="ProgramTree" Style="{StaticResource SidebarTree}" ItemsSource="{Binding Programs}" IsEnabled="{Binding CanEdit}"
                                       Margin="0,4,0,0" SelectedItemChanged="OnProgramSelected">
+                                <TreeView.Resources>
+                                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="{Binding Color, Source={StaticResource Selected}}" />
+                                    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="{Binding Color, Source={StaticResource Selected}}" />
+                                    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="{Binding Color, Source={StaticResource Text}}" />
+                                </TreeView.Resources>
                                 <TreeView.ContextMenu>
                                     <ContextMenu>
                                         <MenuItem Header="新建程序…" Click="OnNewProgram"/>
@@ -274,6 +278,11 @@
                                         <Setter Property="IsExpanded" Value="True" />
                                         <Setter Property="IsSelected" Value="False"/>
                                         <EventSetter Event="PreviewMouseRightButtonDown" Handler="OnProgramRightClick"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+                                            </Trigger>
+                                        </Style.Triggers>
                                     </Style>
                                 </TreeView.ItemContainerStyle>
                                 <TreeView.ItemTemplate>
@@ -407,7 +416,7 @@
                             <RowDefinition Height="121*"/>
                             <RowDefinition Height="542*"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Text="运行" FontSize="105" Foreground="#DDEBF3" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,30,0,0" IsHitTestVisible="False">
+                        <TextBlock Text="运行" FontSize="105" Foreground="{StaticResource TextFaint}" Opacity="0.24" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,30,0,0" IsHitTestVisible="False">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -535,7 +544,7 @@
                     <Border DockPanel.Dock="Top" Background="{StaticResource PanelHead}" Padding="6,2" BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1">
                         <WrapPanel VerticalAlignment="Center">
                             <TextBlock Text="显示窗口" VerticalAlignment="Center" Margin="3,0,7,0" />
-                            <ComboBox x:Name="ImageSlotSelector" Width="72" Height="25" ToolTip="选择需要显示的图像寄存器" />
+                            <ComboBox x:Name="ImageSlotSelector" Style="{StaticResource ToolComboBox}" Width="72" Height="25" ToolTip="选择需要显示的图像寄存器" />
                             <Button Content="切换视图" Click="OnSwitchImagePane" Padding="7,2" Margin="5,0,0,0" />
                             <Button Content="＋ 添加窗口" Click="OnOpenImagePane" Padding="7,2" Margin="5,0,0,0" />
                             <Button Content="平铺" Click="OnTileImages" Padding="7,2" Margin="5,0,0,0" />

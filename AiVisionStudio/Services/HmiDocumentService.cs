@@ -100,7 +100,7 @@ public static class HmiDocumentService
     public static HmiDocument Create(double width = 1920, double height = 1080)
     {
         var page = new JsonObject { ["editCanvasConfig"] = new JsonObject
-            { ["width"] = width, ["height"] = height, ["backGround"] = "#232324", ["backgroundImage"] = "", ["isSubwindow"] = false, ["selectColor"] = true },
+            { ["width"] = width, ["height"] = height, ["backGround"] = HmiPage.DefaultBackground, ["backgroundImage"] = "", ["isSubwindow"] = false, ["selectColor"] = true },
             ["componentList"] = new JsonArray() };
         return Parse(new JsonObject { ["version"] = "4.5.1", ["imageList"] = new JsonArray(), ["HMI_data"] = new JsonObject
             { ["component_data"] = new JsonArray(page), ["request_global_config"] = new JsonObject { ["requestUrl"] = "", ["requestInterval"] = 30, ["requestIntervalUnit"] = "second" } } }.ToJsonString());

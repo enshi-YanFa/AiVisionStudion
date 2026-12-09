@@ -77,9 +77,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
                     <Grid>
-                        <ToggleButton x:Name="Toggle" Focusable="False" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press">
+                        <ToggleButton x:Name="Toggle" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                      IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press">
                             <ToggleButton.Template>
-                                <ControlTemplate TargetType="ToggleButton"><Border Background="{StaticResource InputBg}" CornerRadius="4"><Path Data="M0,0 L5,5 10,0" Stroke="#939398" StrokeThickness="1.2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" /></Border></ControlTemplate>
+                                <ControlTemplate TargetType="ToggleButton"><Border Background="{StaticResource InputBg}" CornerRadius="4"><Path Data="M0,0 L5,5 10,0" Stroke="{StaticResource TextDim}" StrokeThickness="1.2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" /></Border></ControlTemplate>
                             </ToggleButton.Template>
                         </ToggleButton>
                         <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="10,3,28,3" VerticalAlignment="Center" IsHitTestVisible="False" />
@@ -89,11 +90,12 @@
                             </Border>
                         </Popup>
                     </Grid>
-                    <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger></ControlTemplate.Triggers>
+                    <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource TextDim}" /></Trigger></ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
     </Style>
+    <Style TargetType="ComboBox" BasedOn="{StaticResource ToolComboBox}" />
     <Style x:Key="ToolSection" TargetType="Expander">
         <Setter Property="Background" Value="{StaticResource Panel}" /><Setter Property="Foreground" Value="{StaticResource Text}" /><Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
@@ -101,13 +103,19 @@
                 <ControlTemplate TargetType="Expander">
                     <Border Background="{TemplateBinding Background}" CornerRadius="6" BorderBrush="{StaticResource Border}" BorderThickness="1">
                         <DockPanel>
-                            <ToggleButton DockPanel.Dock="Top" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}" Height="35">
+                            <ToggleButton DockPanel.Dock="Top" HorizontalAlignment="Stretch" Height="35"
+                                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
                                         <Border Background="{StaticResource PanelHead}" CornerRadius="5,5,0,0" Padding="11,0">
                                             <Grid>
-                                                <TextBlock Text="{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}" Foreground="{StaticResource Text}" VerticalAlignment="Center" />
-                                                <Path Data="M0,1 L5,6 0,6 M5,6 L5,1 M19,1 L14,6 19,6 M14,6 L14,1 M0,20 L5,15 0,15 M5,15 L5,20 M19,20 L14,15 19,15 M14,15 L14,20" Stroke="{StaticResource Accent}" StrokeThickness="2" Width="20" Height="21" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="SectionTitle" Text="{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}"
+                                                           Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <Path x:Name="SectionGlyph" Grid.Column="1" Margin="8,0,0,0" Data="M0,1 L5,6 0,6 M5,6 L5,1 M19,1 L14,6 19,6 M14,6 L14,1 M0,20 L5,15 0,15 M5,15 L5,20 M19,20 L14,15 19,15 M14,15 L14,20" Stroke="{StaticResource Accent}" StrokeThickness="2" Width="20" Height="21" VerticalAlignment="Center" />
                                             </Grid>
                                         </Border>
                                     </ControlTemplate>
@@ -127,14 +135,19 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Expander">
                     <StackPanel>
-                        <ToggleButton IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}" Height="38">
+                        <ToggleButton HorizontalAlignment="Stretch" Height="38"
+                                      IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Grid Background="Transparent">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
                                         <Border BorderBrush="{StaticResource Accent}" BorderThickness="3,0,0,0" Margin="0,11,0,11">
                                             <TextBlock Text="高级参数" Foreground="{StaticResource Text}" Margin="8,-5,0,-5" VerticalAlignment="Center" />
                                         </Border>
-                                        <Path x:Name="Chevron" Data="M1,1 L5,5 1,9" Stroke="#BEBEC3" StrokeThickness="1.3" Width="7" Height="11" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" RenderTransformOrigin="0.5,0.5" />
+                                        <Path x:Name="Chevron" Grid.Column="1" Data="M1,1 L5,5 1,9" Stroke="#BEBEC3" StrokeThickness="1.3" Width="7" Height="11" VerticalAlignment="Center" Margin="8,0" RenderTransformOrigin="0.5,0.5" />
                                     </Grid>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chevron" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90" /></Setter.Value></Setter></Trigger>

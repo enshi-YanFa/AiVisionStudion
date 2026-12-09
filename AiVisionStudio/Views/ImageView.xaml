@@ -2,18 +2,18 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:AiVisionStudio.Views"
-             Background="{StaticResource Panel}" ClipToBounds="True">
-    <Grid Background="{StaticResource Panel}">
+             Background="{StaticResource ImageToolbar}" ClipToBounds="True">
+    <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <Border x:Name="DepthScaleBar" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource Panel}" Padding="8,2">
-          <TextBlock x:Name="DepthScaleText" Foreground="{StaticResource Accent}" HorizontalAlignment="Right"
+      <Border x:Name="DepthScaleBar" Grid.ColumnSpan="2" Visibility="Collapsed" Background="{StaticResource ImageToolbar}" Padding="8,2">
+          <TextBlock x:Name="DepthScaleText" Foreground="{StaticResource ImageAccent}" HorizontalAlignment="Right"
                      FontSize="12" ToolTip="显示倍率仅影响点云外观，坐标和测量结果使用原始单位。" />
       </Border>
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="ViewTools" Margin="0,3,0,0" />
       </ScrollViewer>
-      <Grid x:Name="Host" Grid.Row="1" Grid.Column="1" Background="{StaticResource RowBg}" ClipToBounds="True">
+      <Grid x:Name="Host" Grid.Row="1" Grid.Column="1" Background="{StaticResource ImageSurface}" ClipToBounds="True">
         <Canvas>
             <Image x:Name="Img" Stretch="Fill" RenderTransformOrigin="0,0" SnapsToDevicePixels="True">
                 <Image.RenderTransform>
@@ -29,7 +29,7 @@
         <local:NativeOverlay2D x:Name="Measure2D" />
         <local:NativeOverlay2D x:Name="Geometry2D" />
 
-        <TextBlock x:Name="Placeholder" Text="" Foreground="#FF777777" FontSize="14"
+        <TextBlock x:Name="Placeholder" Text="" Foreground="{StaticResource TextDim}" FontSize="14"
                    HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
         <Grid x:Name="CaptionLayer" IsHitTestVisible="False">
             <TextBlock x:Name="TextOverlay" Foreground="#7CFF7C" FontFamily="Consolas" FontSize="14" FontWeight="Bold"

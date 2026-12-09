@@ -13,7 +13,8 @@ internal static class CloudArchiveImages
 {
     private static readonly Size ImageSize = new(960, 720);
 
-    public static void Write(OpContext context, int slot, int sourceSlot, bool rendered, int jpegQuality, string path, CancellationToken token)
+    public static void Write(OpContext context, int slot, int sourceSlot, bool rendered, int jpegQuality, string path,
+        ProductionImageCaption caption, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var cloud = context.Clouds.Get(slot);
@@ -34,18 +35,24 @@ internal static class CloudArchiveImages
                 view.SetOverlays(texts, boxes);
                 view.SetNativeOverlays(overlays);
             }
-            WriteJpeg(view, path, jpegQuality, token);
+            WriteJpeg(view, path, jpegQuality, caption, token);
         }, DispatcherPriority.Normal, token);
     }
 
-    private static void WriteJpeg(CloudView3D view, string path, int quality, CancellationToken token)
+    private static void WriteJpeg(CloudView3D view, string path, int quality, ProductionImageCaption caption, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         view.Measure(ImageSize);
         view.Arrange(new Rect(ImageSize));
         view.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)ImageSize.Width, (int)ImageSize.Height, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(view);
+        var visual = new DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            drawing.DrawRectangle(new VisualBrush(view), null, new Rect(ImageSize));
+            caption.Draw(drawing, ImageSize);
+        }
+        bitmap.Render(visual);
         if (view.RenderedPointCount == 0) throw new InvalidDataException("3D 归档视野内无可显示的点。");
         token.ThrowIfCancellationRequested();
         var encoder = new JpegBitmapEncoder { QualityLevel = quality };

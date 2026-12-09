@@ -307,7 +307,8 @@ public sealed partial class CloudView3D : FrameworkElement
         var w = ActualWidth; var h = ActualHeight;
         if (w < 2 || h < 2) return;
         _pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var surface=!HasCloud&&TryFindResource("RowBg") is Brush emptyBrush?emptyBrush:new SolidColorBrush(Color.FromRgb(35,35,36));
+        var surface = !HasCloud && TryFindResource("ImageSurface") is Brush emptyBrush
+            ? emptyBrush : new SolidColorBrush(Color.FromRgb(35, 35, 36));
         dc.DrawRectangle(surface, null, new Rect(0, 0, w, h));
         RenderedPointCount = RenderedBoxCount = RenderedLabelCount = RenderedNativeOverlayCount = 0;
         UnsupportedNativeTypes = Array.Empty<string>();

@@ -364,19 +364,25 @@ public partial class ImageView : UserControl
             throw new InvalidOperationException("当前视图没有图像");
         return source;
     }
-    internal static BitmapSource CompositeResultOverlays(BitmapSource source, IReadOnlyList<NativeOverlay3D> overlays)
+    internal static BitmapSource CompositeResultOverlays(BitmapSource source, IReadOnlyList<NativeOverlay3D> overlays, ProductionImageCaption caption = null)
     {
         var width = source.PixelWidth;
         var height = source.PixelHeight;
-        var overlay = new NativeOverlay2D { ImageTransform = new MatrixTransform(Matrix.Identity) };
-        overlay.SetOverlays(overlays, width, height);
-        overlay.Measure(new Size(width, height));
-        overlay.Arrange(new Rect(0, 0, width, height));
+        var size = new Size(width, height);
+        var bounds = new Rect(size);
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
-            dc.DrawImage(source, new Rect(0, 0, width, height));
-            dc.DrawRectangle(new VisualBrush(overlay), null, new Rect(0, 0, width, height));
+            dc.DrawImage(source, bounds);
+            if (overlays.Count > 0)
+            {
+                var overlay = new NativeOverlay2D { ImageTransform = new MatrixTransform(Matrix.Identity) };
+                overlay.SetOverlays(overlays, width, height);
+                overlay.Measure(size);
+                overlay.Arrange(bounds);
+                dc.DrawRectangle(new VisualBrush(overlay), null, bounds);
+            }
+            caption?.Draw(dc, size);
         }
         var result = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         result.Render(visual);

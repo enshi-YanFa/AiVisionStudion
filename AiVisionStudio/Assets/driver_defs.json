@@ -199203,37 +199203,6 @@
     "driver": "SavePointCloud",
     "params": [
       {
-        "depends": {
-          "Method": "Continuous"
-        },
-        "field": "input",
-        "type": "list",
-        "prefix": "column",
-        "children": {
-          "Custom Text": {
-            "type": "bind",
-            "support": [
-              "int",
-              "string"
-            ]
-          },
-          "Enable": {
-            "type": "bool"
-          }
-        },
-        "value": {
-          "Enable": true
-        },
-        "bind": [
-          "Custom Text"
-        ],
-        "name": "_input_list",
-        "default": [
-          "Prefix Enable",
-          "Stamp Enable"
-        ]
-      },
-      {
         "field": "input",
         "type": "im",
         "name": "IM In",
@@ -199310,9 +199279,7 @@
         "type": "enum",
         "items": [
           "PCD",
-          "PLY",
-          "TXT",
-          "CSV"
+          "PLY"
         ],
         "name": "Format",
         "default": "PCD"
@@ -199331,124 +199298,9 @@
           "Method": "Continuous"
         },
         "field": "basic",
-        "type": "enum",
-        "items": [
-          "TimeStamp",
-          "Index"
-        ],
-        "name": "Stamp",
-        "default": "TimeStamp"
-      },
-      {
-        "depends": {
-          "Method": "Continuous",
-          "Stamp": "TimeStamp"
-        },
-        "field": "basic",
         "type": "string",
         "name": "TimeStamp Format",
         "default": ""
-      },
-      {
-        "depends": {
-          "Method": "Continuous",
-          "Stamp": "Index"
-        },
-        "field": "basic",
-        "type": "int",
-        "min": 0,
-        "max": 99999,
-        "name": "Max Index",
-        "default": 10
-      },
-      {
-        "depends": {
-          "Method": "Continuous"
-        },
-        "field": "basic",
-        "type": "group",
-        "children": {
-          "Enable": {
-            "type": "bool"
-          },
-          "Method": {
-            "depends": {
-              "Auto Organize": {
-                "Enable": true
-              }
-            },
-            "type": "enum",
-            "items": [
-              "By Date",
-              "Custom"
-            ]
-          },
-          "Delete Outdated Files": {
-            "depends": {
-              "Auto Organize": {
-                "Enable": true,
-                "Method": "By Date"
-              }
-            },
-            "type": "bool"
-          },
-          "File retention days": {
-            "depends": {
-              "Auto Organize": {
-                "Enable": true,
-                "Method": "By Date",
-                "Delete Outdated Files": true
-              }
-            },
-            "type": "int",
-            "min": 1,
-            "max": 100
-          },
-          "Date Format": {
-            "depends": {
-              "Auto Organize": {
-                "Enable": true,
-                "Method": "By Date",
-                "Delete Outdated Files": false
-              }
-            },
-            "type": "string"
-          },
-          "Date Format Delete Outdated Files": {
-            "depends": {
-              "Auto Organize": {
-                "Enable": true,
-                "Method": "By Date",
-                "Delete Outdated Files": true
-              }
-            },
-            "type": "enum",
-            "items": [
-              "%Y_%m_%d",
-              "%Y%m%d",
-              "%Y%m_%d"
-            ]
-          },
-          "Custom": {
-            "depends": {
-              "Auto Organize": {
-                "Enable": true,
-                "Method": "Custom"
-              }
-            },
-            "type": "string"
-          }
-        },
-        "name": "Auto Organize",
-        "default": {
-          "Enable": false,
-          "Method": "By Date",
-          "Delete Outdated Files": false,
-          "File retention days": 10,
-          "Date Format": "%Y_%m_%d",
-          "Date Format Delete Outdated Files": "%Y_%m_%d",
-          "Custom": "%Y_%m_%d"
-        }
       },
       {
         "name": "Source Cloud",
@@ -199486,34 +199338,13 @@
       }
     ],
     "parameter_values": {
-      "_input_list": [
-        "Prefix Enable",
-        "Stamp Enable"
-      ],
-      "Prefix Enable": {
-        "Enable": true
-      },
-      "Stamp Enable": {
-        "Enable": true
-      },
       "IM In": 0,
       "Method": "Fixed",
       "File": "",
       "Directory": "",
       "Format": "PCD",
       "Prefix": "PointCloud",
-      "Stamp": "TimeStamp",
       "TimeStamp Format": "",
-      "Max Index": 10,
-      "Auto Organize": {
-        "Enable": false,
-        "Method": "By Date",
-        "Delete Outdated Files": false,
-        "File retention days": 10,
-        "Date Format": "%Y_%m_%d",
-        "Date Format Delete Outdated Files": "%Y_%m_%d",
-        "Custom": "%Y_%m_%d"
-      },
       "Source Cloud": null,
       "Source File": "",
       "Suffix": ".ply"
@@ -205188,7 +205019,7 @@
           "Float Value"
         ],
         "name": "_input_list",
-        "default": null
+        "default": []
       },
       {
         "field": "basic",
@@ -205207,17 +205038,11 @@
     ],
     "outputs": [],
     "parameter_values": {
-      "_input_list": null,
+      "_input_list": [],
       "Table Name": "",
       "Update Key": ""
     },
-    "parameter_bind": {
-      "column2": {
-        "Bool Value": {
-          "_binded": false
-        }
-      }
-    },
+    "parameter_bind": {},
     "source": {
       "sha256": "d3802890ed020f6bfb46ca6e033300f2983dfd85fabc34933aa995bc0fd08a9c",
       "offset": 26687360,
@@ -209681,10 +209506,10 @@
       },
       {
         "name": "Barcode",
-        "display_name": "电芯条码",
+        "display_name": "电芯条码（可选）",
         "type": "string",
         "default": "",
-        "field": "input"
+        "field": "advance"
       },
       {
         "name": "State",
@@ -209695,10 +209520,23 @@
       },
       {
         "name": "Defects",
-        "display_name": "缺陷列表（绑定 Candidates）",
+        "display_name": "缺陷列表（必绑 Candidates）",
         "type": "bind",
         "default": "",
-        "field": "input"
+        "field": "input",
+        "depends": {
+          "Mode": "2D"
+        }
+      },
+      {
+        "name": "Height Difference",
+        "display_name": "3D 高度差（mm，必绑）",
+        "type": "bind",
+        "default": "",
+        "field": "input",
+        "depends": {
+          "Mode": "3D"
+        }
       },
       {
         "name": "Station Time",
@@ -209727,7 +209565,7 @@
       },
       {
         "name": "Retention Days",
-        "display_name": "保留生产日数",
+        "display_name": "保留天数",
         "type": "int",
         "default": 10,
         "field": "basic",
@@ -209825,6 +209663,9 @@
         "_binded": false
       },
       "Defects": {
+        "_binded": false
+      },
+      "Height Difference": {
         "_binded": false
       },
       "Station Time": {

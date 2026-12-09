@@ -89,7 +89,8 @@ public sealed class StructuredParameterEditor : UserControl
         int Number(string key, int fallback) => _node.Specification?.Raw is {} raw && raw.TryGetProperty(key, out var value) && value.TryGetInt32(out var result) ? Math.Clamp(result, 1, 32) : fallback;
         void AddText(string value, int row, int col)
         {
-            var text = new TextBlock { Text = value, Foreground = Brushes.Gray, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var text = new TextBlock { Text = value, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
             Grid.SetRow(text, row); Grid.SetColumn(text, col); grid.Children.Add(text);
         }
     }

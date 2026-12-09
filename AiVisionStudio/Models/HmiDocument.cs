@@ -37,13 +37,14 @@ public abstract class HmiJsonObject
 
 public sealed class HmiPage : HmiJsonObject
 {
+    internal const string DefaultBackground = "#161838";
     public int Index { get; internal set; }
     public List<HmiElement> Elements { get; } = new();
     public IEnumerable<HmiElement> AllElements => Elements.SelectMany(element => element.DescendantsAndSelf());
     public JsonObject Config => GetNode("editCanvasConfig") as JsonObject;
     public double Width { get => GetNumber("editCanvasConfig.width", 1920); set => Put("editCanvasConfig", "width", value); }
     public double Height { get => GetNumber("editCanvasConfig.height", 1080); set => Put("editCanvasConfig", "height", value); }
-    public string Background { get => GetString("editCanvasConfig.backGround", "#232324"); set => Put("editCanvasConfig", "backGround", value); }
+    public string Background { get => GetString("editCanvasConfig.backGround", DefaultBackground); set => Put("editCanvasConfig", "backGround", value); }
     public string BackgroundImage => GetString("editCanvasConfig.backgroundImage");
     public bool IsSubwindow { get => GetBoolean("editCanvasConfig.isSubwindow"); set => Put("editCanvasConfig", "isSubwindow", value); }
     public string Title

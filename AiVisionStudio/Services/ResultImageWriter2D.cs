@@ -10,13 +10,13 @@ namespace AiVisionStudio.Services;
 internal static class ResultImageWriter2D
 {
     public static void Write(Mat image, IReadOnlyList<NativeOverlay3D> overlays, string path, int jpegQuality = 75,
-        CancellationToken token = default)
+        CancellationToken token = default, ProductionImageCaption caption = null)
     {
         token.ThrowIfCancellationRequested();
         var extension = Path.GetExtension(path).ToLowerInvariant();
         // ONNX already paints all detections into a full-resolution 8-bit Mat. Encode that buffer
         // directly instead of cloning it into a WPF viewer and marshalling a bitmap back.
-        if (overlays.Count == 0 && extension is (".jpg" or ".jpeg") &&
+        if (caption == null && overlays.Count == 0 && extension is (".jpg" or ".jpeg") &&
             image.Depth() == MatType.CV_8U && image.Channels() is 1 or 3)
         {
             if (!Cv2.ImWrite(path, image, new ImageEncodingParam(ImwriteFlags.JpegQuality, jpegQuality)))
@@ -25,12 +25,12 @@ internal static class ResultImageWriter2D
         }
 
         var bitmap = ImageView.ToBitmap(image, out _, out _);
-        if (overlays.Count > 0)
+        if (overlays.Count > 0 || caption != null)
         {
             var source = bitmap;
             void Render()
             {
-                bitmap = ImageView.CompositeResultOverlays(source, overlays);
+                bitmap = ImageView.CompositeResultOverlays(source, overlays, caption);
                 bitmap.Freeze();
             }
             ArchiveRenderThread.Dispatcher.Invoke(Render, DispatcherPriority.Normal, token);

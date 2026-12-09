@@ -778,7 +778,7 @@
           },
           {
             "driver": "3D Region",
-            "cn": "3D区域",
+            "cn": "3D区域运算",
             "children": []
           },
           {
@@ -1548,7 +1548,7 @@
     "children": [
       {
         "driver": "Create Table",
-        "cn": "创建表格",
+        "cn": "创建数据表",
         "children": []
       },
       {
@@ -1578,7 +1578,7 @@
       },
       {
         "driver": "Write Table",
-        "cn": "写表格",
+        "cn": "写入数据表",
         "children": []
       }
     ]
@@ -1599,12 +1599,12 @@
       },
       {
         "driver": "If",
-        "cn": "条件判断",
+        "cn": "条件分支",
         "children": []
       },
       {
         "driver": "End If",
-        "cn": "条件判断结束",
+        "cn": "条件分支结束",
         "children": []
       },
       {
@@ -1644,7 +1644,7 @@
       },
       {
         "driver": "Value Check",
-        "cn": "数值判断",
+        "cn": "数据检查",
         "children": []
       }
     ]
@@ -1686,7 +1686,7 @@
       },
       {
         "driver": "Value Setting",
-        "cn": "赋值",
+        "cn": "变量设置",
         "children": []
       }
     ]

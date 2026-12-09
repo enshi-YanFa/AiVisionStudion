@@ -393,6 +393,12 @@ public static class PcdIO
         => Save(path, c, CancellationToken.None);
 
     public static void Save(string path, PointCloud c, CancellationToken token)
+        => Save(path, c, token, overwrite: true);
+
+    internal static string SaveUnique(string path, PointCloud cloud, CancellationToken token)
+        => Save(path, cloud, token, overwrite: false);
+
+    private static string Save(string path, PointCloud c, CancellationToken token, bool overwrite)
     {
         ArgumentNullException.ThrowIfNull(c);
         token.ThrowIfCancellationRequested();
@@ -418,8 +424,23 @@ public static class PcdIO
             file.Write(Encoding.ASCII.GetBytes(header));
             CloudBinaryWriter.Write(file, c, ply, token);
             file.Dispose();
-            token.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, overwrite: true);
+            string extension = Path.GetExtension(destination);
+            string stem = Path.Combine(directory, Path.GetFileNameWithoutExtension(destination));
+            for (int number = 1; ; number++)
+            {
+                token.ThrowIfCancellationRequested();
+                string candidate = number == 1
+                    ? destination
+                    : stem + "_" + number.ToString(CultureInfo.InvariantCulture) + extension;
+                try
+                {
+                    File.Move(temporary, candidate, overwrite);
+                    return candidate;
+                }
+                catch (IOException ex) when (!overwrite && ((ex.HResult & 0xffff) is 80 or 183 || File.Exists(candidate)))
+                {
+                }
+            }
         }
         catch
         {

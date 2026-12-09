@@ -10,7 +10,7 @@
             <Setter Property="Margin" Value="0,8,0,4"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
-        <Style x:Key="SettingCheck" TargetType="CheckBox">
+        <Style x:Key="SettingCheck" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
             <Setter Property="Margin" Value="0,8,0,8"/>
         </Style>
     </Window.Resources>

@@ -18,7 +18,9 @@ public sealed class ExpressionToolEditor : UserControl
         grid.RowDefinitions.Add(new() { Height = new GridLength(40, GridUnitType.Star) });
         grid.RowDefinitions.Add(new() { Height = new GridLength(5) });
         grid.RowDefinitions.Add(new() { Height = new GridLength(60, GridUnitType.Star) });
-        var editor = new LuaCodeEditor { AcceptsReturn = true, AcceptsTab = true, FontFamily = new FontFamily("Consolas"), FontSize = 14, Padding = new Thickness(12), Background = Brush("#1D1F21"), Foreground = Brush("#C5C8C6"), BorderThickness = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var editor = new LuaCodeEditor { AcceptsReturn = true, AcceptsTab = true, FontFamily = new FontFamily("Consolas"), FontSize = 14, Padding = new Thickness(12), BorderThickness = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        editor.SetResourceReference(BackgroundProperty, "InputBg");
+        editor.SetResourceReference(ForegroundProperty, "Text");
         editor.SetBinding(TextBox.TextProperty, new Binding("SelectedExpressionParameter.Value") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         editor.SetBinding(TextBox.IsReadOnlyProperty, new Binding(nameof(MainViewModel.IsRunning)));
         editor.SetBinding(IsEnabledProperty, new Binding(nameof(MainViewModel.CanEdit)));

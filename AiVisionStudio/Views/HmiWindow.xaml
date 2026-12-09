@@ -2,15 +2,12 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Width="1280" Height="800" MinWidth="640" MinHeight="420"
-        Background="#171719" Foreground="White" FontFamily="Microsoft YaHei UI"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Microsoft YaHei UI"
         PreviewKeyDown="OnWindowPreviewKeyDown" Loaded="OnWindowLoaded" Closed="OnWindowClosed">
     <Window.Resources>
-        <Style x:Key="HmiRuntimeButton" TargetType="Button">
+        <Style x:Key="HmiRuntimeButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Margin" Value="3"/>
             <Setter Property="Padding" Value="12,5"/>
-            <Setter Property="Background" Value="#3a3a40"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="#505058"/>
         </Style>
     </Window.Resources>
     <DockPanel x:Name="_root">
@@ -25,7 +22,7 @@
             <Button x:Name="_runtimeUnlock" DockPanel.Dock="Right" Content="解锁" Visibility="Collapsed"
                     Style="{StaticResource HmiRuntimeButton}" Click="OnUnlock"/>
             <TextBlock x:Name="_status" Margin="12,5,10,5" VerticalAlignment="Center"
-                       Foreground="LightGray" TextTrimming="CharacterEllipsis"/>
+                       Foreground="{StaticResource TextDim}" TextTrimming="CharacterEllipsis"/>
         </DockPanel>
         <Border Padding="0" ClipToBounds="True">
             <Viewbox x:Name="_viewbox" Stretch="Uniform" StretchDirection="Both"

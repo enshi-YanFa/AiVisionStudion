@@ -44,6 +44,8 @@ public partial class ImageView
     private void BuildViewTools()
     {
         Measure2D.ImageTransform=Mat;
+        var iconBrush = (Brush)FindResource("ImageAccent");
+        var buttonStyle = (Style)FindResource("ImageToolButton");
         Add("info","图像信息",()=>InformationVisible=!InformationVisible);
         Add("render","渲染方式",ShowRenderMenu);
         Add("results","显示 / 隐藏检测结果",()=>ResultsVisible=!ResultsVisible);
@@ -62,9 +64,8 @@ public partial class ImageView
         UpdateViewTools();
         void Add(string id,string tip,Action action)
         {
-            var button=new Button{Content=ViewGlyph.Create(id),ToolTip=tip,Width=28,Height=27,Padding=new Thickness(3),
+            var button=new Button{Style=buttonStyle,Content=ViewGlyph.Create(id,iconBrush),ToolTip=tip,Width=28,Height=27,Padding=new Thickness(3),
                 Background=Brushes.Transparent,BorderThickness=new Thickness(0),Focusable=false};
-            if(TryFindResource("CaptionButton") is Style style)button.Style=style;
             button.Click+=(_,e)=>{action();e.Handled=true;};_tools[id]=button;ViewTools.Children.Add(button);
         }
     }

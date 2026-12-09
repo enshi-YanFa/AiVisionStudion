@@ -1,43 +1,34 @@
 using System.Collections;
-using System.Globalization;
 using AiVisionStudio.Services;
 
 namespace AiVisionStudio.Algorithm.Impl;
 
 internal static class ProductionImages2D
 {
-    /// <summary>原图直接编码；渲染图保留算子绘制的像素，并合成当前结果窗口的矢量标注。</summary>
-    public static void Write(OpContext ctx, int slot, bool rendered, int jpegQuality, string path, CancellationToken token)
+    /// <summary>归档图统一绘制判定，渲染图额外合成当前结果窗口的矢量标注。</summary>
+    public static void Write(OpContext ctx, int slot, bool rendered, int jpegQuality, string path, ProductionImageCaption caption, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var image = ctx.Images.Get(slot) ?? throw new InvalidOperationException($"{(rendered ? "结果图" : "原图")} IM{slot} 为空");
         var overlays = rendered ? ctx.NativeOverlays.Where(o => o.ViewIndex == slot || o.ViewIndex < 0).ToArray() : [];
-        ResultImageWriter2D.Write(image, overlays, path, jpegQuality, token);
+        ResultImageWriter2D.Write(image, overlays, path, jpegQuality, token, caption);
         token.ThrowIfCancellationRequested();
     }
 
-    /// <summary>只比较检测算子实际给出的面积。只绑定到框、缺少面积或混合不同单位时，NG 由归档工具放入未分类目录。</summary>
-    public static IReadOnlyList<ArchiveDefect> ReadDefects(object candidates)
+    /// <summary>读取图片标注使用的唯一缺陷类型。</summary>
+    public static string[] ReadDefectTypes(object candidates)
     {
-        if (candidates is null or string) return [];
-        IEnumerable rows = candidates is IReadOnlyDictionary<string,object> single ? new[] { single }
-            : candidates as IEnumerable ?? Array.Empty<object>();
-        var defects = new List<ArchiveDefect>();
-        string commonArea = null;
+        if (candidates is not IEnumerable rows || candidates is string or IReadOnlyDictionary<string, object>)
+            throw new ArgumentException("绑定的 2D 缺陷列表无效，请选择 Candidates 数组");
+        var labels = new List<string>();
         foreach (var item in rows)
         {
-            if (item is not IReadOnlyDictionary<string,object> row) return [];
-            string areaKey = row.ContainsKey("AreaPixels") ? "AreaPixels" : row.ContainsKey("AreaMm2") ? "AreaMm2" : "Area";
-            if (commonArea != null && commonArea != areaKey) return [];
-            if (!row.TryGetValue(areaKey, out var areaValue) ||
-                !double.TryParse(Convert.ToString(areaValue, CultureInfo.InvariantCulture), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out double area) || !double.IsFinite(area) || area <= 0) return [];
-            commonArea = areaKey;
+            if (item is not IReadOnlyDictionary<string, object> row)
+                throw new ArgumentException("2D 缺陷列表中的条目无效，请选择 Candidates 数组");
             var label = row.GetValueOrDefault("ClassName") ?? row.GetValueOrDefault("DefectType") ??
                 row.GetValueOrDefault("Kind") ?? row.GetValueOrDefault("Label");
-            var name = label as string;
-            defects.Add(new ArchiveDefect(string.IsNullOrWhiteSpace(name) ? "未分类" : name, area));
+            labels.Add(label is string text && !string.IsNullOrWhiteSpace(text) ? text.Trim() : "未分类");
         }
-        return defects;
+        return labels.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 }
