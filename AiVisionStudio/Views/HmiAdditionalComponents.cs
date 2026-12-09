@@ -47,6 +47,8 @@ internal static class HmiAdditionalComponents
             Alignment = e.GetString("option.textAlign", "center"), WritingMode = e.GetString("option.writingMode", "horizontal-tb") };
         var border = new Border { Child = text, Padding = new Thickness(e.GetNumber("option.paddingX", 10), e.GetNumber("option.paddingY", 10), e.GetNumber("option.paddingX", 10), e.GetNumber("option.paddingY", 10)),
             BorderBrush = HmiVisuals.Brush(e.GetString("option.borderColor", "#ffffff")), BorderThickness = new Thickness(e.GetNumber("option.borderWidth")), CornerRadius = new CornerRadius(e.GetNumber("option.borderRadius", 5)) };
+        JsonObject previousAssociation = null;
+        var alertOpen = false;
         refresh.Add(() =>
         {
             var value = HmiVisuals.Unwrap(HmiVisuals.Value(e, runtime, host.IsDesignMode));
@@ -55,8 +57,81 @@ internal static class HmiAdditionalComponents
             text.Text = association?["text"]?.ToString() ?? e.GetString("option.defaultText", "noData");
             text.InvalidateVisual();
             border.Background = HmiVisuals.Brush(association?["backgroundColor"]?.ToString() ?? e.GetString("option.defaultBackgroundColor", "#ff0000"));
+            if (host.IsDesignMode || !border.IsVisible || Window.GetWindow(border) is not { IsVisible: true } owner)
+                return;
+
+            if (ReferenceEquals(association, previousAssociation))
+                return;
+
+            previousAssociation = association;
+            var message = association?["alertMessage"]?.ToString();
+            if (string.IsNullOrWhiteSpace(message) || alertOpen)
+                return;
+
+            alertOpen = true;
+            border.Dispatcher.InvokeAsync(() =>
+            {
+                try
+                {
+                    if (border.IsLoaded && border.IsVisible && owner.IsVisible &&
+                        ReferenceEquals(association, previousAssociation))
+                        ShowStateAlert(owner, association, message);
+                }
+                finally
+                {
+                    alertOpen = false;
+                }
+            });
         });
         return border;
+    }
+
+    private static void ShowStateAlert(Window owner, JsonObject association, string message)
+    {
+        double ReadSize(string key, double fallback, double min, double max)
+            => Math.Clamp(HmiVisuals.Number(association[key], fallback), min, max);
+
+        var workArea = SystemParameters.WorkArea;
+        var dialog = new Window
+        {
+            Owner = owner,
+            Title = "系统提醒",
+            Width = Math.Min(workArea.Width, ReadSize("alertWidth", 480, 240, 1600)),
+            Height = Math.Min(workArea.Height, ReadSize("alertHeight", 220, 160, 1000)),
+            Background = HmiVisuals.Brush(HmiVisuals.Text(association["alertBackground"]), "#172A3A"),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false
+        };
+        var panel = new DockPanel { Margin = new Thickness(20, 12, 20, 14) };
+        var confirm = new Button
+        {
+            Content = "确认",
+            MinWidth = 108,
+            MinHeight = 36,
+            Margin = new Thickness(0, 8, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            IsDefault = true,
+            IsCancel = true
+        };
+        DockPanel.SetDock(confirm, Dock.Bottom);
+        confirm.Click += (_, _) => dialog.DialogResult = true;
+        panel.Children.Add(confirm);
+        panel.Children.Add(new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new TextBlock
+            {
+                Text = message,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = HmiVisuals.Brush(HmiVisuals.Text(association["alertForeground"]), "#FFFFFF"),
+                FontSize = ReadSize("alertFontSize", 28, 12, 96)
+            }
+        });
+        dialog.Content = panel;
+        dialog.ShowDialog();
     }
 
     private static FrameworkElement Input(HmiSurface host, HmiElement e, IHmiRuntimeContext runtime, List<Action> refresh)

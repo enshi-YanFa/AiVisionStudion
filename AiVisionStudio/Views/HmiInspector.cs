@@ -292,7 +292,21 @@ public sealed class HmiInspector : UserControl
             else String(panel, "关联字段", "option.associationKey");
             if (e.GetNode("option.associationList") is JsonArray states) for (int i = 0; i < states.Count; i++)
             {
-                var index = i; var path = $"option.associationList[{i}]"; String(panel, "匹配值 " + (i + 1), path + ".value"); if (kind == "TextStateAssociation") String(panel, "显示文字", path + ".text"); Color(panel, "背景颜色", path + ".backgroundColor"); panel.Children.Add(Button("删除状态", () => Commit("删除状态关联", () => EnsureArray(e, "option.associationList").RemoveAt(index), true)));
+                var index = i;
+                var path = $"option.associationList[{i}]";
+                String(panel, "匹配值 " + (i + 1), path + ".value");
+                if (kind == "TextStateAssociation")
+                {
+                    String(panel, "显示文字", path + ".text");
+                    String(panel, "弹窗内容（留空不弹）", path + ".alertMessage");
+                    Number(panel, "弹窗宽度", path + ".alertWidth", 480, 240, 1600);
+                    Number(panel, "弹窗高度", path + ".alertHeight", 220, 160, 1000);
+                    Color(panel, "弹窗背景", path + ".alertBackground", "#172A3A");
+                    Color(panel, "弹窗文字颜色", path + ".alertForeground", "#FFFFFF");
+                    Number(panel, "弹窗文字字号", path + ".alertFontSize", 28, 12, 96);
+                }
+                Color(panel, "背景颜色", path + ".backgroundColor");
+                panel.Children.Add(Button("删除状态", () => Commit("删除状态关联", () => EnsureArray(e, "option.associationList").RemoveAt(index), true)));
             }
             panel.Children.Add(Button("添加状态", () => Commit("添加状态关联", () => EnsureArray(e, "option.associationList").Add(kind == "TextStateAssociation" ? new JsonObject { ["value"] = "", ["text"] = "", ["backgroundColor"] = "#18a058" } : new JsonObject { ["minValue"] = 0, ["maxValue"] = 0, ["color"] = "#ff0000" }), true)));
         }

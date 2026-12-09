@@ -1676,12 +1676,22 @@
       },
       {
         "driver": "Create Text",
+        "cn": "转换文本",
+        "children": []
+      },
+      {
+        "driver": "LiteralText",
         "cn": "创建文本",
         "children": []
       },
       {
         "driver": "String Split",
         "cn": "字符串分割",
+        "children": []
+      },
+      {
+        "driver": "String Concat",
+        "cn": "字符串拼接",
         "children": []
       },
       {

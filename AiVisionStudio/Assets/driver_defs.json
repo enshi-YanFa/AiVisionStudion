@@ -201572,6 +201572,45 @@
     "group": "Variable",
     "version": 1,
     "window": "list_horizontal",
+    "driver": "LiteralText",
+    "params": [
+      { "field": "basic", "type": "string", "name": "Text", "default": "" }
+    ],
+    "outputs": [
+      { "name": "Text", "type": "string" }
+    ],
+    "parameter_values": {
+      "Text": ""
+    }
+  },
+  {
+    "group": "Variable",
+    "version": 1,
+    "window": "list_horizontal",
+    "driver": "String Concat",
+    "params": [
+      { "field": "basic", "type": "string", "name": "First String", "default": "", "support": ["string"] },
+      { "field": "basic", "type": "string", "name": "Second String", "default": "", "support": ["string"] },
+      { "field": "basic", "type": "string", "name": "Separator", "default": "", "support": ["string"] }
+    ],
+    "outputs": [
+      { "name": "Text", "type": "string" }
+    ],
+    "parameter_values": {
+      "First String": "",
+      "Second String": "",
+      "Separator": ""
+    },
+    "parameter_bind": {
+      "First String": { "_binded": false },
+      "Second String": { "_binded": false },
+      "Separator": { "_binded": false }
+    }
+  },
+  {
+    "group": "Variable",
+    "version": 1,
+    "window": "list_horizontal",
     "driver": "String Split",
     "params": [
       {
