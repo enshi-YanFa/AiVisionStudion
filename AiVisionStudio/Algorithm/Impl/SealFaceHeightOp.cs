@@ -142,7 +142,6 @@ public sealed class SealFaceHeightOp : IInspectionOperator
             Path.GetDirectoryName(context.ResolvePath(source)), StringComparison.OrdinalIgnoreCase))
             throw new IOException("请将结果点云保存到扫描文件目录之外，防止目录循环重复读取");
         Directory.CreateDirectory(destination);
-        PcdIO.Save(path, cloud, context.CancellationToken);
-        return path;
+        return PcdIO.SaveUnique(path, cloud, context.CancellationToken);
     }
 }

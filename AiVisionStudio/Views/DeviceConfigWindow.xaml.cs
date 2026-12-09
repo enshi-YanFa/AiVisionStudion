@@ -65,6 +65,18 @@ public sealed partial class DeviceConfigWindow : Window
             _status.Text = "新增相机、PLC 或通信设备，应用后保存到当前工程。";
     }
 
+    private void OnMinimize(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void OnMaximize(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+            SystemCommands.RestoreWindow(this);
+        else
+            SystemCommands.MaximizeWindow(this);
+    }
+
+    private void OnClose(object sender, RoutedEventArgs e) => Close();
+
     /// <summary>提供目录数据；节点模板和新增按钮由 XAML 呈现。</summary>
     private static IReadOnlyList<CatalogGroup> CreateCatalog()
     {

@@ -392,8 +392,9 @@ public partial class MainViewModel
         {
             var raw = node.Specification?.Raw;
             var prefix = raw is { } metadata && metadata.TryGetProperty("prefix", out var prefixNode) ? prefixNode.GetString() : "item";
+            var existingNames = list.Children.OfType<YamlScalarNode>().Select(member => member.Value).ToHashSet(StringComparer.Ordinal);
             var index = 0;
-            while (GetChild(values, prefix + index) != null)
+            while (existingNames.Contains(prefix + index) || GetChild(values, prefix + index) != null || GetChild(bindings, prefix + index) != null)
                 index++;
             var name = prefix + index;
             var value = raw is { } schema && schema.TryGetProperty("value", out var template) ? JsonToYaml(template) : DefaultNode(new ParamSpec { Type = "group", Children = node.Specification?.Children ?? [] });

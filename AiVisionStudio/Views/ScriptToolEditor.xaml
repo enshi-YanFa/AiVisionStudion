@@ -4,15 +4,15 @@
   <Grid.ColumnDefinitions><ColumnDefinition Width="60*"/><ColumnDefinition Width="5"/><ColumnDefinition Width="40*"/></Grid.ColumnDefinitions>
   <Grid>
    <Grid.RowDefinitions><RowDefinition Height="60*"/><RowDefinition Height="5"/><RowDefinition Height="40*"/></Grid.RowDefinitions>
-   <Border Background="#1D1F21" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="4">
+   <Border Background="{StaticResource InputBg}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="4">
     <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-     <ScrollViewer x:Name="LineScroller" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsHitTestVisible="False" Background="#252729">
-      <TextBlock x:Name="LineNumbers" Text="1" Foreground="#777D86" FontFamily="Consolas" FontSize="15" LineHeight="17.578125" LineStackingStrategy="BlockLineHeight" Padding="3,10,9,10" TextAlignment="Right"/>
+     <ScrollViewer x:Name="LineScroller" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsHitTestVisible="False" Background="{StaticResource RowBg}">
+      <TextBlock x:Name="LineNumbers" Text="1" Foreground="{StaticResource TextDim}" FontFamily="Consolas" FontSize="15" LineHeight="17.578125" LineStackingStrategy="BlockLineHeight" Padding="3,10,9,10" TextAlignment="Right"/>
      </ScrollViewer>
      <local:LuaCodeEditor x:Name="CodeEditor" Grid.Column="1" Text="{Binding ScriptParameter.Value,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
        IsReadOnly="{Binding IsRunning}" IsEnabled="{Binding CanEdit}" AcceptsReturn="True" AcceptsTab="True" SpellCheck.IsEnabled="False" FontFamily="Consolas" FontSize="15"
-       Background="#1D1F21" Foreground="#C5C8C6" CaretBrush="White" SelectionBrush="#3B536B" BorderThickness="0" Padding="12,10"
+       Background="{StaticResource InputBg}" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" SelectionBrush="{StaticResource Selected}" BorderThickness="0" Padding="12,10"
        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextChanged="OnCodeChanged" ScrollViewer.ScrollChanged="OnCodeScroll" />
      <Popup x:Name="CompletionPopup" PlacementTarget="{Binding ElementName=CodeEditor}" Placement="Bottom" Focusable="False" StaysOpen="True">
       <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Accent}" BorderThickness="1" Padding="2" MaxWidth="470">

@@ -293,11 +293,11 @@ public sealed partial class HmiWindow
     private FrameworkElement BuildPalette()
     {
         var root = new DockPanel();
-        _componentSearch = new TextBox { Margin = new Thickness(7), Padding = new Thickness(7), ToolTip = "搜索组件名称", Background = HmiVisuals.Brush("#38383b"), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        _componentSearch = new TextBox { Margin = new Thickness(7), Padding = new Thickness(7), ToolTip = "搜索组件名称", Background = ThemeBrush.Resource("InputBg"), Foreground = ThemeBrush.Resource("Text"), BorderThickness = new Thickness(0) };
         var searchRow = new Grid(); searchRow.Children.Add(_componentSearch);
-        var searchHint = new TextBlock { Text = "搜索组件  ⌕", IsHitTestVisible = false, Foreground = HmiVisuals.Brush("#88888d"), Margin = new Thickness(15, 12, 10, 8) }; searchRow.Children.Add(searchHint);
+        var searchHint = new TextBlock { Text = "搜索组件  ⌕", IsHitTestVisible = false, Foreground = ThemeBrush.Resource("TextDim"), Margin = new Thickness(15, 12, 10, 8) }; searchRow.Children.Add(searchHint);
         _componentSearch.TextChanged += (_, _) => { searchHint.Visibility = _componentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; RefreshPalette(); }; DockPanel.SetDock(searchRow, Dock.Top); root.Children.Add(searchRow);
-        var packages = new StackPanel { Width = 58, Background = HmiVisuals.Brush("#29292c") };
+        var packages = new StackPanel { Width = 58, Background = ThemeBrush.Resource("RowBg") };
         foreach (var package in _catalog.Components.GroupBy(c => c.Package))
         {
             var key = package.Key; var label = package.First().PackageName;
@@ -318,7 +318,7 @@ public sealed partial class HmiWindow
         var query = _componentSearch.Text.Trim();
         var entries = _catalog.Components.Where(c => query.Length > 0 || c.Package == _package).ToList();
         _componentCategories.Children.Clear();
-        void Category(string key, string label) { var b = Button(label, (_, _) => { _category = key; RefreshPalette(); }); b.Padding = new Thickness(2, 8, 2, 8); b.Margin = new Thickness(2); b.FontSize = 11; b.BorderThickness = new Thickness(0); if (_category == key) b.Foreground = HmiVisuals.Brush("#60b4e3"); _componentCategories.Children.Add(b); }
+        void Category(string key, string label) { var b = Button(label, (_, _) => { _category = key; RefreshPalette(); }); b.Padding = new Thickness(2, 8, 2, 8); b.Margin = new Thickness(2); b.FontSize = 11; b.BorderThickness = new Thickness(0); if (_category == key) b.Foreground = ThemeBrush.Resource("Accent"); _componentCategories.Children.Add(b); }
         Category(null, "全部"); foreach (var c in entries.GroupBy(c => c.Category)) Category(c.Key, c.First().CategoryName);
         _componentCards.Children.Clear();
         foreach (var c in entries.Where(c => query.Length > 0 ? (c.Title + c.Key).Contains(query, StringComparison.OrdinalIgnoreCase) : _category == null || c.Category == _category))
@@ -326,9 +326,9 @@ public sealed partial class HmiWindow
             var key = c.Key; var card = new StackPanel();
             if (!string.IsNullOrEmpty(c.ThumbnailPath) && File.Exists(c.ThumbnailPath))
                 try { card.Children.Add(new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(c.ThumbnailPath))), Height = 53, Stretch = Stretch.Uniform }); } catch { }
-            if (card.Children.Count == 0) card.Children.Add(new TextBlock { Text = "▧", Foreground = HmiVisuals.Brush("#5faed2"), FontSize = 28, Height = 53, TextAlignment = TextAlignment.Center });
+            if (card.Children.Count == 0) card.Children.Add(new TextBlock { Text = "▧", Foreground = ThemeBrush.Resource("Accent"), FontSize = 28, Height = 53, TextAlignment = TextAlignment.Center });
             card.Children.Add(new TextBlock { Text = c.Title, FontSize = 10, Margin = new Thickness(1, 4, 1, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-            var b = new Button { Content = card, Width = Math.Max(66, (_componentCards.ActualWidth - 13) / 2), Margin = new Thickness(3), Padding = new Thickness(4), Background = HmiVisuals.Brush("#29292d"), Foreground = Brushes.LightGray, BorderThickness = new Thickness(0), ToolTip = c.Title + " · 双击添加或拖入画布" };
+            var b = new Button { Content = card, Width = Math.Max(66, (_componentCards.ActualWidth - 13) / 2), Margin = new Thickness(3), Padding = new Thickness(4), Background = ThemeBrush.Resource("RowBg"), Foreground = ThemeBrush.Resource("TextDim"), BorderThickness = new Thickness(0), ToolTip = c.Title + " · 双击添加或拖入画布" };
             b.MouseDoubleClick += (_, e) => { AddComponent(key); e.Handled = true; };
             Point start = default;
             b.PreviewMouseLeftButtonDown += (_, e) => start = e.GetPosition(b);
@@ -395,7 +395,7 @@ public sealed partial class HmiWindow
         {
             var index = page.Index;
             var b = Button((page.IsSubwindow ? "▣ " : "") + page.Title, (_, _) => SelectEditorPage(index));
-            if (page == Editor.CurrentPage) b.BorderBrush = HmiVisuals.Brush("#54a6cc");
+            if (page == Editor.CurrentPage) b.BorderBrush = ThemeBrush.Resource("Accent");
             var menu = new ContextMenu(); menu.Items.Add(Menu("重命名", () => RenameEditorPage(index))); menu.Items.Add(Menu("复制页面", () => { Editor.SelectPage(index); Editor.DuplicatePage(); }));
             menu.Items.Add(Menu("删除页面", () => { Editor.SelectPage(index); Editor.DeletePage(); })); b.ContextMenu = menu; _pageStrip.Children.Add(b);
         }
@@ -413,7 +413,7 @@ public sealed partial class HmiWindow
         row.Children.Add(label);
         var eye = Tool(element.Hidden ? "○" : "◉", "显示 / 隐藏", () => { Editor.Select([element.Id]); Editor.SetHidden(!element.Hidden); }); eye.Width = 29; eye.Padding = new Thickness(2); row.Children.Add(eye);
         var padlock = Tool(element.Locked ? "▣" : "◇", "锁定 / 解锁", () => { Editor.Select([element.Id]); Editor.SetLocked(!element.Locked); }); padlock.Width = 29; padlock.Padding = new Thickness(2); row.Children.Add(padlock);
-        var item = new TreeViewItem { Header = row, Tag = element.Id, IsExpanded = true, Foreground = Brushes.LightGray, Padding = new Thickness(0, 2, 0, 2) };
+        var item = new TreeViewItem { Header = row, Tag = element.Id, IsExpanded = true, Foreground = ThemeBrush.Resource("TextDim"), Padding = new Thickness(0, 2, 0, 2) };
         label.MouseLeftButtonDown += (_, e) => { Editor.Select([element.Id], Keyboard.Modifiers.HasFlag(ModifierKeys.Control)); e.Handled = true; };
         item.ContextMenu = Surface?.CreateEditorContextMenu(element.Id);
         foreach (var child in element.Children.OrderByDescending(e => e.ZIndex)) item.Items.Add(LayerItem(child)); return item;
@@ -421,7 +421,7 @@ public sealed partial class HmiWindow
     private void UpdateLayerSelection()
     {
         if (_layers == null) return;
-        void Visit(ItemCollection children) { foreach (var item in children.OfType<TreeViewItem>()) { item.Background = Editor.SelectedIds.Contains((string)item.Tag) ? HmiVisuals.Brush("#34434c") : Brushes.Transparent; Visit(item.Items); } } Visit(_layers.Items);
+        void Visit(ItemCollection children) { foreach (var item in children.OfType<TreeViewItem>()) { item.Background = Editor.SelectedIds.Contains((string)item.Tag) ? ThemeBrush.Resource("Selected") : Brushes.Transparent; Visit(item.Items); } } Visit(_layers.Items);
     }
     private void UpdateInspector() => Inspector?.Inspect(Document, Editor.CurrentPage, Editor.SelectedElements.ToArray(), _runtime);
     private void SetSelectedDimension(string path, double value)
@@ -433,7 +433,7 @@ public sealed partial class HmiWindow
     }
     private void RenameEditorPage(int index)
     {
-        var dialog = new Window { Title = "重命名看板", Owner = this, Width = 350, Height = 145, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = HmiVisuals.Brush("#262629") };
+        var dialog = new Window { Title = "重命名看板", Owner = this, Width = 350, Height = 145, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = ThemeBrush.Resource("Bg") };
         var input = new TextBox { Text = Document.Pages[index].Title, Margin = new Thickness(10), Padding = new Thickness(6) }; var panel = new DockPanel();
         var apply = Button("确定", (_, _) => { if (!string.IsNullOrWhiteSpace(input.Text)) { Editor.SelectPage(index); Editor.RenamePage(input.Text.Trim()); dialog.Close(); } }); DockPanel.SetDock(apply, Dock.Bottom); panel.Children.Add(apply); panel.Children.Add(input); dialog.Content = panel; dialog.ShowDialog();
     }
@@ -517,10 +517,10 @@ public sealed partial class HmiWindow
         return false;
     }
     internal static MenuItem Menu(string title, Action action) { var item = new MenuItem { Header = title }; item.Click += (_, _) => action(); return item; }
-    private static Button Tool(string label, string hint, Action action) { var b = Button(label, (_, _) => action()); b.ToolTip = hint; b.Width = 38; b.Padding = new Thickness(3); b.Margin = new Thickness(4, 1, 4, 1); b.Foreground = HmiVisuals.Brush("#5ca7d0"); return b; }
+    private static Button Tool(string label, string hint, Action action) { var b = Button(label, (_, _) => action()); b.ToolTip = hint; b.Width = 38; b.Padding = new Thickness(3); b.Margin = new Thickness(4, 1, 4, 1); b.Foreground = ThemeBrush.Resource("Accent"); return b; }
     private static Brush DotGrid()
     {
-        var draw = new DrawingGroup(); draw.Children.Add(new GeometryDrawing(HmiVisuals.Brush("#191a1f"), null, new RectangleGeometry(new Rect(0, 0, 16, 16)))); draw.Children.Add(new GeometryDrawing(HmiVisuals.Brush("#555963"), null, new EllipseGeometry(new Point(1, 1), .65, .65)));
+        var draw = new DrawingGroup(); draw.Children.Add(new GeometryDrawing(ThemeBrush.Resource("Bg"), null, new RectangleGeometry(new Rect(0, 0, 16, 16)))); draw.Children.Add(new GeometryDrawing(ThemeBrush.Resource("Border"), null, new EllipseGeometry(new Point(1, 1), .65, .65)));
         return new DrawingBrush(draw) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 16, 16), Stretch = Stretch.None };
     }
     private bool _snapEnabled;
@@ -528,42 +528,42 @@ public sealed partial class HmiWindow
     {
         // 动态图层按钮与 XAML 固定工具栏共用模板，避免显式样式覆盖隐式样式后外观不一致。
         var template = (ControlTemplate)resources["HmiChromeButtonTemplate"];
-        var button = new Style(typeof(Button)); button.Setters.Add(new Setter(Control.TemplateProperty, template)); button.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.LightGray)); resources.Add(typeof(Button), button);
-        var tab = new Style(typeof(TabItem)); tab.Setters.Add(new Setter(Control.BackgroundProperty, HmiVisuals.Brush("#27272b"))); tab.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.LightGray)); tab.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(12, 8, 12, 8)));
+        var button = new Style(typeof(Button)); button.Setters.Add(new Setter(Control.TemplateProperty, template)); button.Setters.Add(new Setter(Control.ForegroundProperty, ThemeBrush.Resource("TextDim"))); resources.Add(typeof(Button), button);
+        var tab = new Style(typeof(TabItem)); tab.Setters.Add(new Setter(Control.BackgroundProperty, ThemeBrush.Resource("PanelHead"))); tab.Setters.Add(new Setter(Control.ForegroundProperty, ThemeBrush.Resource("TextDim"))); tab.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(12, 8, 12, 8)));
         var tabBorder = new FrameworkElementFactory(typeof(Border)); tabBorder.Name = "tab"; tabBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty)); tabBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
         var tabContent = new FrameworkElementFactory(typeof(ContentPresenter)); tabContent.SetValue(ContentPresenter.ContentSourceProperty, "Header"); tabBorder.AppendChild(tabContent);
-        var tabTemplate = new ControlTemplate(typeof(TabItem)) { VisualTree = tabBorder }; var selected = new Trigger { Property = TabItem.IsSelectedProperty, Value = true }; selected.Setters.Add(new Setter(Border.BackgroundProperty, HmiVisuals.Brush("#34434b"), "tab")); tabTemplate.Triggers.Add(selected); tab.Setters.Add(new Setter(Control.TemplateProperty, tabTemplate)); resources.Add(typeof(TabItem), tab);
+        var tabTemplate = new ControlTemplate(typeof(TabItem)) { VisualTree = tabBorder }; var selected = new Trigger { Property = TabItem.IsSelectedProperty, Value = true }; selected.Setters.Add(new Setter(Border.BackgroundProperty, ThemeBrush.Resource("Selected"), "tab")); tabTemplate.Triggers.Add(selected); tab.Setters.Add(new Setter(Control.TemplateProperty, tabTemplate)); resources.Add(typeof(TabItem), tab);
         InstallDropDownStyle(resources);
     }
     private static void InstallDropDownStyle(ResourceDictionary resources)
     {
         var comboStyle = new Style(typeof(ComboBox));
-        comboStyle.Setters.Add(new Setter(Control.ForegroundProperty, HmiVisuals.Brush("#dedede")));
-        comboStyle.Setters.Add(new Setter(Control.BackgroundProperty, HmiVisuals.Brush("#38383b")));
-        comboStyle.Setters.Add(new Setter(Control.BorderBrushProperty, HmiVisuals.Brush("#4b4b50")));
+        comboStyle.Setters.Add(new Setter(Control.ForegroundProperty, ThemeBrush.Resource("Text")));
+        comboStyle.Setters.Add(new Setter(Control.BackgroundProperty, ThemeBrush.Resource("InputBg")));
+        comboStyle.Setters.Add(new Setter(Control.BorderBrushProperty, ThemeBrush.Resource("Border")));
         comboStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(7, 5, 25, 5)));
         var grid = new FrameworkElementFactory(typeof(Grid));
         var toggle = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.ToggleButton)); toggle.Name = "DropDownToggle";
         toggle.SetValue(FocusableProperty, false); toggle.SetValue(Control.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty)); toggle.SetValue(Control.BorderThicknessProperty, new Thickness(0));
         toggle.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, new System.Windows.Data.Binding("IsDropDownOpen") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent), Mode = System.Windows.Data.BindingMode.TwoWay });
         var toggleBorder = new FrameworkElementFactory(typeof(Border)); toggleBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty)); toggleBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
-        var arrow = new FrameworkElementFactory(typeof(TextBlock)); arrow.SetValue(TextBlock.TextProperty, "⌄"); arrow.SetValue(TextBlock.ForegroundProperty, HmiVisuals.Brush("#aaaaaf")); arrow.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Right); arrow.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center); arrow.SetValue(MarginProperty, new Thickness(0, 0, 9, 0)); toggleBorder.AppendChild(arrow);
+        var arrow = new FrameworkElementFactory(typeof(TextBlock)); arrow.SetValue(TextBlock.TextProperty, "⌄"); arrow.SetValue(TextBlock.ForegroundProperty, ThemeBrush.Resource("TextDim")); arrow.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Right); arrow.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center); arrow.SetValue(MarginProperty, new Thickness(0, 0, 9, 0)); toggleBorder.AppendChild(arrow);
         toggle.SetValue(Control.TemplateProperty, new ControlTemplate(typeof(System.Windows.Controls.Primitives.ToggleButton)) { VisualTree = toggleBorder }); grid.AppendChild(toggle);
         var selectedContent = new FrameworkElementFactory(typeof(ContentPresenter)); selectedContent.Name = "Selection";
         selectedContent.SetValue(IsHitTestVisibleProperty, false); selectedContent.SetValue(MarginProperty, new TemplateBindingExtension(Control.PaddingProperty)); selectedContent.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
         selectedContent.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ComboBox.SelectionBoxItemProperty)); selectedContent.SetValue(ContentPresenter.ContentTemplateProperty, new TemplateBindingExtension(ComboBox.SelectionBoxItemTemplateProperty)); grid.AppendChild(selectedContent);
-        var edit = new FrameworkElementFactory(typeof(TextBox)); edit.Name = "PART_EditableTextBox"; edit.SetValue(VisibilityProperty, Visibility.Hidden); edit.SetValue(MarginProperty, new Thickness(5, 2, 24, 2)); edit.SetValue(Control.BackgroundProperty, Brushes.Transparent); edit.SetValue(Control.ForegroundProperty, HmiVisuals.Brush("#dedede")); edit.SetValue(Control.BorderThicknessProperty, new Thickness(0)); edit.SetValue(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center); grid.AppendChild(edit);
+        var edit = new FrameworkElementFactory(typeof(TextBox)); edit.Name = "PART_EditableTextBox"; edit.SetValue(VisibilityProperty, Visibility.Hidden); edit.SetValue(MarginProperty, new Thickness(5, 2, 24, 2)); edit.SetValue(Control.BackgroundProperty, Brushes.Transparent); edit.SetValue(Control.ForegroundProperty, ThemeBrush.Resource("Text")); edit.SetValue(Control.BorderThicknessProperty, new Thickness(0)); edit.SetValue(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center); grid.AppendChild(edit);
         var popup = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.Popup)); popup.Name = "PART_Popup"; popup.SetValue(System.Windows.Controls.Primitives.Popup.PlacementProperty, System.Windows.Controls.Primitives.PlacementMode.Bottom); popup.SetValue(System.Windows.Controls.Primitives.Popup.AllowsTransparencyProperty, true); popup.SetValue(System.Windows.Controls.Primitives.Popup.FocusableProperty, false);
         popup.SetValue(System.Windows.Controls.Primitives.Popup.IsOpenProperty, new TemplateBindingExtension(ComboBox.IsDropDownOpenProperty));
-        var popupBorder = new FrameworkElementFactory(typeof(Border)); popupBorder.SetValue(Border.BackgroundProperty, HmiVisuals.Brush("#303034")); popupBorder.SetValue(Border.BorderBrushProperty, HmiVisuals.Brush("#53535b")); popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1)); popupBorder.SetBinding(MinWidthProperty, new System.Windows.Data.Binding("ActualWidth") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+        var popupBorder = new FrameworkElementFactory(typeof(Border)); popupBorder.SetValue(Border.BackgroundProperty, ThemeBrush.Resource("Panel")); popupBorder.SetValue(Border.BorderBrushProperty, ThemeBrush.Resource("Border")); popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1)); popupBorder.SetBinding(MinWidthProperty, new System.Windows.Data.Binding("ActualWidth") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
         var scroll = new FrameworkElementFactory(typeof(ScrollViewer)); scroll.SetValue(MaxHeightProperty, 340d); scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto); var items = new FrameworkElementFactory(typeof(ItemsPresenter)); scroll.AppendChild(items); popupBorder.AppendChild(scroll); popup.AppendChild(popupBorder); grid.AppendChild(popup);
         var comboTemplate = new ControlTemplate(typeof(ComboBox)) { VisualTree = grid };
         var editable = new Trigger { Property = ComboBox.IsEditableProperty, Value = true }; editable.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible, "PART_EditableTextBox")); editable.Setters.Add(new Setter(VisibilityProperty, Visibility.Hidden, "Selection")); comboTemplate.Triggers.Add(editable);
         var disabled = new Trigger { Property = IsEnabledProperty, Value = false }; disabled.Setters.Add(new Setter(OpacityProperty, .4)); comboTemplate.Triggers.Add(disabled);
         comboStyle.Setters.Add(new Setter(Control.TemplateProperty, comboTemplate)); resources.Add(typeof(ComboBox), comboStyle);
-        var itemStyle = new Style(typeof(ComboBoxItem)); itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, HmiVisuals.Brush("#dedede"))); itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent)); itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 6, 8, 6)));
+        var itemStyle = new Style(typeof(ComboBoxItem)); itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, ThemeBrush.Resource("Text"))); itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent)); itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 6, 8, 6)));
         var itemBorder = new FrameworkElementFactory(typeof(Border)); itemBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty)); itemBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty)); itemBorder.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter))); itemStyle.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(ComboBoxItem)) { VisualTree = itemBorder }));
-        var highlight = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true }; highlight.Setters.Add(new Setter(Control.BackgroundProperty, HmiVisuals.Brush("#42505a"))); itemStyle.Triggers.Add(highlight); resources.Add(typeof(ComboBoxItem), itemStyle);
+        var highlight = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true }; highlight.Setters.Add(new Setter(Control.BackgroundProperty, ThemeBrush.Resource("Hover"))); itemStyle.Triggers.Add(highlight); resources.Add(typeof(ComboBoxItem), itemStyle);
     }
 }
 
@@ -574,16 +574,16 @@ public sealed class HmiRuler : FrameworkElement
     public double Offset { get; set; }
     protected override void OnRender(DrawingContext dc)
     {
-        dc.DrawRectangle(HmiVisuals.Brush("#222226"), null, new Rect(RenderSize));
+        dc.DrawRectangle(ThemeBrush.Resource("Panel"), null, new Rect(RenderSize));
         var length = Vertical ? ActualHeight : ActualWidth; var step = Zoom < .3 ? 100 : Zoom < .8 ? 50 : 10;
         var first = (int)Math.Floor(-Offset / (step * Zoom));
         for (var i = first; i * step * Zoom + Offset < length; i++)
         {
             var p = i * step * Zoom + Offset; var major = i % 2 == 0;
-            var pen = new Pen(HmiVisuals.Brush("#69696e"), .5);
+            var pen = new Pen(ThemeBrush.Resource("Border"), .5);
             dc.DrawLine(pen, Vertical ? new Point(22, p) : new Point(p, 22), Vertical ? new Point(major ? 13 : 17, p) : new Point(p, major ? 13 : 17));
             if (!major) continue;
-            var text = new FormattedText((i * step).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 8, HmiVisuals.Brush("#96969d"), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            var text = new FormattedText((i * step).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 8, ThemeBrush.Resource("TextDim"), VisualTreeHelper.GetDpi(this).PixelsPerDip);
             if (Vertical) { dc.PushTransform(new RotateTransform(-90, 3, p - 3)); dc.DrawText(text, new Point(3, p - 3)); dc.Pop(); }
             else dc.DrawText(text, new Point(p + 2, 1));
         }

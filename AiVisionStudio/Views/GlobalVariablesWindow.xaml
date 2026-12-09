@@ -19,7 +19,15 @@
   <DataGrid x:Name="VariablesGrid" Grid.Row="2" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" BeginningEdit="OnBeginningEdit" CellEditEnding="OnCellEdit" SelectionChanged="OnSelection">
    <DataGrid.Columns>
     <DataGridTextColumn Header="名称" Binding="{Binding Name,UpdateSourceTrigger=LostFocus}" Width="165"/>
-    <DataGridComboBoxColumn Header="类型" ItemsSource="{x:Static s:GlobalValue.Types}" SelectedItemBinding="{Binding Type,UpdateSourceTrigger=PropertyChanged}" Width="95"/>
+    <DataGridComboBoxColumn Header="类型" ItemsSource="{x:Static s:GlobalValue.Types}"
+                           SelectedItemBinding="{Binding Type,UpdateSourceTrigger=PropertyChanged}" Width="116" MinWidth="100"
+                           EditingElementStyle="{StaticResource ToolComboBox}">
+     <DataGridComboBoxColumn.ElementStyle>
+      <Style TargetType="ComboBox" BasedOn="{x:Static DataGridComboBoxColumn.DefaultElementStyle}">
+       <Setter Property="Foreground" Value="{StaticResource Text}"/>
+      </Style>
+     </DataGridComboBoxColumn.ElementStyle>
+    </DataGridComboBoxColumn>
     <DataGridTextColumn Header="工程默认值" Binding="{Binding Default}" Width="180" MinWidth="150"/>
     <DataGridTextColumn Header="当前运行值" Binding="{Binding Current}" IsReadOnly="True" Width="180"/>
     <DataGridTemplateColumn Header="来源" Width="72" IsReadOnly="True">
@@ -44,7 +52,7 @@
   </Border>
   <Grid Grid.Row="4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <TextBlock x:Name="StatusText" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,15,0"/>
-   <StackPanel Grid.Column="1" Orientation="Horizontal" x:Name="ApplyActions"><Button Content="应用定义" Click="OnApply" Margin="4,0"/><Button Content="应用并保存工程" Click="OnSave" Background="{StaticResource Accent}" Foreground="White" Margin="4,0"/></StackPanel>
+   <StackPanel Grid.Column="1" Orientation="Horizontal" x:Name="ApplyActions"><Button Content="应用定义" Click="OnApply" Margin="4,0"/><Button Content="应用并保存工程" Click="OnSave" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" Margin="4,0"/></StackPanel>
   </Grid>
  </Grid></Border>
 </Window>

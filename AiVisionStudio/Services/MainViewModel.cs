@@ -1207,6 +1207,10 @@ public partial class MainViewModel : INotifyPropertyChanged
                 if (IsDeepLearningInspection(_selectedOp.Driver) && spec.Name == "Region" && node is YamlScalarNode placeholder
                     && (string.IsNullOrWhiteSpace(placeholder.Value) || placeholder.Value is "null" or "~"))
                     node = null;
+                if (spec.Type == "list" && node is YamlScalarNode emptyList
+                    && (string.IsNullOrWhiteSpace(emptyList.Value) || emptyList.Value.Trim() == "~"
+                        || string.Equals(emptyList.Value.Trim(), "null", StringComparison.OrdinalIgnoreCase)))
+                    node = new YamlSequenceNode();
                 node ??= DefaultNode(spec);
                 AddParameter(spec.Name, spec.Type, node);
             }

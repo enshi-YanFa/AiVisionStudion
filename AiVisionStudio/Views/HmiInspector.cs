@@ -38,7 +38,7 @@ public sealed class HmiInspector : UserControl
     public int SelectionCount => _selection.Length;
     public HmiInspector()
     {
-        Background = HmiVisuals.Brush("#242424"); Foreground = HmiVisuals.Brush("#d8d8d8"); FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 13;
+        Background = ThemeBrush.Resource("Panel"); Foreground = ThemeBrush.Resource("Text"); FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 13;
         var dock = new DockPanel(); DockPanel.SetDock(_message, Dock.Bottom); dock.Children.Add(_message);
         _scroll = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(12, 8, 12, 14) };
         dock.Children.Add(_scroll); Content = dock;
@@ -67,7 +67,7 @@ public sealed class HmiInspector : UserControl
         try
         {
             _body.Children.Clear(); _editors.Clear(); if (_invalidDrafts.Count == 0 && !_lastCommitFailed) _message.Text = "";
-            _body.Children.Add(new Border { Background = HmiVisuals.Brush("#414141"), CornerRadius = new CornerRadius(3), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 14), Child = new TextBlock { Text = _selection.Length == 0 ? "画布配置  ⚙" : _selection.Length == 1 ? "组件配置  ⚒" : $"组件配置 · 已选择 {_selection.Length} 项", TextAlignment = TextAlignment.Center, FontWeight = FontWeights.SemiBold } });
+            _body.Children.Add(new Border { Background = ThemeBrush.Resource("PanelHead"), CornerRadius = new CornerRadius(3), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 14), Child = new TextBlock { Text = _selection.Length == 0 ? "画布配置  ⚙" : _selection.Length == 1 ? "组件配置  ⚒" : $"组件配置 · 已选择 {_selection.Length} 项", TextAlignment = TextAlignment.Center, FontWeight = FontWeights.SemiBold } });
             if (_page == null) { _body.Children.Add(new TextBlock { Text = "请选择看板", Margin = new Thickness(8) }); return; }
             if (_selection.Length == 0) { CanvasFields(); return; }
             BasicFields();
@@ -118,11 +118,11 @@ public sealed class HmiInspector : UserControl
         var values = _selection.Select(e => HmiVisuals.Text(e.GetNode(path)) is { Length: > 0 } text ? text : fallback).Distinct().ToArray();
         return values.Length == 1 ? values[0] : "";
     }
-    private static void Note(Panel panel, string text) => panel.Children.Add(new TextBlock { Text = text, Foreground = HmiVisuals.Brush("#999999"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10), FontSize = 11 });
+    private static void Note(Panel panel, string text) => panel.Children.Add(new TextBlock { Text = text, Foreground = ThemeBrush.Resource("TextDim"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10), FontSize = 11 });
     private StackPanel Section(string title, bool expanded = false)
     {
         var children = new StackPanel { Margin = new Thickness(2, 9, 2, 6) };
-        var expander = new Expander { Header = title, Content = children, IsExpanded = expanded, Foreground = Foreground, Margin = new Thickness(0, 2, 0, 0), Padding = new Thickness(0, 10, 0, 10), BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = HmiVisuals.Brush("#373737") };
+        var expander = new Expander { Header = title, Content = children, IsExpanded = expanded, Foreground = Foreground, Margin = new Thickness(0, 2, 0, 0), Padding = new Thickness(0, 10, 0, 10), BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = ThemeBrush.Resource("Border") };
         _body.Children.Add(expander); return children;
     }
     private static Grid Row(Panel parent, string label, FrameworkElement control, double labelWidth = 85)
@@ -130,8 +130,8 @@ public sealed class HmiInspector : UserControl
         var grid = new Grid { Margin = new Thickness(0, 4, 0, 4) }; grid.ColumnDefinitions.Add(new() { Width = new GridLength(labelWidth) }); grid.ColumnDefinitions.Add(new());
         grid.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) }); Grid.SetColumn(control, 1); grid.Children.Add(control); parent.Children.Add(grid); return grid;
     }
-    private static TextBox Input(string text, bool multiline = false) => new() { Text = text ?? "", Background = HmiVisuals.Brush("#383838"), Foreground = HmiVisuals.Brush("#dedede"), BorderThickness = new Thickness(0), Padding = new Thickness(7, 5, 7, 5), VerticalContentAlignment = VerticalAlignment.Center, AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap, MinHeight = multiline ? 65 : 29, VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden };
-    private static Button Button(string label, Action callback) { var b = new Button { Content = label, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2), Background = HmiVisuals.Brush("#363636"), Foreground = HmiVisuals.Brush("#cccccc"), BorderThickness = new Thickness(0), MinHeight = 28 }; b.Click += (_, _) => callback(); return b; }
+    private static TextBox Input(string text, bool multiline = false) => new() { Text = text ?? "", Background = ThemeBrush.Resource("InputBg"), Foreground = ThemeBrush.Resource("Text"), BorderThickness = new Thickness(0), Padding = new Thickness(7, 5, 7, 5), VerticalContentAlignment = VerticalAlignment.Center, AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap, MinHeight = multiline ? 65 : 29, VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden };
+    private static Button Button(string label, Action callback) { var b = new Button { Content = label, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2), Background = ThemeBrush.Resource("PanelHead"), Foreground = ThemeBrush.Resource("Text"), BorderThickness = new Thickness(0), MinHeight = 28 }; b.Click += (_, _) => callback(); return b; }
     private TextBox String(Panel panel, string label, string path, bool multiline = false, string fallback = "", Action<string> setter = null, string initial = null)
     {
         var field = Input(initial ?? Common(path, fallback), multiline); _editors[path] = field; field.Tag = path;
@@ -197,7 +197,7 @@ public sealed class HmiInspector : UserControl
     }
     private void BasicFields()
     {
-        String(_body, "名称", "chartConfig.title"); if (_selection.Length == 1) { var id = Input(_selection[0].Id); id.IsReadOnly = true; id.Foreground = HmiVisuals.Brush("#909090"); Row(_body, "ID", id); }
+        String(_body, "名称", "chartConfig.title"); if (_selection.Length == 1) { var id = Input(_selection[0].Id); id.IsReadOnly = true; id.Foreground = ThemeBrush.Resource("TextDim"); Row(_body, "ID", id); }
         Number(_body, "宽度 W", "attr.w", 200, 1, 32768); Number(_body, "高度 H", "attr.h", 100, 1, 32768);
         var align = new UniformGrid { Rows = 1, Margin = new Thickness(0, 12, 0, 8) }; foreach (var (label, value) in new[] { ("⇤", "left"), ("↔", "center"), ("⇥", "right"), ("↥", "top"), ("↕", "middle"), ("↧", "bottom") }) { var button = Button(label, () => Align(value)); button.ToolTip = value switch { "left" => "左对齐", "center" => "水平居中", "right" => "右对齐", "top" => "顶对齐", "middle" => "垂直居中", _ => "底对齐" }; align.Children.Add(button); } _body.Children.Add(align);
         Number(_body, "位置 X", "attr.x"); Number(_body, "位置 Y", "attr.y");
@@ -497,7 +497,7 @@ public sealed class HmiInspector : UserControl
         if (e.GetNode(path) is not JsonArray source) return; var panel = Section("默认数据"); Note(panel, "用于设计预览和未绑定数据时的显示。运行时绑定数据不会写入此表。");
         var keys = source.OfType<JsonObject>().SelectMany(x => x.Select(p => p.Key)).Distinct().ToArray(); if (keys.Length == 0) return;
         var copy = new DataTable(); foreach (var key in keys) copy.Columns.Add(key, typeof(string)); foreach (var row in source.OfType<JsonObject>()) copy.Rows.Add(keys.Select(key => (object)HmiVisuals.Text(row[key])).ToArray());
-        var grid = new DataGrid { ItemsSource = copy.DefaultView, AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false, MaxHeight = 230, MinHeight = 110, HeadersVisibility = DataGridHeadersVisibility.Column, Background = HmiVisuals.Brush("#282828"), Foreground = Foreground, RowBackground = HmiVisuals.Brush("#323232"), BorderThickness = new Thickness(0) };
+        var grid = new DataGrid { ItemsSource = copy.DefaultView, AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false, MaxHeight = 230, MinHeight = 110, HeadersVisibility = DataGridHeadersVisibility.Column, Background = ThemeBrush.Resource("Panel"), Foreground = Foreground, RowBackground = ThemeBrush.Resource("RowBg"), BorderThickness = new Thickness(0) };
         for (int i = 0; i < keys.Length; i++) grid.Columns.Add(new DataGridTextColumn { Header = keys[i], Binding = new Binding($"[{i}]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, MinWidth = 75 });
         grid.CellEditEnding += (sender, args) =>
         {

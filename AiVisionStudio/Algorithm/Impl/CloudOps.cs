@@ -238,8 +238,15 @@ public class SavePointCloudOp : IOperator
         if ((p.Bindings.ContainsKey("Source Cloud") || p.Globals.ContainsKey("Source Cloud"))
             && !ReferenceEquals(c, p.Bound("Source Cloud")))
             throw new InvalidOperationException("保存点云与绑定的本轮点云不匹配");
+        string method = p.Str("Method", "Fixed");
         string file;
-        if (p.Str("Method") == "Source filename")
+        if (method == "Continuous")
+        {
+            file = ContinuousPath(ctx, p);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            file = PcdIO.SaveUnique(file, c, ctx.CancellationToken);
+        }
+        else if (method == "Source filename")
         {
             string source = p.Str("Source File"), directory = p.Str("Directory"), suffix = p.Str("Suffix", ".ply");
             if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(directory) ||
@@ -253,13 +260,37 @@ public class SavePointCloudOp : IOperator
             if (string.Equals(Path.TrimEndingDirectorySeparator(destination), Path.GetDirectoryName(Path.GetFullPath(ctx.ResolvePath(source))), StringComparison.OrdinalIgnoreCase))
                 throw new IOException("结果目录与输入目录相同，循环读取会重复处理输出文件");
             Directory.CreateDirectory(destination);
-            file = Path.Combine(destination, Path.GetFileName(source) + suffix);
+            file = PcdIO.SaveUnique(Path.Combine(destination, Path.GetFileName(source) + suffix), c, ctx.CancellationToken);
         }
-        else file = ctx.ResolveOutputPath(p.Str("File")) ?? throw new InvalidOperationException("保存点云：文件路径为空");
-        PcdIO.Save(file, c, ctx.CancellationToken);
+        else
+        {
+            file = ctx.ResolveOutputPath(p.Str("File")) ?? throw new InvalidOperationException("保存点云：文件路径为空");
+            PcdIO.Save(file, c, ctx.CancellationToken);
+        }
         ctx.Vars.Set("File", Path.GetFullPath(file));
         ctx.Log($"保存点云 {Path.GetFileName(file)}：{c.Count} 点", false);
         return true;
+    }
+
+    private static string ContinuousPath(OpContext context, ParamBag parameters)
+    {
+        string directory = parameters.Str("Directory");
+        if (string.IsNullOrWhiteSpace(directory))
+            throw new ArgumentException("请选择连续保存点云的目录");
+        string extension = parameters.Str("Format", "PCD").ToUpperInvariant() switch
+        {
+            "PCD" => ".pcd",
+            "PLY" => ".ply",
+            _ => throw new ArgumentException("连续保存点云支持 PCD 或 PLY 格式")
+        };
+        string format = parameters.Str("TimeStamp Format");
+        string timestamp = context.FrameStartedAt.ToLocalTime().ToString(
+            string.IsNullOrWhiteSpace(format) ? "yyyyMMdd_HHmmssfff" : format, CultureInfo.InvariantCulture);
+        string prefix = parameters.Str("Prefix", "PointCloud").Trim();
+        string name = string.IsNullOrEmpty(prefix) ? timestamp : prefix + "_" + timestamp;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new ArgumentException("文件名前缀或时间格式生成了无效字符");
+        return context.ResolveOutputPath(Path.Combine(directory, name + extension));
     }
 }
 

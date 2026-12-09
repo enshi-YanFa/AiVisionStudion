@@ -5,6 +5,8 @@ namespace AiVisionStudio.Views;
 
 internal static class ThemeBrush
 {
+    public static Brush Resource(string key) => (Brush)Application.Current.FindResource(key);
+
     public static Brush From(string hex)
     {
         var key=hex.ToUpperInvariant() switch
