@@ -33,7 +33,7 @@ internal static class ResultImageWriter2D
                 bitmap = ImageView.CompositeResultOverlays(source, overlays, caption);
                 bitmap.Freeze();
             }
-            ArchiveRenderThread.Dispatcher.Invoke(Render, DispatcherPriority.Normal, token);
+            ArchiveRenderThread.ImageDispatcher.Invoke(Render, DispatcherPriority.Normal, token);
         }
 
         token.ThrowIfCancellationRequested();

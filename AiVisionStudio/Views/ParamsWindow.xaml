@@ -133,7 +133,7 @@
                                        Visibility="Collapsed" IsHitTestVisible="False"/>
                             <StackPanel x:Name="EmptyPreview" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                                 <Path Data="M2,3 L34,3 34,27 2,27 Z M2,23 L11,14 18,20 25,11 34,20 M12,9 A2,2 0 1 1 8,9 A2,2 0 1 1 12,9" Stroke="#65656A" StrokeThickness="1.5" Width="36" Height="30" HorizontalAlignment="Center" />
-                                <TextBlock Text="无图像" Foreground="{StaticResource TextDim}" HorizontalAlignment="Center" Margin="0,10,0,0" />
+                                <TextBlock x:Name="EmptyPreviewText" Text="无图像" Foreground="{StaticResource TextDim}" HorizontalAlignment="Center" Margin="0,10,0,0" />
                             </StackPanel>
                             <Border Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" Padding="8,4"
                                     Background="{StaticResource Panel}" Visibility="{Binding Visibility, ElementName=PreviewFailure}" IsHitTestVisible="False">

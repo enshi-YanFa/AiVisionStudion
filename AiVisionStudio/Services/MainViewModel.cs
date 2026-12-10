@@ -1387,6 +1387,8 @@ public partial class MainViewModel : INotifyPropertyChanged
             item.Error = "";
             AfterEdit();
             Status = $"参数已更新：{item.Name}";
+            if (SelectedOperation.Driver == "Production Archive" && item.Name is ("Mode" or "Save Rendered" or "Result IM" or "Raw IM"))
+                OnPropertyChanged(nameof(SelectedArchiveImage));
             if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device")
                 LoadParams();
             else

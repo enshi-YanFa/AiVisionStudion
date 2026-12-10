@@ -11,9 +11,17 @@ public sealed class ProductionArchiveOp : IOperator
     private const string ArchiveFolderName = "生产存图";
     public string Driver => "Production Archive";
 
+    internal static (string Mode, bool Rendered, int Slot) ReadImageSelection(ParamBag parameters)
+    {
+        string mode = parameters.Str("Mode", "2D");
+        bool rendered = parameters.Bool("Save Rendered", true);
+        int slot = rendered ? parameters.Int("Result IM", 1) : parameters.Int("Raw IM", 0);
+        return (mode, rendered, slot);
+    }
+
     public bool Run(OpContext ctx, ParamBag parameters)
     {
-        var mode = parameters.Str("Mode", "2D");
+        var (mode, rendered, slot) = ReadImageSelection(parameters);
         if (mode is not ("2D" or "3D")) throw new ArgumentException("存图模式应为 2D 或 3D");
         bool is3D = mode == "3D";
         string[] defectTypes = [];
@@ -64,8 +72,6 @@ public sealed class ProductionArchiveOp : IOperator
 
         int quality = parameters.Int("JPEG Quality", 90);
         if (quality is < 1 or > 100) throw new ArgumentOutOfRangeException("JPEG Quality", "JPEG 质量范围为 1 至 100");
-        bool rendered = parameters.Bool("Save Rendered", true);
-        int slot = rendered ? parameters.Int("Result IM", 1) : parameters.Int("Raw IM", 0);
         string role = rendered ? "结果图.jpg" : "原图.jpg";
         string retention = parameters.Str("Retention Mode", "Time");
         const long bytesPerGb = 1L << 30;

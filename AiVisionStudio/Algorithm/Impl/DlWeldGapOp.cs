@@ -37,7 +37,7 @@ public sealed class DlWeldGapOp : IInspectionOperator
         WeldInspectionDisplay.Range(inner, 1, Math.Max(src.Width, src.Height), "内半径");
         WeldInspectionDisplay.Range(outer, inner + 1, Math.Max(src.Width, src.Height) * 2, "外半径");
 
-        var session = ctx.GetOrCreateResource("dl-weld-gap/" + (string.IsNullOrEmpty(ctx.OperationUuid) ? Driver : ctx.OperationUuid), () => new OwnedDlWeldSession());
+        var session = ctx.GetOrCreateModelResource("dl-weld-gap/" + (string.IsNullOrEmpty(ctx.OperationUuid) ? Driver : ctx.OperationUuid), () => new OwnedDlWeldSession());
         using var result = session.Detect(modelDir, mode, src, cx, cy, outer, inner, threshold, ctx.CancellationToken);
         var candidates = result.Candidates; var overlay = result.Overlay;
         ctx.SetImage(output, overlay);

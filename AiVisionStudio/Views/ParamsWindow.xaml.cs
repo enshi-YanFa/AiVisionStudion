@@ -291,7 +291,7 @@ public partial class ParamsWindow : Window
             QueueLayout();
             QueuePreviewRefresh();
         }
-        else if (e.PropertyName is nameof(MainViewModel.SelectedOperation) or nameof(MainViewModel.Is3DTool))
+        else if (e.PropertyName is nameof(MainViewModel.SelectedOperation) or nameof(MainViewModel.Is3DTool) or nameof(MainViewModel.SelectedArchiveImage))
         {
             void Update()
             {
@@ -335,19 +335,22 @@ public partial class ParamsWindow : Window
         var mat = index < 0 ? input.Image : _vm.Images.Get(index);
         var selected = _vm.SelectedOperation;
         bool automatic = !_previewIndex.HasValue && !_previewEditedInput;
+        var archive = automatic ? _vm.SelectedArchiveImage : null;
+        bool showOverlays = _showOverlays && archive?.Rendered != false;
         bool inference = MainViewModel.IsDeepLearningInspection(selected?.Driver);
         var report = inference && _vm.LastOpOutputs.TryGetValue(selected.Uuid, out var value) ? value : null;
         bool completed = selected?.State is (OpState.Ok or OpState.Fail) && report?.Get("InspectionCompleted") is true;
         bool showResult = automatic && completed && report.Get("Image") is OpenCvSharp.Mat { IsDisposed: false };
         if (showResult) mat = (OpenCvSharp.Mat)report.Get("Image");
         var preferCloud = _previewIsCloud ?? _vm.Is3DTool;
-        var hasCloud = cloud != null && cloud.Count > 0;
-        var hasImage = mat != null && !mat.IsDisposed && !mat.Empty();
+        var hasCloud = archive?.Mode != "2D" && cloud != null && cloud.Count > 0;
+        var hasImage = archive?.Mode != "3D" && mat != null && !mat.IsDisposed && !mat.Empty();
         bool slotHasProfile = _vm.Profiles.TryGetValue(index, out var profile) && profile.Count > 0;
         // A later tool may replace the contents of IM Out with a profile or a cloud.
-        var hasProfile = !showResult && slotHasProfile;
+        var hasProfile = archive == null && !showResult && slotHasProfile;
         var cloudMode = !showResult && hasCloud && (preferCloud || !hasImage);
-        PreviewMode.Text = hasProfile ? "1D模式" : cloudMode || (!hasImage && _vm.Is3DTool) ? "3D模式" : "2D模式";
+        PreviewMode.Text = archive is { } selection ? $"{selection.Mode}模式" :
+            hasProfile ? "1D模式" : cloudMode || (!hasImage && _vm.Is3DTool) ? "3D模式" : "2D模式";
         var pane = ImageWorkspace.FindPaneLayout(_vm.SelectedProgram?.LayoutOwner, index);
         string title = index >= 0 ? ImageWorkspace.FormatPaneTitle(index, pane) : "上游输入图像";
         PreviewSlot.Text = showResult ? $"{title} · 检测结果" : title;
@@ -375,15 +378,16 @@ public partial class ParamsWindow : Window
         if (regionPreview) ShowRegionPreview(cloud, index);
         else if (hasProfile) Preview.ShowProfile(profile);
         else if (cloudMode)
-            Preview.ShowCloud(cloud, _showOverlays ? _vm.TextOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null,
-                _showOverlays ? _vm.BoxOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null,
+            Preview.ShowCloud(cloud, showOverlays ? _vm.TextOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null,
+                showOverlays ? _vm.BoxOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null,
                 ImageWorkspace.PaneFrameSource(pane, _vm.Clouds));
         else if (hasImage) Preview.ShowMat(mat);
         else Preview.Clear();
         Preview.SetSourceLabel(index < 0 ? title : showResult ? "" : _vm.GetImageSourceLabel(index));
-        if (!regionPreview) Preview.SetNativeOverlays(_showOverlays ? _vm.NativeOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null);
+        if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null);
         EmptyPreview.Visibility = hasImage || hasCloud || hasProfile ? Visibility.Collapsed : Visibility.Visible;
-        PreviewTextOverlay.Visibility = _showOverlays && !cloudMode && hasImage ? Visibility.Visible : Visibility.Collapsed;
+        EmptyPreviewText.Text = archive?.Mode switch { "2D" => "所选窗口暂无 2D 图像", "3D" => "所选窗口暂无 3D 点云", _ => "无图像" };
+        PreviewTextOverlay.Visibility = archive == null && showOverlays && !cloudMode && hasImage ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void QueuePreviewRefresh()

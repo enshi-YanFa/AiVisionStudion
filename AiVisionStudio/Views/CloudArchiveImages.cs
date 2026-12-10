@@ -26,7 +26,7 @@ internal static class CloudArchiveImages
         var boxes = rendered ? context.Boxes.Where(x => x.ViewIndex < 0 || x.ViewIndex == slot).ToArray() : null;
         var overlays = rendered ? context.NativeOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == slot).ToArray() : null;
 
-        ArchiveRenderThread.Dispatcher.Invoke(() =>
+        ArchiveRenderThread.CloudDispatcher.Invoke(() =>
         {
             var view = new CloudView3D { AxisTickValuesVisible = false };
             view.ShowArchiveCloud(cloud, frame);

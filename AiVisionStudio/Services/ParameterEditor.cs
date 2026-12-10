@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Models;
 using YamlDotNet.RepresentationModel;
 
@@ -786,8 +787,14 @@ public partial class MainViewModel
         return (-1, null);
     }
 
+    internal (string Mode, bool Rendered, int Slot)? SelectedArchiveImage => SelectedOperation?.Driver == "Production Archive"
+        ? ProductionArchiveOp.ReadImageSelection(Algorithm.ParamBag.FromYaml(SelectedOperation.ParametersRaw as YamlNode))
+        : null;
+
     public int GetSelectedPreviewIndex()
     {
+        if (SelectedArchiveImage is { } archive)
+            return archive.Slot;
         var bag = Algorithm.ParamBag.FromYaml(SelectedOperation?.ParametersRaw as YamlNode);
         var input = SelectedPreviewInput().Slot;
         // CreateROI only publishes geometry and overlays on the input cloud, not an IM Out.

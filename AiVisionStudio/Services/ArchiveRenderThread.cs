@@ -2,13 +2,15 @@ using WpfDispatcher = System.Windows.Threading.Dispatcher;
 
 namespace AiVisionStudio.Services;
 
-/// <summary>2D 矢量叠加和 3D 归档共用一个 STA。并行检测等待存图时，渲染不依赖主窗口的消息循环。</summary>
+/// <summary>2D 和 3D 归档分别在独立的 STA 渲染，避免两路存图互相等待或阻塞主窗口。</summary>
 internal static class ArchiveRenderThread
 {
-    private static readonly Lazy<WpfDispatcher> Worker = new(Start);
-    public static WpfDispatcher Dispatcher => Worker.Value;
+    private static readonly Lazy<WpfDispatcher> ImageWorker = new(() => Start("2D"));
+    private static readonly Lazy<WpfDispatcher> CloudWorker = new(() => Start("3D"));
+    public static WpfDispatcher ImageDispatcher => ImageWorker.Value;
+    public static WpfDispatcher CloudDispatcher => CloudWorker.Value;
 
-    private static WpfDispatcher Start()
+    private static WpfDispatcher Start(string mode)
     {
         var ready = new TaskCompletionSource<WpfDispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -19,7 +21,7 @@ internal static class ArchiveRenderThread
                 WpfDispatcher.Run();
             }
             catch (Exception ex) { ready.TrySetException(ex); }
-        }) { Name = "ES-Vision archive renderer", IsBackground = true };
+        }) { Name = $"ES-Vision {mode} archive renderer", IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return ready.Task.GetAwaiter().GetResult();

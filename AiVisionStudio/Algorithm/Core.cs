@@ -417,6 +417,21 @@ public class OpContext
     internal void DisposeInference() { SealInference?.Dispose(); SealInference=null; }
     private readonly object _resourceGate=new();
     private readonly Dictionary<string,IDisposable> _resources=new(StringComparer.Ordinal);
+    private OpContext _modelResourceOwner;
+    private string _modelResourceScope;
+
+    internal void UseParallelModelScope(OpContext parent, string callId, int targetIndex)
+    {
+        _modelResourceOwner = parent._modelResourceOwner ?? parent;
+        _modelResourceScope = $"{parent._modelResourceScope}{callId}/Target{targetIndex}/";
+    }
+
+    // A branch context is discarded each frame. Only reusable model resources live with
+    // the owning engine, and each concurrent target has its own model and preprocessing state.
+    internal T GetOrCreateModelResource<T>(string key, Func<T> factory) where T : class, IDisposable
+        => _modelResourceOwner == null ? GetOrCreateResource(key, factory)
+            : _modelResourceOwner.GetOrCreateResource("parallel-model/" + _modelResourceScope + key, factory);
+
     internal T GetOrCreateResource<T>(string key,Func<T> factory) where T:class,IDisposable
     {
         lock(_resourceGate)

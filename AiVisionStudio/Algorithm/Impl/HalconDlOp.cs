@@ -34,8 +34,8 @@ public sealed class HalconDlOp : IInspectionOperator
             : null;
         if (mask != null && Cv2.CountNonZero(mask) == 0)
             throw new ArgumentException("检测区域未覆盖输入图像");
-        var runtime = context.GetOrCreateResource("halcon-model/" + context.OperationUuid, () => new HalconDlRuntime());
-        var inference = context.GetOrCreateResource("halcon-inference/" + context.OperationUuid, () => new HalconDlInference());
+        var runtime = context.GetOrCreateModelResource("halcon-model/" + context.OperationUuid, () => new HalconDlRuntime());
+        var inference = context.GetOrCreateModelResource("halcon-inference/" + context.OperationUuid, () => new HalconDlInference());
         var result = inference.Run(runtime, model, preprocess, device, precision, source, mask, minConfidence,
             backgroundId, token);
         Mat ownedImage = result.MarkedImage;

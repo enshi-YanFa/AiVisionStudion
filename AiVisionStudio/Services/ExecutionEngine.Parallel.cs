@@ -85,6 +85,7 @@ public partial class ExecutionEngine
                 // Register before allocating native data so failed setup is cleaned up.
                 branches.Add(branch);
                 var child=engine.Context;
+                child.UseParallelModelScope(Context, callId, i);
                 child.ProjectDir=Context.ProjectDir;child.WriteRoot=Context.WriteRoot;child.RecipePath=Context.RecipePath;
                 foreach(var recipe in Context.Recipes)child.Recipes[recipe.Key]=recipe.Value;
                 child.Devices=Context.Devices.Select(device=>device.Copy()).ToArray();

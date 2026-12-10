@@ -41,7 +41,7 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
         string modelPath = context.ResolvePath(parameters.Str("Model File"));
         if (string.IsNullOrEmpty(modelPath)) throw new ArgumentException("请选择 ONNX 分割模型文件");
         var device = SealInferenceSession.ParseDevice(parameters.Str("Inference Device", "Cpu"));
-        var session = context.GetOrCreateResource("onnx-segmentation/" + context.OperationUuid, () => new SealInferenceSession());
+        var session = context.GetOrCreateModelResource("onnx-segmentation/" + context.OperationUuid, () => new SealInferenceSession());
         bool useRegion = parameters.Bool("Use Region");
         var rgb = SealInspectionData.ToRgb(source);
         var result = useRegion
