@@ -335,6 +335,7 @@ public partial class App : Application
         }
         catch { /* 忽略 */ }
         e.Handled = true;
+        if (Services.ExecutionEngine.IsParameterError(e.Exception) && Services.MainViewModel.ShowParameterError(e.Exception.Message)) return;
         MessageBox.Show("发生异常：" + e.Exception.Message, "ES-Vision-Studio", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 }

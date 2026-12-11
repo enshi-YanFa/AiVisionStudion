@@ -197,7 +197,8 @@ public sealed partial class DeviceConfigWindow : Window
         if (FilesSection == null)
             return;
 
-        var protocol = (_list.SelectedItem as DeviceProfile)?.Protocol ?? "";
+        var device = _list.SelectedItem as DeviceProfile;
+        var protocol = device?.Protocol ?? "";
         var sszn = protocol == "深视3D";
         var plc = PlcSdkBridge.ProtocolTypes.ContainsKey(protocol);
         static void Show(FrameworkElement section, bool visible) =>
@@ -217,6 +218,14 @@ public sealed partial class DeviceConfigWindow : Window
         Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
         Show(ShotDeadlineSection, protocol is "TCP 服务器" or "Modbus TCP 服务器");
         Show(NetworkSection, plc || protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "Modbus TCP" or "Modbus TCP 服务器");
+        HeartbeatSettings.IsEnabled = device?.SupportsHeartbeat == true;
+        Show(HeartbeatTextRow, device?.UsesTextHeartbeat == true);
+        Show(HeartbeatRegisterRow, device?.UsesRegisterHeartbeat == true);
+        Show(HeartbeatRegisterHint, device?.UsesRegisterHeartbeat == true);
+        HeartbeatRegisterHint.Text = device?.PollsHeartbeatRegister == true
+            ? "轮询对端保持寄存器。对端应定期递增该值，超时未变化时报警。"
+            : "等待对端写入本机保持寄存器。该值应定期变化，重复写入同一个值不会刷新心跳。";
+        Show(HeartbeatUdpHint, protocol == "UDP");
         Show(RegistersSection, plc || protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站" or "虚拟 I/O");
         Show(SerialSection, protocol is "串口" or "Modbus RTU 主站" or "Modbus RTU 从站");
         Show(PlcSdkSection, plc);
@@ -240,13 +249,31 @@ public sealed partial class DeviceConfigWindow : Window
         bool modbusClient = device?.Protocol == "Modbus TCP";
         bool showStatus = server || camera || modbusClient;
         ListenerStatusRow.Visibility = showStatus ? Visibility.Visible : Visibility.Collapsed;
-        _listenerTimer.IsEnabled = showStatus && IsVisible && !_closed;
-        if (!showStatus) return;
+        bool showHeartbeat = device?.SupportsHeartbeat == true;
+        _listenerTimer.IsEnabled = (showStatus || showHeartbeat) && IsVisible && !_closed;
         if (!ReferenceEquals(_root, _vm.SelectedProgram?.Root))
         {
             ListenerStatusText.Text = "工程已切换，请重新打开设备配置";
+            HeartbeatStatusText.Text = ListenerStatusText.Text;
             return;
         }
+
+        if (device != null)
+        {
+            var heartbeat = showHeartbeat ? _vm.DeviceRuntime.GetHeartbeatStatus(device.Id) : null;
+            var text = heartbeat?.State switch
+            {
+                HeartbeatState.Waiting => device.UsesRegisterHeartbeat ? "等待寄存器变化" : "等待首条心跳",
+                HeartbeatState.Receiving => "心跳正常",
+                HeartbeatState.TimedOut => "心跳超时",
+                _ when !showHeartbeat => "当前协议不支持心跳监测",
+                _ => device.HeartbeatEnabled ? "未启动" : "未启用"
+            };
+            HeartbeatStatusText.Text = heartbeat?.RegisterValue is int value ? $"{text} · 寄存器值 {value}" : text;
+            HeartbeatStatusText.SetResourceReference(TextBlock.ForegroundProperty,
+                heartbeat?.State == HeartbeatState.TimedOut ? "Warn" : "Text");
+        }
+        if (!showStatus) return;
 
         if (camera)
         {
@@ -297,7 +324,7 @@ public sealed partial class DeviceConfigWindow : Window
                 await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning, testConnection: true);
                 status = _vm.Status;
             }
-            else if (profile.Protocol == "Modbus TCP")
+            else if (profile.Protocol == "Modbus TCP" && !profile.MonitorsHeartbeat)
             {
                 await DeviceService.ConnectModbusTcpAsync(profile, _vm.DeviceRuntime, token);
                 status = $"Modbus TCP 已连接 {profile.Host}:{profile.Port}，站号 {profile.UnitId}。读写和发送共用此连接";

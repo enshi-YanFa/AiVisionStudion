@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace AiVisionStudio.Services;
 
@@ -61,7 +62,12 @@ public sealed partial class DeviceRuntime
                 _nativeSessions.TryRemove(p.Id, out _);
                 previous.Dispose();
             }
-            return _nativeSessions.GetOrAdd(p.Id, _ => new RawSession(p.Copy()));
+            return _nativeSessions.GetOrAdd(p.Id, _ =>
+            {
+                var session = new RawSession(p.Copy(), CreateHeartbeat(p));
+                session.StartHeartbeatReceiver();
+                return session;
+            });
         }
     }
 
@@ -91,11 +97,13 @@ public sealed partial class DeviceRuntime
         }
         catch(OperationCanceledException)when(!token.IsCancellationRequested&&timeout.IsCancellationRequested){throw new TimeoutException("接收字符串超时");}
     }
-    private sealed class RawSession(DeviceProfile profile):IDisposable
+    private sealed class RawSession(DeviceProfile profile, HeartbeatMonitor heartbeat):IDisposable
     {
+        public HeartbeatMonitor Heartbeat => heartbeat;
         public bool Matches(DeviceProfile other)
         {
-            if (profile.Protocol != other.Protocol || profile.TimeoutMs != other.TimeoutMs || profile.Terminator != other.Terminator)
+            if (profile.Protocol != other.Protocol || profile.TimeoutMs != other.TimeoutMs || profile.Terminator != other.Terminator ||
+                !profile.SameHeartbeatSettings(other))
                 return false;
             if (profile.Protocol == "串口")
                 return SameSerialSettings(profile, other) && profile.NativeParametersJson == other.NativeParametersJson;
@@ -108,6 +116,83 @@ public sealed partial class DeviceRuntime
         private readonly SemaphoreSlim _connect=new(1),_send=new(1),_read=new(1);
         private readonly object _transportGate=new();private bool _disposed;
         private TcpClient _tcp,_pendingTcp;private UdpClient _udp;private SerialDevice _serial;private readonly List<byte> _pending=new();
+        private readonly Channel<byte[]> _businessMessages = heartbeat == null ? null :
+            Channel.CreateBounded<byte[]>(new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest });
+        private volatile IPEndPoint _udpBusinessPeer;
+
+        public void StartHeartbeatReceiver()
+        {
+            if (heartbeat != null) _ = Task.Run(ReceiveWithHeartbeatAsync);
+        }
+
+        public string StartHeartbeat() => profile.Protocol == "UDP"
+            ? $"已启动 UDP 心跳监测（本机 {profile.Host}:{profile.Port}）"
+            : "已启动心跳监测，等待设备心跳";
+
+        private async Task ReceiveWithHeartbeatAsync()
+        {
+            var token = _closed.Token;
+            var ending = Encoding.UTF8.GetBytes(DeviceProfile.DecodeTerminator(profile.Terminator));
+            var buffer = new byte[65536];
+            while (!token.IsCancellationRequested)
+            {
+                (TcpClient Tcp, UdpClient Udp, SerialDevice Serial) transport = default;
+                try
+                {
+                    transport = await TransportAsync(token);
+                    if (transport.Udp != null)
+                    {
+                        while (!token.IsCancellationRequested)
+                        {
+                            var packet = await transport.Udp.ReceiveAsync(token);
+                            if (heartbeat.TryReceive(HeartbeatContent(packet.Buffer, ending))) continue;
+                            _udpBusinessPeer = packet.RemoteEndPoint;
+                            _businessMessages.Writer.TryWrite(packet.Buffer);
+                        }
+                    }
+                    else
+                    {
+                        var decoder = new HeartbeatFrameDecoder(ending);
+                        while (!token.IsCancellationRequested)
+                        {
+                            var count = transport.Tcp != null
+                                ? await transport.Tcp.GetStream().ReadAsync(buffer, token)
+                                : 0;
+                            var bytes = transport.Tcp != null
+                                ? (count > 0 ? buffer.AsMemory(0, count) : throw new IOException("TCP 对方已断开"))
+                                : transport.Serial.Receive(token).AsMemory();
+                            decoder.Feed(bytes.Span, frame =>
+                            {
+                                if (!heartbeat.TryReceive(HeartbeatContent(frame, ending)))
+                                    _businessMessages.Writer.TryWrite(frame);
+                            });
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or
+                    OperationCanceledException or System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                    if (token.IsCancellationRequested) return;
+                    if (transport.Tcp != null) ResetTcp(transport.Tcp);
+                    lock (_transportGate)
+                    {
+                        if (transport.Udp != null && ReferenceEquals(_udp, transport.Udp))
+                        {
+                            _udp.Dispose();
+                            _udp = null;
+                            _udpBusinessPeer = null;
+                        }
+                        if (transport.Serial != null && ReferenceEquals(_serial, transport.Serial))
+                        {
+                            _serial.Dispose();
+                            _serial = null;
+                        }
+                    }
+                    try { await Task.Delay(500, token); }
+                    catch (OperationCanceledException) { return; }
+                }
+            }
+        }
         private void CheckOpen(){if(_disposed)throw new OperationCanceledException("设备连接已停止",_closed.Token);}
         private void ResetTcp(TcpClient failed)
         {
@@ -126,7 +211,7 @@ public sealed partial class DeviceRuntime
                 }
                 else if(profile.Protocol=="UDP")
                 {
-                    UdpClient udp;if(profile.NativeDriver=="Udp"){if(!IPAddress.TryParse(profile.Host,out var host))throw new ArgumentException("UDP 本地监听地址必须是 IP");udp=new UdpClient(new IPEndPoint(host,profile.Port));}else udp=new UdpClient();
+                    UdpClient udp;if(profile.NativeDriver=="Udp"||heartbeat!=null){if(!IPAddress.TryParse(profile.Host,out var host))throw new ArgumentException("UDP 本地监听地址必须是 IP");udp=new UdpClient(new IPEndPoint(host,profile.Port));}else udp=new UdpClient();
                     try{lock(_transportGate){CheckOpen();token.ThrowIfCancellationRequested();_udp=udp;}}catch{udp.Dispose();throw;}
                 }
                 else if(profile.Protocol=="串口")
@@ -154,6 +239,12 @@ public sealed partial class DeviceRuntime
                 if(tcp!=null)await tcp.GetStream().WriteAsync(bytes,timeout.Token);
                 else if(udp!=null)
                 {
+                    if (heartbeat != null && profile.NativeDriver != "Udp")
+                    {
+                        var peer = _udpBusinessPeer ?? throw new InvalidOperationException("请先接收一条 UDP 业务报文以确定回复地址");
+                        await udp.SendAsync(bytes, peer, timeout.Token);
+                        return;
+                    }
                     var parameters=NativeDeviceConfiguration.Parameters(profile);if(parameters.TryGetProperty("Enable Send",out var enabled)&&!enabled.GetBoolean())throw new InvalidOperationException("UDP 发送已禁用");
                     var host=parameters.TryGetProperty("Remote Host Address",out var address)?address.GetString():profile.Host;var port=parameters.TryGetProperty("Remote Host Port",out var target)?target.GetInt32():profile.Port;
                     await udp.SendAsync(bytes,new IPEndPoint(IPAddress.Parse(host),port),timeout.Token);
@@ -165,6 +256,11 @@ public sealed partial class DeviceRuntime
         }
         public async Task<byte[]> ReceiveAsync(CancellationToken token)
         {
+            if (_businessMessages != null)
+            {
+                using var monitored = CancellationTokenSource.CreateLinkedTokenSource(token, _closed.Token);
+                return await _businessMessages.Reader.ReadAsync(monitored.Token);
+            }
             using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,_closed.Token);token=linked.Token;await _read.WaitAsync(token);TcpClient tcp=null;
             try
             {
@@ -198,7 +294,8 @@ public sealed partial class DeviceRuntime
         {
             TcpClient tcp;UdpClient udp;SerialDevice serial;
             lock(_transportGate){if(_disposed)return;_disposed=true;tcp=_tcp;udp=_udp;serial=_serial;_tcp=null;_udp=null;_serial=null;}
-            try{_closed.Cancel();}finally{tcp?.Dispose();udp?.Dispose();serial?.Dispose();}
+            heartbeat?.Dispose();
+            try{_closed.Cancel();}finally{tcp?.Dispose();udp?.Dispose();serial?.Dispose();_businessMessages?.Writer.TryComplete();}
         }
     }
 }

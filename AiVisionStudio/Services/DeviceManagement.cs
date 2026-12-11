@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using AiVisionStudio.Algorithm.Impl;
 using YamlDotNet.RepresentationModel;
 
@@ -8,6 +9,36 @@ namespace AiVisionStudio.Services;
 public partial class MainViewModel
 {
     public DeviceRuntime DeviceRuntime => _engine.Context.DeviceRuntime;
+    public string HeartbeatAlarm { get; private set; } = "";
+    public bool HasHeartbeatAlarm => HeartbeatAlarm.Length > 0;
+
+    private void OnHeartbeatChanged(string message, bool alarm)
+    {
+        if (message != null) Log(message, alarm);
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not { HasShutdownStarted: false }) return;
+        // The receiver can publish while holding a session lock.
+        dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_disposed) return;
+            var devices = DeviceRuntime.GetHeartbeatAlarms();
+            HeartbeatAlarm = devices.Length == 0 ? "" : "心跳超时 · " + string.Join("、", devices);
+            OnPropertyChanged(nameof(HeartbeatAlarm));
+            OnPropertyChanged(nameof(HasHeartbeatAlarm));
+        }));
+    }
+
+    private void StartConfiguredHeartbeats(IEnumerable<DeviceProfile> devices, DeviceProfile captureSource = null)
+    {
+        foreach (var device in devices.Where(device => device.MonitorsHeartbeat && device.Id != captureSource?.Id))
+        {
+            try { DeviceRuntime.StartHeartbeat(device); }
+            catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or System.Net.Sockets.SocketException)
+            {
+                Log($"{device.Name}：心跳监测启动失败，{error.Message}", true);
+            }
+        }
+    }
     /// <summary>读取当前工程的设备配置，不创建硬件连接。</summary>
     public IReadOnlyList<DeviceProfile> ReadDevices()
     {

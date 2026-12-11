@@ -820,16 +820,23 @@ public partial class MainViewModel
         IsDirty = HasParameterErrors || ProjectFile.Serialize(Programs) != _savedDocument;
     }
 
+    internal void ValidateSelectedParameterFiles()
+    {
+        if (SelectedOperation?.Driver == "HALCON DL Inference")
+            HalconDlOp.ValidateLiteralInputs(Algorithm.ParamBag.FromYaml(SelectedOperation.ParametersRaw as YamlNode), ProjectDirectory);
+    }
+
     /// <summary>运行到选中算子并刷新预览，复用主运行入口的取消、日志和生命周期约束。</summary>
     public async Task TestSelectedAsync()
     {
-        if (!CanEdit || SelectedOperation == null || !ApplyParameters())
+        if (!CanEdit || SelectedOperation == null)
             return;
+        if (!ApplyParameters()) { ShowParameterError(Status); return; }
         var target = SelectedOperation;
         var operations = Operations.ToArray();
         if (!operations.Contains(target))
             return;
-        if (!CheckBeforeRun(target)) return;
+        if (!CheckBeforeRun(target, showDialog: true)) return;
         using var cancellation = new CancellationTokenSource();
         _interactiveCancellation = cancellation;
         IsRunning = true;
@@ -855,6 +862,7 @@ public partial class MainViewModel
             Log(message, error);
         }
         var timer = System.Diagnostics.Stopwatch.StartNew();
+        string parameterError = null;
         try
         {
             _engine.InvalidateExecution();
@@ -864,6 +872,8 @@ public partial class MainViewModel
                 await TestNativeAsync(target, DispatchLog, cancellation.Token);
             else
                 await Task.Run(() => _engine.TestThrough(operations, target, DispatchLog, cancellation.Token));
+            if (!UseNativeKernel && !cancellation.IsCancellationRequested)
+                parameterError = _engine.FirstParameterError;
             await OnUiAsync(() =>
             {
                 RefreshGlobalVars();
@@ -889,6 +899,7 @@ public partial class MainViewModel
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { await OnUiAsync(() => { Status = "测试已停止"; Log(Status); }); }
         catch (Exception ex)
         {
+            if (!cancellation.IsCancellationRequested && ExecutionEngine.IsParameterError(ex)) parameterError ??= ex.Message;
             await OnUiAsync(() =>
             {
                 Status = "测试失败：" + ex.Message;
@@ -897,6 +908,8 @@ public partial class MainViewModel
             });
         }
         finally { await EndInteractiveRunAsync(); }
+        if (parameterError != null && !cancellation.IsCancellationRequested && !_disposeRequested)
+            await OnUiAsync(() => ShowParameterError(parameterError));
     }
 
     private void RefreshSelectedOutputs()

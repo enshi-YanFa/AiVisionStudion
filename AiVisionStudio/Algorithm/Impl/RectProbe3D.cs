@@ -23,7 +23,7 @@ public sealed class RectProbe3DOp : IOperator
     {
         p.Context??=ctx;ctx.CancellationToken.ThrowIfCancellationRequested();
         var im=p.Int("IM In");var cloud=ctx.Clouds.Get(im);
-        if(cloud==null||cloud.Count==0){ctx.Log("3D 方形探针：输入为空",true);return false;}
+        if(cloud==null||cloud.Count==0) return ctx.FailParameter("3D 方形探针：输入为空");
         var selected=CloudRegionSelector.Select(cloud,p);
         if(selected.Count==0)
         {

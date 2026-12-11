@@ -190,15 +190,28 @@ public partial class ParamsWindow : Window
     {
         if(!FinishRoiBeforeTest())return;
         Keyboard.ClearFocus();
-        if (!_vm.CanEdit || !_vm.ApplyParameters())
+        if (!_vm.CanEdit) return;
+        if (!_vm.ApplyParameters())
         {
-            TestStatus.Text = "请修正无效参数";
-            TestStatus.ToolTip = _vm.Status;
+            ShowParameterError(_vm.Status);
+            return;
+        }
+        try { _vm.ValidateSelectedParameterFiles(); }
+        catch (Exception ex) when (ExecutionEngine.IsParameterError(ex))
+        {
+            ShowParameterError(ex.Message);
             return;
         }
         // Native tool Save accepts parameters into the current project; project Save writes the file.
         TestStatus.Text = "参数已保存";
         TestStatus.ToolTip = "已保存到当前工程。使用主窗口的保存按钮写入工程文件。";
+    }
+
+    private void ShowParameterError(string detail)
+    {
+        TestStatus.Text = "请修正无效参数";
+        TestStatus.ToolTip = detail;
+        MainViewModel.ShowParameterError(detail, this);
     }
 
     private async void OnTest(object sender, RoutedEventArgs e)
@@ -213,8 +226,7 @@ public partial class ParamsWindow : Window
         Keyboard.ClearFocus();
         if (!_vm.ApplyParameters())
         {
-            TestStatus.Text = "请修正无效参数";
-            TestStatus.ToolTip = _vm.Status;
+            ShowParameterError(_vm.Status);
             return;
         }
         TestButton.Content = "停止";
@@ -235,8 +247,8 @@ public partial class ParamsWindow : Window
         }
         catch (Exception ex)
         {
-            TestStatus.Text = "测试失败";
-            TestStatus.ToolTip = ex.Message;
+            if (ExecutionEngine.IsParameterError(ex)) ShowParameterError(ex.Message);
+            else { TestStatus.Text = "测试失败"; TestStatus.ToolTip = ex.Message; }
         }
         finally
         {
@@ -526,17 +538,27 @@ public partial class ParamsWindow : Window
             var text = search.Text.Trim();
             list.ItemsSource = text.Length == 0 ? choices : choices.Where(c => c.Label.Contains(text, StringComparison.CurrentCultureIgnoreCase)).ToArray();
         };
-        accept.Click += (_, _) =>
+        void BindSelected()
         {
-            if (list.SelectedItem is not ParameterBindingChoice choice) return;
-            _vm.SetParameterBinding(node, choice);
-            dialog.DialogResult = true;
-        };
+            if (list.SelectedItem is not ParameterBindingChoice choice)
+            {
+                MainViewModel.ShowParameterError($"{node.DisplayName}：请选择要绑定的变量或输出", dialog);
+                return;
+            }
+            try
+            {
+                _vm.SetParameterBinding(node, choice);
+                dialog.DialogResult = true;
+            }
+            catch (Exception ex) when (ExecutionEngine.IsParameterError(ex))
+            {
+                MainViewModel.ShowParameterError($"{node.DisplayName}：{ex.Message}", dialog);
+            }
+        }
+        accept.Click += (_, _) => BindSelected();
         list.MouseDoubleClick += (_, _) =>
         {
-            if (list.SelectedItem is not ParameterBindingChoice choice) return;
-            _vm.SetParameterBinding(node, choice);
-            dialog.DialogResult = true;
+            if (list.SelectedItem is ParameterBindingChoice) BindSelected();
         };
         dialog.ShowDialog();
     }

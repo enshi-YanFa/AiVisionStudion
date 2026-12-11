@@ -13,7 +13,7 @@ public class ProfileCaptureOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null || c.Count == 0) { ctx.Log("轮廓采集：输入为空", true); return false; }
+        if (c == null || c.Count == 0) return ctx.FailParameter("轮廓采集：输入为空");
 
         var cutPlane = p.Str("Cut Plane");
         var pos = p.Dbl("Profile Cut Position", 0);

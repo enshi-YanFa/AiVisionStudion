@@ -9,7 +9,7 @@ public sealed class Blob3DOp : IOperator
     {
         int input = p.Int("IM In", 0);
         var cloud = ctx.Clouds.Get(input);
-        if (cloud == null || cloud.Count == 0) { ctx.Log("3D 斑点：输入为空", true); return false; }
+        if (cloud == null || cloud.Count == 0) return ctx.FailParameter("3D 斑点：输入为空");
         p.Context ??= ctx;
         DetectionOverlay2D.Begin(ctx, Driver);
         var groups = CloudRegionSelector.SelectGroups(cloud, p);

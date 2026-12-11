@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO;
 using System.Net.Sockets;
@@ -15,6 +16,8 @@ namespace AiVisionStudio.Services;
 /// <summary>设备能力入口；图像采集实现在 Acquisition 分部，通信请求在本文件处理。</summary>
 public static partial class DeviceService
 {
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> RtuTransactions = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>判断协议是否提供寄存器或虚拟点位读写。</summary>
     public static bool UsesRegisters(string protocol) => protocol.StartsWith("Modbus") || protocol == "虚拟 I/O" || PlcSdkBridge.ProtocolTypes.ContainsKey(protocol);
     /// <summary>建立当前工程持有的 TCP 连接，读写寄存器由流程或操作员发起。</summary>
@@ -35,6 +38,11 @@ public static partial class DeviceService
         p.Validate();
         if (!p.Enabled)
             throw new InvalidOperationException("设备已禁用");
+        if (p.MonitorsHeartbeat)
+        {
+            token.ThrowIfCancellationRequested();
+            return (runtime ?? throw new InvalidOperationException("没有工程设备会话")).StartHeartbeat(p);
+        }
         if (p.Protocol is "TCP 服务器" or "Modbus TCP 服务器" or "Modbus RTU 从站" or "虚拟 I/O")
             return (runtime ?? throw new InvalidOperationException("没有工程设备会话")).Start(p);
         if (p.Protocol == "深视3D")
@@ -84,6 +92,12 @@ public static partial class DeviceService
         timeout.CancelAfter(p.TimeoutMs);
         if (p.Protocol == "TCP 服务器")
             return await (runtime ?? throw new InvalidOperationException("没有工程设备会话")).ExchangeAsync(p, request, token);
+        if (p.MonitorsHeartbeat && p.UsesTextHeartbeat)
+        {
+            if (runtime == null) throw new InvalidOperationException("没有工程设备会话");
+            if (request.Length > 0) await runtime.SendNativeAsync(p, request, timeout.Token);
+            return await runtime.ReceiveNativeAsync(p, 0, timeout.Token);
+        }
         if (p.Protocol == "串口")
             return await Task.Run(() => { using var port = new SerialDevice(p); var result = port.Exchange(request, timeout.Token); return result.Length > 0 ? result : throw new TimeoutException("串口没有返回数据"); }, timeout.Token);
         if (p.Protocol == "UDP")
@@ -127,11 +141,21 @@ public static partial class DeviceService
             return await PlcSdkBridge.ReadAsync(p, directory ?? AppContext.BaseDirectory, token);
         if (p.Protocol is "虚拟 I/O" or "Modbus TCP 服务器" or "Modbus RTU 从站")
             return (runtime ?? throw new InvalidOperationException("没有工程设备会话")).Read(p);
+        return await ReadModbusRegistersAsync(p, token, runtime).ConfigureAwait(false);
+    }
+
+    internal static async Task<ushort[]> ReadModbusRegistersAsync(DeviceProfile p, CancellationToken token,
+        DeviceRuntime runtime = null, ModbusTcpClientSession client = null)
+    {
         var body = new byte[5];
         body[0] = 3;
         BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(1), (ushort)p.Register);
         BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(3), (ushort)p.RegisterCount);
-        var response = p.Protocol == "Modbus RTU 主站" ? await RtuAsync(p, body, token) : await ModbusAsync(p, body, token, runtime).ConfigureAwait(false);
+        var response = client != null
+            ? await client.ExchangeAsync((byte)p.UnitId, body, p.TimeoutMs, token).ConfigureAwait(false)
+            : p.Protocol == "Modbus RTU 主站"
+                ? await RtuAsync(p, body, token).ConfigureAwait(false)
+                : await ModbusAsync(p, body, token, runtime).ConfigureAwait(false);
         if (response.Length != 2 + p.RegisterCount * 2 || response[1] != p.RegisterCount * 2)
             throw new IOException("Modbus 返回寄存器数量不匹配");
         return Enumerable.Range(0, p.RegisterCount).Select(i => BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(2 + i * 2))).ToArray();
@@ -178,22 +202,30 @@ public static partial class DeviceService
         return await RtuAsync(p, body, timeout.Token).ConfigureAwait(false);
     }
     /// <summary>构造 RTU 帧并核对站号、CRC 和功能码后返回 PDU。</summary>
-    private static Task<byte[]> RtuAsync(DeviceProfile p, byte[] body, CancellationToken token) => Task.Run(() =>
+    private static async Task<byte[]> RtuAsync(DeviceProfile p, byte[] body, CancellationToken token)
     {
-        if (!p.Enabled)
-            throw new InvalidOperationException("设备已禁用");
-        var packet = new byte[body.Length + 3];
-        packet[0] = (byte)p.UnitId;
-        body.CopyTo(packet, 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(packet.Length - 2), DeviceRuntime.Crc(packet.AsSpan(0, packet.Length - 2)));
-        using var port = new SerialDevice(p);
-        var response = port.Exchange(packet, token);
-        if (response.Length < 5 || response[0] != p.UnitId || DeviceRuntime.Crc(response.AsSpan(0, response.Length - 2)) != BinaryPrimitives.ReadUInt16LittleEndian(response.AsSpan(response.Length - 2)))
-            throw new IOException("Modbus RTU 回执 CRC 或站号错误");
-        if (response[1] != (byte)body[0])
-            throw new IOException("Modbus RTU 功能码或异常码：" + response[1]);
-        return response[1..^2];
-    }, token);
+        var serialGate = RtuTransactions.GetOrAdd(p.ComPort, _ => new SemaphoreSlim(1, 1));
+        await serialGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                if (!p.Enabled) throw new InvalidOperationException("设备已禁用");
+                var packet = new byte[body.Length + 3];
+                packet[0] = (byte)p.UnitId;
+                body.CopyTo(packet, 1);
+                BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(packet.Length - 2), DeviceRuntime.Crc(packet.AsSpan(0, packet.Length - 2)));
+                using var port = new SerialDevice(p);
+                var response = port.Exchange(packet, token);
+                if (response.Length < 5 || response[0] != p.UnitId || DeviceRuntime.Crc(response.AsSpan(0, response.Length - 2)) != BinaryPrimitives.ReadUInt16LittleEndian(response.AsSpan(response.Length - 2)))
+                    throw new IOException("Modbus RTU 回执 CRC 或站号错误");
+                if (response[1] != (byte)body[0])
+                    throw new IOException("Modbus RTU 功能码或异常码：" + response[1]);
+                return response[1..^2];
+            }, token).ConfigureAwait(false);
+        }
+        finally { serialGate.Release(); }
+    }
     /// <summary>配置窗口与流程共享工程设备连接；无工程上下文的独立调用在返回时释放资源。</summary>
     private static async Task<byte[]> ModbusAsync(DeviceProfile p, byte[] body, CancellationToken token, DeviceRuntime runtime)
     {

@@ -69,7 +69,7 @@ public sealed partial class HalconDlInference : IDisposable
         using var modelType = ModelField(model, "type");
         string type = modelType.S;
         if (type is not ("classification" or "detection" or "segmentation"))
-            throw new NotSupportedException($"当前 HALCON 工具支持分类、目标检测和语义分割。本模型类型为 {type}。");
+            throw new ArgumentException($"当前 HALCON 工具支持分类、目标检测和语义分割。本模型类型为 {type}。");
 
         EnsureProcedures();
         var settings = Preprocessing(model, modelPath, preprocessPath);
@@ -162,7 +162,14 @@ public sealed partial class HalconDlInference : IDisposable
             call.Execute();
             settings = call.GetOutputCtrlParamTuple("DLPreprocessParam");
         }
-        else HOperatorSet.ReadDict(file.FullName, empty, empty, out settings);
+        else
+        {
+            try { HOperatorSet.ReadDict(file.FullName, empty, empty, out settings); }
+            catch (HOperatorException error)
+            {
+                throw new ArgumentException($"无法读取 HALCON 预处理文件 {file.FullName}：{error.Message}", error);
+            }
+        }
         _preprocessDict?.Dispose();
         _preprocessDict = settings;
         _preprocessKey = key;

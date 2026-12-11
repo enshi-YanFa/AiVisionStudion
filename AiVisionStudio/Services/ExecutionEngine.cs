@@ -247,6 +247,15 @@ public partial class ExecutionEngine
     {
         get; private set;
     }
+    internal string FirstParameterError { get; private set; }
+    internal static bool IsParameterError(Exception error)
+        => error is ArgumentException or FormatException or OverflowException or InvalidCastException
+            or System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException or YamlDotNet.Core.YamlException
+            || error is InvalidOperationException and not ObjectDisposedException;
+
+    private void RecordParameterError(Operation op, string detail)
+        => FirstParameterError ??= op == null ? detail : $"{op.Name}：{detail}";
+
     public event Action<Operation> OperationCompleted;
     public bool IsPaused
     {
@@ -476,6 +485,7 @@ public partial class ExecutionEngine
         catch (Exception ex)
         {
             aborted = true;
+            if (IsParameterError(ex)) RecordParameterError(executingOperation ?? NextOperation, ex.Message);
             if (NextOperation is { } op)
             {
                 op.State = OpState.Fail;
@@ -543,6 +553,7 @@ public partial class ExecutionEngine
         Context.Vars = new VarPool();
         Context.OperationSummary = "";
         Context.CheckFailures = [];
+        Context.ParameterError = null;
         Context.OperationUuid = op.Uuid;
         Context.OperationVersion = op.Version;
         Context.NamedOutputSources = frame.NamedOutputSources;
@@ -552,12 +563,15 @@ public partial class ExecutionEngine
         bool deferred = false;
         IOperator implementation = null;
         ExecutionTraceSession.Ticket traceTicket = null;
+        int current = frame.Position++;
+        int? inputSourceSlot = null;
         try
         {
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlDotNet.RepresentationModel.YamlNode, null, Context);
+            if (op.Driver is "LoadImage" or "LoadPointCloud")
+                inputSourceSlot = p.Int("IM Out");
             if (Trace != null)
                 traceTicket = Trace.Begin(frame.TraceScope, _programs.FirstOrDefault(kv => kv.Value.Any(item => item.Uuid == op.Uuid)).Key ?? "main", op, p, Context);
-            int current = frame.Position++;
             bool success = true;
             switch (op.Driver)
             {
@@ -650,6 +664,8 @@ public partial class ExecutionEngine
                 Context.OpOutputs[op.Uuid] = Context.Vars;
             if (!deferred)
                 Finish(op, success, errors.Count > 0 ? string.Join("; ", errors) : "返回 NG");
+            if (!success && Context.ParameterError is { } parameterError)
+                RecordParameterError(op, parameterError);
         }
         catch (OperationCanceledException)
         {
@@ -659,6 +675,7 @@ public partial class ExecutionEngine
         }
         catch (Exception ex)
         {
+            if (IsParameterError(ex)) RecordParameterError(op, ex.Message);
             if (traceTicket == null)
                 Trace?.MissingOperation(op, ex, Context);
             Finish(op, false, ex.GetType().Name + ": " + ex.Message);
@@ -684,9 +701,8 @@ public partial class ExecutionEngine
                 if (op.State is OpState.Ok or OpState.Fail)
                 {
                     PublishStatus(op, implementation);
-                    if (op.Driver is "LoadImage" or "LoadPointCloud")
+                    if (inputSourceSlot is int slot)
                     {
-                        var slot = ParamBag.FromYaml(op.ParametersRaw as YamlDotNet.RepresentationModel.YamlNode, null, Context).Int("IM Out");
                         if (op.State == OpState.Ok)
                         {
                             var source = Context.OpOutputs[op.Uuid];

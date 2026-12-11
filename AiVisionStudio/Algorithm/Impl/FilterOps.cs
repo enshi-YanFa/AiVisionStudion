@@ -45,7 +45,7 @@ public abstract class UnaryOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log($"{Driver}：输入图像为空", true); return false; }
+        if (src == null) return ctx.FailParameter($"{Driver}：输入图像为空");
         Mat dst = null;
         try { dst = Process(ctx, p, src); }
         catch (Exception ex) { ctx.Log($"{Driver} 失败：{ex.Message}", true); return false; }
@@ -532,7 +532,7 @@ public class ChannelSplitOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("通道分离：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("通道分离：输入为空");
         var mode = P.S(p, "RGB", "Split Mode");
         Mat work = src;
         if (mode.StartsWith("HSV", StringComparison.OrdinalIgnoreCase))

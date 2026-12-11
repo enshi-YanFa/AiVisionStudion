@@ -214,11 +214,18 @@ public class LuaOp : IOperator
 
         foreach (var name in p.StringList("_input_names"))
         {
-            // Valid inputs retain their entry snapshot. A stale, unused binding must not
-            // prevent the chunk from running; reading it still reports the original error.
-            try{env.Set(name,LuaLite.From(p.Input(name)));}
-            catch(InvalidOperationException error)
-            {env.Set(name,new Lazy<object>(()=>throw new InvalidOperationException("脚本输入 "+name+"："+error.Message,error)));}
+            // Snapshot valid inputs now. Report unavailable inputs if the script reads them.
+            try
+            {
+                var value = p.Input(name);
+                env.Set(name, value == null || value is string text && string.IsNullOrWhiteSpace(text)
+                    ? new LuaInputError($"脚本输入 {name} 未绑定或值为空")
+                    : LuaLite.From(value));
+            }
+            catch (InvalidOperationException error)
+            {
+                env.Set(name, new LuaInputError($"脚本输入 {name}：{error.Message}"));
+            }
         }
 
         var texts = new List<object>();
@@ -362,6 +369,8 @@ public class LuaOp : IOperator
             LuaLite.Run(script, env);
         }
         catch (OperationCanceledException) { throw; }
+        catch (LuaInputError error) { return ctx.FailParameter(error.Message); }
+        catch (FormatException error) { return ctx.FailParameter($"Lua 脚本语法错误：{error.Message}"); }
         catch (Exception ex)
         {
             ctx.Log($"Lua 执行失败：{ex.Message}", true);

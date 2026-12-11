@@ -115,7 +115,7 @@ public sealed class Flatness3DOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var cloud = ctx.Clouds.Get(p.Int("IM In"));
-        if (cloud == null || cloud.Count == 0) { ctx.Log("3D平面度：输入点云为空", true); return false; }
+        if (cloud == null || cloud.Count == 0) return ctx.FailParameter("3D平面度：输入点云为空");
         var mode = p.Str("Flatness Mode", "All Points");
         if (mode is not ("All Points" or "Single Average Point" or "Highest Point")) throw new ArgumentException("无效平面度选点方式：" + mode);
         var filter = p.Str("Filter Mode", "None");

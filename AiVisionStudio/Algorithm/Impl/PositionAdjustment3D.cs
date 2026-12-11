@@ -39,7 +39,7 @@ public sealed class PositionAdjustment3DOp : IOperator
     public bool Run(OpContext ctx,ParamBag p)
     {
         var cloud=ctx.Clouds.Get(p.Int("IM In"));
-        if(cloud==null||cloud.Count==0){ctx.Log("3D 位置调整：输入为空",true);return false;}
+        if(cloud==null||cloud.Count==0) return ctx.FailParameter("3D 位置调整：输入为空");
         var mode=p.Str("Mode","position only");
         MeasureVector3 origin; IReadOnlyDictionary<string,object> flags; double angle=0;
         if(mode=="position only")

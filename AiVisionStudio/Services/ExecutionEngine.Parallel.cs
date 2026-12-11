@@ -129,6 +129,7 @@ public partial class ExecutionEngine
             },Context.CancellationToken)).ToArray();
             Task.WhenAll(tasks).GetAwaiter().GetResult();
             Context.CancellationToken.ThrowIfCancellationRequested();
+            FirstParameterError ??= branches.Select(branch => branch.Engine.FirstParameterError).FirstOrDefault(error => error != null);
             foreach(var branch in branches)
                 branch.Executed=branch.Engine._programs.Values.SelectMany(v=>v).Where(op=>op.State is OpState.Ok or OpState.Fail).ToArray();
             long operations=branches.Sum(branch=>(long)branch.Engine._executed);

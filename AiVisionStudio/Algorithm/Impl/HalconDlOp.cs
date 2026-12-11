@@ -13,15 +13,13 @@ public sealed class HalconDlOp : IInspectionOperator
 
     public bool Run(OpContext context, ParamBag parameters)
     {
-        int output = parameters.Int("IM Out", 1);
+        int output = DeepLearningInput.ResultSlot(parameters);
         var source = DeepLearningInput.Prepare(context, parameters, output, out var inputName);
+        var model = ResolveFile(context.ProjectDir, parameters.Str("Model File"), ".hdl", "模型");
+        var preprocess = ResolvePreprocess(context.ProjectDir, parameters.Str("Preprocess File"));
 #if HALCON_DL
         var token = context.CancellationToken;
         token.ThrowIfCancellationRequested();
-        var model = ResolveFile(context, parameters.Str("Model File"), ".hdl", "模型");
-        var preprocess = parameters.Str("Preprocess File").Trim();
-        if (preprocess.Length > 0)
-            preprocess = ResolveFile(context, preprocess, ".hdict", "预处理参数");
         var device = parameters.Str("Inference Device", "tensorrt");
         var precision = parameters.Str("Precision", "float32");
         double minConfidence = parameters.Dbl("Min Confidence", .5);
@@ -112,11 +110,22 @@ public sealed class HalconDlOp : IInspectionOperator
 
 
 
-    private static string ResolveFile(OpContext context, string value, string extension, string label)
+    internal static void ValidateLiteralInputs(ParamBag parameters, string projectDirectory)
+    {
+        bool IsLiteral(string key) => !parameters.Bindings.ContainsKey(key) && !parameters.Globals.ContainsKey(key);
+        if (IsLiteral("IM Out")) DeepLearningInput.ResultSlot(parameters);
+        if (IsLiteral("Model File")) ResolveFile(projectDirectory, parameters.Str("Model File"), ".hdl", "模型");
+        if (IsLiteral("Preprocess File")) ResolvePreprocess(projectDirectory, parameters.Str("Preprocess File"));
+    }
+
+    private static string ResolvePreprocess(string projectDirectory, string value)
+        => string.IsNullOrWhiteSpace(value) ? "" : ResolveFile(projectDirectory, value, ".hdict", "预处理参数");
+
+    private static string ResolveFile(string projectDirectory, string value, string extension, string label)
     {
         if (string.IsNullOrWhiteSpace(value) || !Path.GetExtension(value.Trim()).Equals(extension, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException($"请选择 HALCON {label}文件（{extension}）");
-        var resolved = context.ResolvePath(value.Trim());
+        var resolved = Path.GetFullPath(Path.Combine(projectDirectory, value.Trim()));
         if (!File.Exists(resolved)) throw new FileNotFoundException($"未找到 HALCON {label}文件：{resolved}", resolved);
         return resolved;
     }

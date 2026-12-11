@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Tasks.Dataflow;
+using System.Windows;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Models;
 using YamlDotNet.RepresentationModel;
@@ -101,6 +102,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 
     public MainViewModel(string settingsDirectory = null)
     {
+        DeviceRuntime.HeartbeatChanged += OnHeartbeatChanged;
         _recentFile = Path.Combine(settingsDirectory ?? Path.Combine(AppContext.BaseDirectory, "UserData"), "recent-projects.json");
         if (DriverCatalog.Count == 0)
             DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
@@ -112,10 +114,14 @@ public partial class MainViewModel : INotifyPropertyChanged
             IEnumerable<int> slots;
             if (operation.Driver is "LoadImage" or "LoadPointCloud")
             {
-                var parameters = ParamBag.FromYaml(operation.ParametersRaw as YamlNode, null, _engine.Context);
-                int source = parameters.Int("IM Out");
-                int result = operation.Driver == "LoadPointCloud" ? parameters.Int("Clear Result IM", -1) : -1;
-                slots = result >= 0 && result != source ? [source, result] : [source];
+                try
+                {
+                    var parameters = ParamBag.FromYaml(operation.ParametersRaw as YamlNode, null, _engine.Context);
+                    int source = parameters.Int("IM Out");
+                    int result = operation.Driver == "LoadPointCloud" ? parameters.Int("Clear Result IM", -1) : -1;
+                    slots = result >= 0 && result != source ? [source, result] : [source];
+                }
+                catch (Exception ex) when (operation.IsFail && ExecutionEngine.IsParameterError(ex)) { return; }
             }
             else if (operation.State == OpState.Ok && operation.Driver is ("ES Device Acquire" or "Capture")
                 && LastOpOutputs.TryGetValue(operation.Uuid, out var output))
@@ -197,11 +203,16 @@ public partial class MainViewModel : INotifyPropertyChanged
     /// <summary>从界面启动一次运行或单步；后台计算结束后在 UI 线程统一刷新结果和释放运行状态。</summary>
     public Task RunInteractiveAsync(bool step = false) => RunInteractiveAsync(step, false);
 
-    private async Task RunInteractiveAsync(bool step, bool configurationReady)
+    private async Task<string> RunInteractiveAsync(bool step, bool configurationReady)
     {
-        if (_disposeRequested || _disposed || IsRunning || !ApplyParameters() || Operations.Count == 0)
-            return;
-        if (!IsCycling && !CheckBeforeRun()) return;
+        if (_disposeRequested || _disposed || IsRunning || Operations.Count == 0)
+            return null;
+        if (!ApplyParameters())
+        {
+            if (!IsCycling) ShowParameterError(Status);
+            return Status;
+        }
+        if (!IsCycling && !CheckBeforeRun(showDialog: true)) return null;
         using var cancellation = new CancellationTokenSource();
         _interactiveCancellation = cancellation;
         IsRunning = true;
@@ -210,9 +221,11 @@ public partial class MainViewModel : INotifyPropertyChanged
         var timer = System.Diagnostics.Stopwatch.StartNew();
         bool manualRun = !IsCycling && !step && !UseNativeKernel && !_engine.IsPaused;
         bool keepManualCamera = false;
+        string parameterError = null;
         try
         {
             PrepareRun(configurationReady, manualRun);
+            if (!IsCycling) StartConfiguredHeartbeats(_engine.Context.Devices);
             Status = step ? "单步执行中" : "运行中";
             if (UseNativeKernel)
                 await ExecuteNativeAsync(step, Log, cancellation.Token);
@@ -224,6 +237,8 @@ public partial class MainViewModel : INotifyPropertyChanged
                 else
                     _engine.Run(operations, Log, cancellation.Token);
             });
+            if (!UseNativeKernel && !cancellation.IsCancellationRequested)
+                parameterError = _engine.FirstParameterError;
             await OnUiAsync(() =>
             {
                 FinishRun(timer.Elapsed);
@@ -236,8 +251,28 @@ public partial class MainViewModel : INotifyPropertyChanged
         {
             await OnUiAsync(() => { Status = "运行已停止"; Log(Status); });
         }
-        catch (Exception ex) { await OnUiAsync(() => { Status = "运行失败：" + ex.Message; Log(Status, true); }); }
+        catch (Exception ex)
+        {
+            if (!cancellation.IsCancellationRequested && ExecutionEngine.IsParameterError(ex)) parameterError ??= ex.Message;
+            await OnUiAsync(() => { Status = "运行失败：" + ex.Message; Log(Status, true); });
+        }
         finally { await EndInteractiveRunAsync(keepManualCamera); }
+        if (parameterError != null && !IsCycling && !_disposeRequested)
+            await OnUiAsync(() => ShowParameterError(parameterError));
+        return parameterError;
+    }
+
+    internal static bool ShowParameterError(string detail, Window owner = null)
+    {
+        var application = Application.Current;
+        owner ??= application?.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)
+            ?? application?.MainWindow;
+        if (owner?.IsVisible != true) return false;
+        const string message = "参数设置错误或者为空，请检查参数设置。";
+        if (detail?.Length > 600) detail = detail[..600] + "…";
+        MessageBox.Show(owner, string.IsNullOrWhiteSpace(detail) ? message : message + "\n\n" + detail,
+            "参数设置提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+        return true;
     }
 
     private static Task OnUiAsync(Action action)

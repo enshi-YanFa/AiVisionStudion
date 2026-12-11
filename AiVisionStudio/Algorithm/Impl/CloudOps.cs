@@ -196,7 +196,7 @@ public class LoadPointCloudOp : IOperator
             input=InputFileSelector.Select(ctx,p,Driver,hasCloud&&string.IsNullOrWhiteSpace(p.Str("File Filter"))?SupportedPointExtensions:new[]{".pcd",".ply",".ecd",".txt",".xyz",".csv"});
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException)
-        {ctx.Log("加载点云："+error.Message,true);return false;}
+        {return ctx.FailParameter("加载点云：" + error.Message);}
         var path=input.Path;
 
         PointCloud cloud;
@@ -234,7 +234,7 @@ public class SavePointCloudOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null) { ctx.Log("保存点云：输入为空", true); return false; }
+        if (c == null) return ctx.FailParameter("保存点云：输入为空");
         if ((p.Bindings.ContainsKey("Source Cloud") || p.Globals.ContainsKey("Source Cloud"))
             && !ReferenceEquals(c, p.Bound("Source Cloud")))
             throw new InvalidOperationException("保存点云与绑定的本轮点云不匹配");
@@ -307,7 +307,7 @@ public class CutFilterOp : IOperator
         if (output != input)
             ctx.Clouds.Remove(output);
         var c = ctx.Clouds.Get(input);
-        if (c == null) { ctx.Log("3D 裁剪：输入为空", true); return false; }
+        if (c == null) return ctx.FailParameter("3D 裁剪：输入为空");
 
         var outCloud = new PointCloud();
         var mode = p.Str("Cutting Mode", "X-Range");
@@ -384,7 +384,7 @@ public class PlaneOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null) { ctx.Log("3D 平面：输入为空", true); return false; }
+        if (c == null) return ctx.FailParameter("3D 平面：输入为空");
 
         var idx = CloudRegionSelector.Select(c, p);
         if (idx.Count < 3) { ctx.Log($"3D 平面：有效点 {idx.Count} 个，不足", true); return false; }
@@ -542,7 +542,7 @@ public class HeightOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx, Driver);
         var cloud = ctx.Clouds.Get(p.Int("IM In"));
-        if (cloud == null) { ctx.Log("高度：输入为空", true); return false; }
+        if (cloud == null) return ctx.FailParameter("高度：输入为空");
         var groups = CloudRegionSelector.SelectGroups(cloud, p);
         var region = p.Bool("Use Region") ? p.Raw("Region") : null;
         var isArray = region is IEnumerable<object> && region is not IReadOnlyDictionary<string, object>
@@ -577,7 +577,7 @@ public class HeightOp : IOperator
     private bool RunSingle(OpContext ctx, ParamBag p, List<int> idx)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null) { ctx.Log($"{Prefix}：输入为空", true); return false; }
+        if (c == null) return ctx.FailParameter($"{Prefix}：输入为空");
 
         var plane = p.Bound("Reference Plane") as PlaneObj ?? p.Bound("Basic Plane") as PlaneObj;
         if (plane == null)
@@ -683,7 +683,7 @@ public class CloudFilterOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null || c.Count == 0) { ctx.Log($"{Driver}：输入为空", true); return false; }
+        if (c == null || c.Count == 0) return ctx.FailParameter($"{Driver}：输入为空");
 
         var outCloud = new PointCloud();
         switch (Driver)

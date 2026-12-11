@@ -25,7 +25,7 @@ public sealed class SolderJoint3DOp : IOperator
     {
         p.Context??=ctx;ctx.CancellationToken.ThrowIfCancellationRequested();
         var im=p.Int("IM In");var cloud=ctx.Clouds.Get(im);
-        if(cloud==null||cloud.Count==0){ctx.Log("焊点检测：输入点云为空",true);return false;}
+        if(cloud==null||cloud.Count==0) return ctx.FailParameter("焊点检测：输入点云为空");
         var reference=p.Group("Reference");var toLocal=CloudRegionSelector.CreateReferenceTransform(reference);
         var referenceHeight=p.Dbl("Reference Height");
         if(!double.IsFinite(referenceHeight))throw new ArgumentException("焊点基准高度必须为有限数值");

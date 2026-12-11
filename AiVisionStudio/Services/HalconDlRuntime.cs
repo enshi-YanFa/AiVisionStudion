@@ -143,8 +143,13 @@ public sealed class HalconDlRuntime : IDisposable
     {
         using var supported = DeviceParam(device, "precisions");
         if (!supported.SArr.Contains(precision))
-            throw new NotSupportedException($"{selected.Label} 不支持 {precision}；可用精度：{string.Join("、", supported.SArr)}。");
-        HOperatorSet.ReadDlModel(file, out HTuple model);
+            throw new ArgumentException($"{selected.Label} 不支持 {precision}；可用精度：{string.Join("、", supported.SArr)}。");
+        HTuple model;
+        try { HOperatorSet.ReadDlModel(file, out model); }
+        catch (HOperatorException error)
+        {
+            throw new ArgumentException($"无法读取 HALCON 模型文件 {file}：{error.Message}", error);
+        }
         try
         {
             token.ThrowIfCancellationRequested();
@@ -161,7 +166,7 @@ public sealed class HalconDlRuntime : IDisposable
             {
                 using var castPrecisions = DeviceParam(device, "cast_precisions");
                 if (!castPrecisions.SArr.Contains(precision))
-                    throw new NotSupportedException($"{selected.Label} 不支持将模型优化为 {precision}。");
+                    throw new ArgumentException($"{selected.Label} 不支持将模型优化为 {precision}。");
                 // HALCON's AI² plugin supplies its own defaults and validates their keys.
                 using (var settings = DeviceParam(device, "optimize_for_inference_params"))
                 using (var empty = new HTuple())

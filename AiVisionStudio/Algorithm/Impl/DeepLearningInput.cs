@@ -5,9 +5,16 @@ namespace AiVisionStudio.Algorithm.Impl;
 /// <summary>解析上游的图像绑定或 IM 槽位，在推理前清除该工具的上一帧结果。</summary>
 internal static class DeepLearningInput
 {
+    internal static int ResultSlot(ParamBag parameters)
+    {
+        var value = parameters.Has("IM Out") ? parameters.Raw("IM Out") : 1;
+        if (!TryReadSlot(value, out var slot))
+            throw new ArgumentException("请选择有效的检测结果窗口（IM0–IM31）");
+        return slot;
+    }
+
     internal static Mat Prepare(OpContext context, ParamBag parameters, int output, out string inputName)
     {
-        WeldInspectionDisplay.Range(output, 0, 31, "结果窗口");
         Mat source;
         try { source = ResolveImage(context, parameters, out inputName); }
         catch
@@ -43,11 +50,16 @@ internal static class DeepLearningInput
             if (image.IsDisposed || image.Empty()) throw new InvalidOperationException("绑定的输入图像为空或已释放");
             return image;
         }
-        if (value is not (byte or short or int or long or string) || !int.TryParse(value.ToString(), out int slot)
-            || slot is < 0 or > 31)
+        if (!TryReadSlot(value, out int slot))
             throw new ArgumentException("输入图像应绑定图像输出或有效的 IM 窗口编号（0–31）");
         inputName = $"IM{slot}";
-        return context.Images.Get(slot) ?? throw new InvalidOperationException($"IM{slot} 缺少待检测图像");
+        var source = context.Images.Get(slot);
+        if (source == null || source.IsDisposed || source.Empty())
+            throw new InvalidOperationException($"IM{slot} 缺少待检测图像");
+        return source;
     }
 
+    private static bool TryReadSlot(object value, out int slot)
+        => int.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), out slot)
+            && slot is >= 0 and < 32;
 }

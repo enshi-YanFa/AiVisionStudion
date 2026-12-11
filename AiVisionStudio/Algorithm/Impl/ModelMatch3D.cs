@@ -251,7 +251,7 @@ public sealed class Matching3DOp : IOperator
     {
         ctx.CancellationToken.ThrowIfCancellationRequested();
         var scene = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (scene == null || scene.Count == 0) { ctx.Log("3D匹配：输入点云为空", true); return false; }
+        if (scene == null || scene.Count == 0) return ctx.FailParameter("3D匹配：输入点云为空");
         var modelPath = ctx.ResolvePath(p.Str("Model File"));
         PointCloud model = null;
         if (File.Exists(modelPath))
@@ -324,7 +324,7 @@ public sealed class ProfileCamberedSurfaceOp : IOperator
     {
         ctx.CancellationToken.ThrowIfCancellationRequested();
         var cloud = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (cloud == null || cloud.Count == 0) { ctx.Log("曲面面轮廓度：输入点云为空", true); return false; }
+        if (cloud == null || cloud.Count == 0) return ctx.FailParameter("曲面面轮廓度：输入点云为空");
         var selected = CloudRegionSelector.Select(cloud, p);
         if (selected.Count < 6) { ctx.Log("曲面面轮廓度：区域内点太少", true); return false; }
         var points = selected.Select(i => (x: (double)cloud.X[i], y: (double)cloud.Y[i], z: (double)cloud.Z[i])).ToList();

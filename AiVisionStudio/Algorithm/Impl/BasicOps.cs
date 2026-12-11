@@ -48,7 +48,7 @@ public class LoadImageOp : IOperator
         InputFileSelector.Selection input;
         try{input=InputFileSelector.Select(ctx,p,Driver,".bmp",".jpeg",".jpg",".jpe",".png",".tiff",".tif");}
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException)
-        {ctx.Log("加载图片失败："+error.Message,true);return false;}
+        {return ctx.FailParameter("加载图片失败：" + error.Message);}
         var path=input.Path;
 
         // Preserve depth, grayscale and alpha. Forcing Color silently destroys 16-bit
@@ -89,9 +89,9 @@ public class SaveImageOp : IOperator
     {
         var slot = p.Int("IM In", 0);
         var img = ctx.Images.Get(slot);
-        if (img == null) { ctx.Log($"保存图片失败：IM{slot} 为空", true); return false; }
+        if (img == null) return ctx.FailParameter($"保存图片失败：IM{slot} 为空");
         var file = ctx.ResolveOutputPath(p.Str("File"));
-        if (string.IsNullOrEmpty(file)) { ctx.Log("保存图片失败：未指定文件", true); return false; }
+        if (string.IsNullOrEmpty(file)) return ctx.FailParameter("保存图片失败：未指定文件");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         Cv2.ImWrite(file, img);
         ctx.Log($"保存图片 {Path.GetFileName(file)}", false);
@@ -107,7 +107,7 @@ public class ThresholdOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("阈值二值化：输入图像为空", true); return false; }
+        if (src == null) return ctx.FailParameter("阈值二值化：输入图像为空");
         var lo = p.GroupDbl("Threshold Range", "min", 100);
         var hi = p.GroupDbl("Threshold Range", "max", 255);
         var white = !string.Equals(p.Str("Thresh Type", "White"), "Black", StringComparison.OrdinalIgnoreCase);
@@ -138,7 +138,7 @@ public class MeanFilterOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("均值滤波：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("均值滤波：输入为空");
         var k = Math.Max(1, p.Int("Kernel Size", 3));
         if (k % 2 == 0) k++;
         var dst = new Mat();
@@ -157,7 +157,7 @@ public class GaussianFilterOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("高斯滤波：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("高斯滤波：输入为空");
         var k = Math.Max(1, p.Int("Kernel Size", 3));
         if (k % 2 == 0) k++;
         var dst = new Mat();
@@ -176,7 +176,7 @@ public class MedianFilterOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("中值滤波：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("中值滤波：输入为空");
         var k = Math.Max(1, p.Int("Kernel Size", 3));
         if (k % 2 == 0) k++;
         var dst = new Mat();
@@ -195,7 +195,7 @@ public class SobelFilterOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("Sobel：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("Sobel：输入为空");
         using var gray = Img.ToGray8(src);
         var dst = new Mat();
         Cv2.Sobel(gray, dst, MatType.CV_16S, 1, 0);

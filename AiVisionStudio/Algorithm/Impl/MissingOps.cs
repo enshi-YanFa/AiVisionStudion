@@ -16,7 +16,7 @@ public class CropImageOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("裁剪图片：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("裁剪图片：输入为空");
 
         var (cx, cy, w, h) = ReadRect(p, "Region", src.Width / 2.0, src.Height / 2.0, src.Width, src.Height);
         if (!TryClipRect(cx, cy, w, h, src.Width, src.Height, out var rect))
@@ -79,7 +79,7 @@ public class DisplayDataOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx,Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("数据显示：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("数据显示：输入为空");
 
         var output=p.Int("IM Out",p.Int("IM In"));
         var keys = p.StringList("_input_list");
@@ -137,7 +137,7 @@ public class ShapeModelOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx,Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("模板创建：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("模板创建：输入为空");
 
         var (cx, cy, w, h) = CropImageOp.ReadRect(p, "Region", src.Width / 2.0, src.Height / 2.0, src.Width / 2.0, src.Height / 2.0);
         var requestedFile = P.S(p, "", "Model File", "File", "Save File");
@@ -184,7 +184,7 @@ public class SealantOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx,Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("胶路检测：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("胶路检测：输入为空");
         if(p.Group("Trajectory Options")?.GetValueOrDefault("Points") is IEnumerable<object> path)
         {
             var points=path.OfType<IReadOnlyDictionary<string,object>>().Select(q=>new Point2d(DetectionOverlay2D.Number(q,"X"),DetectionOverlay2D.Number(q,"Y"))).ToArray();

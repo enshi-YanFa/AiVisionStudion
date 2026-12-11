@@ -145,6 +145,21 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public string Parity { get; set; } = "n";
     public int StopBits { get; set; } = 1;
     public string Terminator { get; set; } = "\\n";
+    public bool HeartbeatEnabled { get; set; }
+    public string HeartbeatText { get; set; } = "HEARTBEAT";
+    public int HeartbeatTimeoutMs { get; set; } = 5000;
+    public int HeartbeatRegister { get; set; } = 100;
+    [JsonIgnore]
+    public bool SupportsHeartbeat => UsesTextHeartbeat || UsesRegisterHeartbeat;
+    internal bool UsesTextHeartbeat => Protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "串口";
+    internal bool UsesRegisterHeartbeat => Protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站";
+    internal bool PollsHeartbeatRegister => Protocol is "Modbus TCP" or "Modbus RTU 主站";
+    internal bool MonitorsHeartbeat => Enabled && SupportsHeartbeat && HeartbeatEnabled;
+
+    internal bool SameHeartbeatSettings(DeviceProfile other) => MonitorsHeartbeat == other.MonitorsHeartbeat &&
+        (!MonitorsHeartbeat || (Name == other.Name && HeartbeatTimeoutMs == other.HeartbeatTimeoutMs &&
+            (UsesRegisterHeartbeat ? HeartbeatRegister == other.HeartbeatRegister :
+             HeartbeatText == other.HeartbeatText && Terminator == other.Terminator && TriggerCycleByTcp == other.TriggerCycleByTcp)));
     public string AssemblyPath { get; set; } = "";
     public string TypeName { get; set; } = "";
     public string OptionsJson { get; set; } = "{}";
@@ -180,8 +195,37 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         ValidateCamera();
         ValidateSszn();
         ValidateTransport();
+        ValidateHeartbeat();
         ValidateAdapter();
     }
+
+    private void ValidateHeartbeat()
+    {
+        if (!MonitorsHeartbeat) return;
+        if (HeartbeatTimeoutMs <= 0)
+            throw new ArgumentException("心跳超时必须大于 0 毫秒");
+        if (UsesRegisterHeartbeat)
+        {
+            if (HeartbeatRegister is < 0 or > 65535)
+                throw new ArgumentException("心跳寄存器零起始地址须为 0–65535");
+            if (Protocol == "Modbus TCP 服务器" && TriggerCycleByModbus && HeartbeatRegister == Register)
+                throw new ArgumentException("心跳与拍照触发须使用不同的寄存器");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(HeartbeatText) || HeartbeatText.IndexOfAny(['\r', '\n']) >= 0 ||
+            System.Text.Encoding.UTF8.GetByteCount(HeartbeatText) > 256)
+            throw new ArgumentException("心跳内容必须是非空的单行文本，最长 256 个 UTF-8 字节");
+        var ending = DecodeTerminator(Terminator);
+        if (Protocol != "UDP" && (ending.Length == 0 || HeartbeatText.Contains(ending, StringComparison.Ordinal)))
+            throw new ArgumentException("启用心跳监测时，请设置与心跳内容分开的报文结束符");
+        if (Protocol == "TCP 服务器" && TriggerCycleByTcp &&
+            (ending is not ("\n" or "\r\n") || HeartbeatText == CaptureCommand || HeartbeatText == PauseCommand))
+            throw new ArgumentException("拍照指令和心跳共用 TCP 服务器时，请以换行分隔，并为心跳设置独立的内容");
+        if (Protocol == "UDP" && !System.Net.IPAddress.TryParse(Host, out _))
+            throw new ArgumentException("启用 UDP 心跳监测时，请填写本机监听 IP");
+    }
+
+    internal static string DecodeTerminator(string value) => (value ?? "").Replace("\\r", "\r").Replace("\\n", "\n");
 
     private void ValidateTimeout()
     {

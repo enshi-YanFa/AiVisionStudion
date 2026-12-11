@@ -33,7 +33,7 @@ public class LineFindOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx, Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("查找线：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("查找线：输入为空");
 
         using var gray = Img.ToGray8(src);
         using var blur = new Mat();
@@ -155,7 +155,7 @@ public class CircleFindOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx, Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("查找圆：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("查找圆：输入为空");
 
         using var gray = Img.ToGray8(src);
         using var blur = new Mat();

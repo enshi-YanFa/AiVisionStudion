@@ -157,7 +157,7 @@ public class CaliperLineOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx,Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("1D直线：输入图像为空", true); return false; }
+        if (src == null) return ctx.FailParameter("1D直线：输入图像为空");
         var cal = p.Group("Caliper");
         if (cal == null) { ctx.Log("1D直线：未设置 Caliper", true); return false; }
 
@@ -370,7 +370,7 @@ public class ShapeMatchOp : IOperator
     {
         DetectionOverlay2D.Begin(ctx,Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
-        if (src == null) { ctx.Log("形状匹配：输入图像为空", true); return false; }
+        if (src == null) return ctx.FailParameter("形状匹配：输入图像为空");
         var requestedModel=p.Str("Model File");
         if(string.IsNullOrWhiteSpace(requestedModel))throw new ArgumentException("请先用模板创建工具绘制区域并保存，再选择模板文件或绑定其 Model File 输出");
         var modelPath = ctx.ResolvePath(requestedModel);

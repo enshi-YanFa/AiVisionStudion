@@ -12,7 +12,7 @@ public sealed class BlobDetectOp : IOperator
         DetectionOverlay2D.Begin(ctx, Driver);
         var input = p.Int("IM In");
         var src = ctx.Images.Get(input);
-        if (src == null) { ctx.Log("Blob分析：输入为空", true); return false; }
+        if (src == null) return ctx.FailParameter("Blob分析：输入为空");
         using var gray = Img.ToGray8(src);
         using var binary = new Mat();
         Cv2.InRange(gray, new Scalar(p.GroupDbl("Threshold Range", "min", 127)),

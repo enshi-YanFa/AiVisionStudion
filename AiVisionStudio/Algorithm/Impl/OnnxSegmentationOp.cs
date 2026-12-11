@@ -34,7 +34,7 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
 
     private static bool DetectAndPublish(OpContext context, ParamBag parameters)
     {
-        int output = parameters.Int("IM Out", 1);
+        int output = DeepLearningInput.ResultSlot(parameters);
         var source = DeepLearningInput.Prepare(context, parameters, output, out var inputName);
         SetRecipeResults(context, "RUNNING", null, null, "正在执行 ONNX 检测");
 

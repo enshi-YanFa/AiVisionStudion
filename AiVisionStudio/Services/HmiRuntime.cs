@@ -28,7 +28,9 @@ public partial class MainViewModel
 
     public async Task RunContinuouslyAsync()
     {
-        if (!CanEdit || Operations.Count == 0 || !ApplyParameters() || !CheckBeforeRun()) return;
+        if (!CanEdit || Operations.Count == 0) return;
+        if (!ApplyParameters()) { ShowParameterError(Status); return; }
+        if (!CheckBeforeRun(showDialog: true)) return;
         using var cancellation = new CancellationTokenSource();
         _cycleCancellation = cancellation;
         OnPropertyChanged(nameof(IsCycling));
@@ -37,6 +39,7 @@ public partial class MainViewModel
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         DeviceProfile signalDevice = null;
         CaptureSignalGate signals = null;
+        string parameterError = null;
         try
         {
             if (DeviceRuntime.HikCameras?.ManualRun == true)
@@ -45,6 +48,7 @@ public partial class MainViewModel
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
             if (sources.Length > 1) throw new InvalidOperationException("请只启用一个连续运行拍照指令源");
             signalDevice = sources.SingleOrDefault();
+            StartConfiguredHeartbeats(devices, signalDevice);
             var cameras = devices.Where(d => d.Enabled && d.SorterSoftTrigger).ToArray();
             bool timeFromSignal = signalDevice != null && (signalDevice.ReplyDeadlineMs > 0 ||
                 cameras.Any(camera => !camera.CaptureBudgetFromRequest));
@@ -82,9 +86,9 @@ public partial class MainViewModel
                     if (signal.ProgramNumber is ushort programNumber)
                         DeviceRuntime.ModbusProgramCommand = (signalDevice.Id, signalDevice.Register, programNumber);
                 }
-                try { await RunInteractiveAsync(false, signals != null); }
+                try { parameterError = await RunInteractiveAsync(false, signals != null); }
                 finally { DeviceRuntime.ModbusProgramCommand = null; }
-                if (IsExecutionPaused || cancellation.IsCancellationRequested) break;
+                if (parameterError != null || IsExecutionPaused || cancellation.IsCancellationRequested) break;
                 bool stopOnFailure = Status.StartsWith("运行失败", StringComparison.Ordinal);
                 bool recovered = signals != null && !UseNativeKernel && IsExecutionCompleted && ExecutionFailureCount > 0 &&
                     await PrepareAfterCaptureTimeoutAsync(devices, stopOnFailure, cancellation.Token);
@@ -94,7 +98,12 @@ public partial class MainViewModel
         }
         catch (OperationCanceledException) 
         when (cancellation.IsCancellationRequested) { }
-        catch (Exception ex) { Status = "连续运行失败：" + ex.Message; Log(Status, true); }
+        catch (Exception ex)
+        {
+            if (!cancellation.IsCancellationRequested && ExecutionEngine.IsParameterError(ex)) parameterError ??= ex.Message;
+            Status = "连续运行失败：" + ex.Message;
+            Log(Status, true);
+        }
         finally
         {
             DeviceRuntime.ShotReceivedAt = 0;
@@ -119,6 +128,8 @@ public partial class MainViewModel
                 }
             }
         }
+        if (parameterError != null && !cancellation.IsCancellationRequested && !_disposeRequested)
+            await OnUiAsync(() => ShowParameterError(parameterError));
     }
 
     private async Task PrepareSoftwareCameraAsync(DeviceProfile camera, CancellationToken token)

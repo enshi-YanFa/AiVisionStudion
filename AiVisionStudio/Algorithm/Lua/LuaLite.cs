@@ -49,6 +49,8 @@ public class LuaFunc
 }
 
 /// <summary>环境（作用域链）。</summary>
+internal sealed class LuaInputError(string message) : InvalidOperationException(message);
+
 public class LuaEnv
 {
     private readonly Dictionary<string, object> _vars = new(StringComparer.Ordinal);
@@ -70,7 +72,11 @@ public class LuaEnv
 
     public object Get(string name)
     {
-        if (_vars.TryGetValue(name, out var v)) return v is Lazy<object> deferred?deferred.Value:v;
+        if (_vars.TryGetValue(name, out var value))
+        {
+            if (value is LuaInputError error) throw error;
+            return value;
+        }
         return _parent?.Get(name);
     }
 

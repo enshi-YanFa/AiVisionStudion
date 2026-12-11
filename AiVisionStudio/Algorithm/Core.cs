@@ -347,6 +347,15 @@ public class ParamBag
 /// <summary>运行上下文。</summary>
 public class OpContext
 {
+    internal string ParameterError { get; set; }
+
+    internal bool FailParameter(string message)
+    {
+        ParameterError ??= message;
+        Log(message, true);
+        return false;
+    }
+
     internal string OperationSummary { get; set; }
     internal IReadOnlyList<string> CheckFailures { get; set; } = [];
     public IReadOnlyList<AiVisionStudio.Services.DeviceProfile> Devices { get; set; } = Array.Empty<AiVisionStudio.Services.DeviceProfile>();

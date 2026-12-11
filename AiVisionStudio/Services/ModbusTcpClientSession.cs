@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.RightsManagement;
 
 namespace AiVisionStudio.Services;
 

@@ -207,8 +207,22 @@
                         <TextBlock Text="⚙" Foreground="{StaticResource Accent}" FontSize="18"/>
                     </Button>
                 </WrapPanel>
-                <TextBlock x:Name="ToolbarStatus" Grid.Column="1" MaxWidth="230" Text="{Binding Status}" Foreground="{StaticResource TextDim}" FontSize="11" TextAlignment="Right" TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center" Margin="8,0" />
+                <TextBlock x:Name="ToolbarStatus" Grid.Column="1" MaxWidth="230" FontSize="11" TextAlignment="Right" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Margin="8,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="{Binding Status}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextDim}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasHeartbeatAlarm}" Value="True">
+                                    <Setter Property="Text" Value="{Binding HeartbeatAlarm}" />
+                                    <Setter Property="ToolTip" Value="{Binding HeartbeatAlarm}" />
+                                    <Setter Property="Foreground" Value="{StaticResource Warn}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </Grid>
         </Border>
 

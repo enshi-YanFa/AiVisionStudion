@@ -30,7 +30,10 @@ public sealed partial class DeviceRuntime
     private void StopModbusClient(string id)
     {
         if (_modbusClients.Remove(id, out var session))
+        {
+            StopPolledHeartbeat(id);
             session.Dispose();
+        }
     }
 
     // Station, register address and timeout are request parameters. Only the endpoint

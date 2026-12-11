@@ -184,13 +184,17 @@ public sealed partial class DeviceRuntime : IDisposable
                 !profile.Enabled || !entry.Value.Matches(profile)).ToArray();
             if (retired.Any(entry => entry.Value.CaptureSignals != null))
                 throw new InvalidOperationException("请先停止连续运行，再修改正在接收拍照指令的设备");
+            foreach (var (id, heartbeat) in _polledHeartbeats.ToArray())
+                if (!devices.TryGetValue(id, out var profile) || !profile.MonitorsHeartbeat || !heartbeat.Matches(profile))
+                    StopPolledHeartbeat(id);
             RetainConfiguredModbusClients(profiles);
             foreach (var entry in retired)
             {
                 listenerStopped |= entry.Value.ListenerStatus != null;
                 _sessions.Remove(entry.Key);
                 entry.Value.Dispose();
-                _registers.TryRemove(entry.Key, out _);
+                if (!devices.TryGetValue(entry.Key, out var profile) || !profile.Enabled || !entry.Value.MatchesTransport(profile))
+                    _registers.TryRemove(entry.Key, out _);
             }
             foreach (var id in _registers.Keys)
                 if (!devices.TryGetValue(id, out var profile) || !profile.Enabled ||
@@ -250,9 +254,9 @@ public sealed partial class DeviceRuntime : IDisposable
                 if (old.CaptureSignals != null) throw new InvalidOperationException("请先停止正在运行的拍照监听，再更改设备配置");
                 _sessions.Remove(p.Id);
                 old.Dispose();
-                if (!old.Matches(p)) _registers.TryRemove(p.Id, out _);
+                if (!old.MatchesTransport(p)) _registers.TryRemove(p.Id, out _);
             }
-            var session=new Session(p.Copy(),_registers.GetOrAdd(p.Id,_=>new ushort[65536]));
+            var session=new Session(p.Copy(),_registers.GetOrAdd(p.Id,_=>new ushort[65536]), NotifyHeartbeatChanged);
             session.CaptureSignals = captureSignals;
             session.StartedForCapture = captureSignals != null;
             try{session.Start();_sessions[p.Id]=session;return session.Status;}catch{session.Dispose();throw;}
@@ -263,6 +267,7 @@ public sealed partial class DeviceRuntime : IDisposable
         StopNative(id);
         lock (_gate)
         {
+            StopPolledHeartbeat(id);
             StopModbusClient(id);
             if (_sessions.Remove(id, out var session)) session.Dispose();
         }
@@ -282,6 +287,7 @@ public sealed partial class DeviceRuntime : IDisposable
         DisposeNative();
         lock (_gate)
         {
+            foreach (var id in _polledHeartbeats.Keys.ToArray()) StopPolledHeartbeat(id);
             RetainConfiguredModbusClients(keepModbusClients ?? Array.Empty<DeviceProfile>());
             foreach (var session in _sessions.Values) session.Dispose();
             _sessions.Clear();
@@ -293,7 +299,7 @@ public sealed partial class DeviceRuntime : IDisposable
     public static byte[] ProcessModbus(byte[] request,ushort[] registers)
         => ProcessModbus(request, registers, null);
 
-    private static byte[] ProcessModbus(byte[] request, ushort[] registers, CaptureSignalGate signals)
+    private static byte[] ProcessModbus(byte[] request, ushort[] registers, CaptureSignalGate signals, HeartbeatMonitor heartbeat = null)
     {
         if(request.Length<5)return new[]{(byte)((request.Length>0?request[0]:0)|0x80),(byte)3};
         var function=request[0];var address=BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(1));var count=BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(3));
@@ -310,6 +316,7 @@ public sealed partial class DeviceRuntime : IDisposable
                 if (request.Length != 5) return Error(3);
                 registers[address] = count;
                 signals?.ReceiveRegisterWrite(address, registers.AsSpan(address, 1));
+                heartbeat?.ObserveRegisterWrite(address, registers.AsSpan(address, 1));
                 return request[..5];
             }
             if(function==16)
@@ -317,6 +324,7 @@ public sealed partial class DeviceRuntime : IDisposable
                 if(count<1||count>123||address+count>registers.Length||request.Length!=6+count*2||request[5]!=count*2)return Error(3);
                 for(int i=0;i<count;i++)registers[address+i]=BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(6+i*2));
                 signals?.ReceiveRegisterWrite(address, registers.AsSpan(address, count));
+                heartbeat?.ObserveRegisterWrite(address, registers.AsSpan(address, count));
                 return request[..5];
             }
             if(function is 1 or 2)
@@ -328,20 +336,23 @@ public sealed partial class DeviceRuntime : IDisposable
             return Error(1);
         }
     }
-    private sealed class Session(DeviceProfile profile,ushort[] registers):IDisposable
+    private sealed class Session(DeviceProfile profile,ushort[] registers, Action<string, bool> heartbeatChanged):IDisposable
     {
         private readonly CancellationTokenSource _cancel=new();
         private readonly ConcurrentDictionary<int,TcpClient> _clients=new();
         private readonly Channel<byte[]> _incoming=Channel.CreateBounded<byte[]>(new BoundedChannelOptions(256){FullMode=BoundedChannelFullMode.DropOldest});
         private TcpListener _listener;private SerialDevice _serial;private Task _worker;private int _nextClient;
         public string Status {get;private set;}="";
+        public HeartbeatMonitor Heartbeat { get; private set; }
         public volatile CaptureSignalGate CaptureSignals;
         public bool StartedForCapture;
         private IPEndPoint _boundEndpoint;
         public bool IsRunning => _worker is { IsCompleted: false } && !_cancel.IsCancellationRequested;
         public DeviceListenerStatus ListenerStatus => _boundEndpoint != null && IsRunning
             ? new(profile.Protocol, _boundEndpoint.ToString(), _clients.Count) : null;
-        public bool Matches(DeviceProfile other)
+        public bool Matches(DeviceProfile other) => MatchesTransport(other) && profile.SameHeartbeatSettings(other);
+
+        public bool MatchesTransport(DeviceProfile other)
         {
             if (profile.Protocol != other.Protocol) return false;
             if (profile.Protocol == "Modbus RTU 从站")
@@ -353,7 +364,7 @@ public sealed partial class DeviceRuntime : IDisposable
         public void Start()
         {
             if(profile.Protocol=="Modbus RTU 从站")
-            {_serial=new SerialDevice(profile);Status="RTU 从站已启动："+profile.ComPort;_worker=Task.Run(SerialLoop);return;}
+            {_serial=new SerialDevice(profile);Status="RTU 从站已启动："+profile.ComPort;StartHeartbeat();_worker=Task.Run(SerialLoop);return;}
             if(profile.Protocol is not ("TCP 服务器" or "Modbus TCP 服务器"))throw new ArgumentException("不是服务器设备");
             if(!IPAddress.TryParse(profile.Host,out var address))throw new ArgumentException("服务器监听地址须为本机 IP，0.0.0.0 代表全部网卡");
             _listener = new TcpListener(address, profile.Port);
@@ -368,7 +379,16 @@ public sealed partial class DeviceRuntime : IDisposable
             }
             _boundEndpoint = (IPEndPoint)_listener.LocalEndpoint;
             Status = $"监听中：{_boundEndpoint}";
+            StartHeartbeat();
             _worker = AcceptLoop();
+        }
+
+        private void StartHeartbeat()
+        {
+            if (!profile.MonitorsHeartbeat) return;
+            Heartbeat = new(profile, heartbeatChanged);
+            if (profile.UsesRegisterHeartbeat)
+                lock (registers) Heartbeat.ObserveRegister(registers[profile.HeartbeatRegister]);
         }
         private async Task AcceptLoop()
         {
@@ -383,6 +403,11 @@ public sealed partial class DeviceRuntime : IDisposable
                 var stream=client.GetStream();var token=_cancel.Token;
                 if (profile.Protocol == "TCP 服务器")
                 {
+                    if (Heartbeat != null)
+                    {
+                        await ReceiveWithHeartbeatAsync(stream, token).ConfigureAwait(false);
+                        return;
+                    }
                     var buffer = new byte[65536];
                     CaptureSignalGate current = null;
                     CaptureSignalGate.Decoder decoder = null;
@@ -413,12 +438,42 @@ public sealed partial class DeviceRuntime : IDisposable
                     var header=new byte[7];await stream.ReadExactlyAsync(header,token);var length=BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(4));
                     if(header[2]!=0||header[3]!=0||length<2||length>254)throw new IOException("Modbus 请求头无效");
                     var pdu=new byte[length-1];await stream.ReadExactlyAsync(pdu,token);if(header[6]!=profile.UnitId)continue;
-                    var response=ProcessModbus(pdu,registers,CaptureSignals);BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4),(ushort)(response.Length+1));
+                    var response=ProcessModbus(pdu,registers,CaptureSignals,Heartbeat);BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4),(ushort)(response.Length+1));
                     await stream.WriteAsync(header,token);await stream.WriteAsync(response,token);
                 }
             }
             catch(Exception ex)when(ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException){}
             finally{_clients.TryRemove(id,out _);client.Dispose();}
+        }
+
+        private async Task ReceiveWithHeartbeatAsync(NetworkStream stream, CancellationToken token)
+        {
+            var ending = profile.TriggerCycleByTcp ? "\n"u8.ToArray() :
+                System.Text.Encoding.UTF8.GetBytes(DeviceProfile.DecodeTerminator(profile.Terminator));
+            var frames = new HeartbeatFrameDecoder(ending);
+            var buffer = new byte[65536];
+            CaptureSignalGate current = null;
+            CaptureSignalGate.Decoder capture = null;
+            bool discardPartial = false;
+            int count;
+            while ((count = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+            {
+                var target = CaptureSignals;
+                if (current != target)
+                {
+                    current = target;
+                    capture = target == null ? null : new(target);
+                    discardPartial = target != null && frames.HasPartialFrame;
+                }
+                frames.Feed(buffer.AsSpan(0, count), frame =>
+                {
+                    var discard = discardPartial;
+                    discardPartial = false;
+                    if (Heartbeat.TryReceive(HeartbeatContent(frame, ending))) return;
+                    if (capture == null) _incoming.Writer.TryWrite(frame);
+                    else if (!discard) capture.Feed(frame);
+                });
+            }
         }
         private void SerialLoop()
         {
@@ -428,7 +483,7 @@ public sealed partial class DeviceRuntime : IDisposable
                 {
                     var request=_serial.Receive(_cancel.Token);if(request.Length<4||Crc(request.AsSpan(0,request.Length-2))!=BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(request.Length-2)))continue;
                     if(request[0]!=profile.UnitId&&request[0]!=0)continue;
-                    var response=ProcessModbus(request[1..^2],registers);if(request[0]==0)continue;
+                    var response=ProcessModbus(request[1..^2],registers,null,Heartbeat);if(request[0]==0)continue;
                     var packet=new byte[response.Length+3];packet[0]=request[0];response.CopyTo(packet,1);BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(packet.Length-2),Crc(packet.AsSpan(0,packet.Length-2)));_serial.Send(packet,_cancel.Token);
                 }
             }
@@ -459,6 +514,6 @@ public sealed partial class DeviceRuntime : IDisposable
             if(profile.Protocol!="TCP 服务器")throw new InvalidOperationException("不是原始 TCP 服务器");
             using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,_cancel.Token);return await _incoming.Reader.ReadAsync(linked.Token);
         }
-        public void Dispose(){CaptureSignals?.Close();_cancel.Cancel();_listener?.Stop();foreach(var client in _clients.Values)client.Dispose();_serial?.Dispose();_incoming.Writer.TryComplete();}
+        public void Dispose(){Heartbeat?.Dispose();CaptureSignals?.Close();_cancel.Cancel();_listener?.Stop();foreach(var client in _clients.Values)client.Dispose();_serial?.Dispose();_incoming.Writer.TryComplete();}
     }
 }

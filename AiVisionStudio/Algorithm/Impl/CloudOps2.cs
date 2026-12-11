@@ -14,7 +14,7 @@ public class CloudTransformOp : IOperator
     {
         var input = p.Int("IM In", 0);
         var c = ctx.Clouds.Get(input);
-        if (c == null || c.Count == 0) { ctx.Log("3D transform: input is empty", true); return false; }
+        if (c == null || c.Count == 0) return ctx.FailParameter("3D transform: input is empty");
 
         var matrix = new double[4, 4];
         for (int i = 0; i < 4; i++) matrix[i, i] = 1;
@@ -194,7 +194,7 @@ public class Display3DOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null || c.Count == 0) { ctx.Log("3D 显示：点云为空", true); return false; }
+        if (c == null || c.Count == 0) return ctx.FailParameter("3D 显示：点云为空");
 
         ctx.Images.Set(p.Int("IM Out", 0), Render(c));
         ctx.Log($"3D 显示：{c.Count} 点渲染为 800x600", false);
@@ -265,7 +265,7 @@ public class CylinderOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
-        if (c == null) { ctx.Log("圆柱拟合：输入为空", true); return false; }
+        if (c == null) return ctx.FailParameter("圆柱拟合：输入为空");
         p.Context ??= ctx;
         var groups=CloudRegionSelector.SelectGroups(c,p);
         if(groups.Count==0)throw new ArgumentException("圆柱输入区域为空");

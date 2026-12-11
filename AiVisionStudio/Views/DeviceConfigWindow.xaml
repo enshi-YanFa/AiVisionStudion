@@ -167,6 +167,35 @@
               <TextBlock Text="超时 (ms)" Style="{StaticResource FieldLabel}" />
                   <TextBox x:Name="_deviceTimeout" Style="{StaticResource FieldInput}" Text="{Binding TimeoutMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" ToolTip="连续、软触发及通信的等待上限；硬触发采集持续等到信号或手动停止" />
             </DockPanel>
+            <GroupBox Header="心跳监测" Style="{StaticResource DeviceSection}">
+              <StackPanel>
+                <StackPanel x:Name="HeartbeatSettings">
+                  <CheckBox Content="启用心跳监测" IsChecked="{Binding HeartbeatEnabled, Mode=TwoWay}" Margin="0,0,0,4" />
+                  <DockPanel x:Name="HeartbeatTextRow" Style="{StaticResource FieldRow}">
+                    <TextBlock Text="心跳内容" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding HeartbeatText, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="心跳内容" ToolTip="输入对端发送的 UTF-8 文本，区分大小写，不含报文结束符。" />
+                  </DockPanel>
+                  <DockPanel x:Name="HeartbeatRegisterRow" Style="{StaticResource FieldRow}">
+                    <TextBlock Text="心跳寄存器" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding HeartbeatRegister, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                             AutomationProperties.Name="心跳寄存器" ToolTip="保持寄存器的零起始地址，例如 40001 通常填 0。" />
+                  </DockPanel>
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="心跳超时 (ms)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding HeartbeatTimeoutMs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                             AutomationProperties.Name="心跳超时（毫秒）" />
+                  </DockPanel>
+                </StackPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="心跳状态" Style="{StaticResource FieldLabel}" />
+                  <TextBlock x:Name="HeartbeatStatusText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </DockPanel>
+                <TextBlock x:Name="HeartbeatRegisterHint" TextWrapping="Wrap" Foreground="{DynamicResource TextDim}" />
+                <TextBlock x:Name="HeartbeatUdpHint" Text="启用 UDP 心跳后，网络地址为本机监听地址。每个数据报发送一条心跳。"
+                           TextWrapping="Wrap" Foreground="{DynamicResource TextDim}" />
+              </StackPanel>
+            </GroupBox>
             <StackPanel x:Name="CaptureBudgetSection">
               <DockPanel Style="{StaticResource FieldRow}">
                 <TextBlock Text="单次取图预算 (ms)" Style="{StaticResource FieldLabel}" />
@@ -497,7 +526,7 @@
             <GroupBox x:Name="ExchangeSection" Header="收发测试（UTF-8）" Style="{StaticResource DeviceSection}">
               <StackPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
-                  <TextBlock Text="TCP 结束符" Style="{StaticResource FieldLabel}" />
+                  <TextBlock Text="报文结束符" Style="{StaticResource FieldLabel}" />
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding Terminator, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
                 <TextBox x:Name="_request" x:FieldModifier="private" Text="PING&#xA;" AcceptsReturn="True" MinHeight="45" />

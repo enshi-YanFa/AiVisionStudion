@@ -109,7 +109,7 @@ public partial class MainViewModel
         preflightError = null;
     }
 
-    private bool CheckBeforeRun(Operation through = null)
+    private bool CheckBeforeRun(Operation through = null, bool showDialog = false)
     {
         ClearPreflightError();
         if (SelectedProgram == null) return false;
@@ -130,6 +130,14 @@ public partial class MainViewModel
             preflightError = op;
             Status = $"运行前检查：{SelectedProgram.Name} · 第 {op.RowNumber} 行 · {op.Name}：{error.Message}";
             Log(Status, true);
+            if (showDialog) ShowParameterError(Status);
+            return false;
+        }
+        catch (Exception error) when (showDialog && ExecutionEngine.IsParameterError(error))
+        {
+            Status = "运行前检查：" + error.Message;
+            Log(Status, true);
+            ShowParameterError(Status);
             return false;
         }
     }
