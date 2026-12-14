@@ -1,0 +1,137 @@
+using AiVisionStudio.Algorithm;
+using AiVisionStudio.Models;
+using YamlDotNet.RepresentationModel;
+
+namespace AiVisionStudio.Services;
+
+/// <summary>One zero-rearmed PLC request per inspection. Only flows beginning with
+/// this action opt in. State survives ConfigurePrograms and continuous run restarts.</summary>
+internal sealed class InspectionCycle
+{
+    internal const string ActionName = "读取检测触发（回零复位）";
+    private bool _latched;
+    private DeviceProfile _device;
+    private object _epoch;
+    private string _fault;
+    private string _statusVariable;
+    public bool Accepted { get; private set; }
+    public bool Rearmed { get; private set; }
+    public string Message { get; private set; }
+
+    public static bool IsTrigger(Operation op) => op?.Driver == "ES Device Exchange" &&
+        op.ParametersRaw is YamlMappingNode p && p.Children.TryGetValue("value", out var values) &&
+        values is YamlMappingNode map && map.Children.TryGetValue("Action", out var action) &&
+        action is YamlScalarNode { Value: ActionName };
+
+    private void Status(OpContext context, string message)
+    {
+        Message = message;
+        if (!string.IsNullOrWhiteSpace(_statusVariable)) context.Globals.Set(_statusVariable, message);
+    }
+
+    public void Fault(OpContext context, string reason)
+    {
+        _latched = true;
+        Accepted = false;
+        _fault = "检测报警，等待触发回零：" + reason;
+        Status(context, _fault);
+    }
+
+    public void Begin(OpContext context, IList<Operation> ops)
+    {
+        Rearmed = false;
+        Accepted = false;
+        _epoch = null;
+        var parameters = ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode);
+        _statusVariable = parameters.Str("Status Variable");
+        ValidateLayout(context.Devices, ops);
+    }
+
+    public void ValidateLayout(IReadOnlyList<DeviceProfile> devices, IList<Operation> ops)
+    {
+        DeviceProfile Find(ParamBag bag)
+        {
+            string key = bag.Str("Device");
+            return devices.SingleOrDefault(d => d.Id == key || d.Name == key)
+                ?? throw new ArgumentException("未配置检测设备：" + key);
+        }
+        _device = Find(ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode));
+        if (_device.Protocol != "Modbus TCP") throw new ArgumentException("检测触发需要 Modbus TCP 客户端");
+        _device.Validate();
+        if (_device.MonitorsHeartbeat && _device.HeartbeatRegister == _device.Register)
+            throw new ArgumentException("心跳与检测触发寄存器不能相同");
+        foreach (var write in ops.Where(o => o.Enabled && o.Driver == "ModbusWriteRegister"))
+        {
+            var p = ParamBag.FromYaml(write.ParametersRaw as YamlNode);
+            if (p.Str("Format") == "String" && p.Int("String Registers") > 0)
+                CheckAddress(Find(p), p.Int("Slave Address", 1),
+                    p.Int("Address"), p.Int("String Registers") * p.StringList("_input_list").Count());
+        }
+    }
+
+    private void CheckAddress(DeviceProfile device, int unit, int address, int length)
+    {
+        if (_device.Id != device.Id || _device.UnitId != unit || _device.Protocol != device.Protocol ||
+            _device.Port != device.Port || !string.Equals(_device.Host, device.Host, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("检测触发和回传的 Modbus 设备与站号须一致");
+        bool Overlap(int register) => register >= address && register - address < length;
+        if (Overlap(_device.Register) || _device.MonitorsHeartbeat && Overlap(_device.HeartbeatRegister))
+            throw new ArgumentException("回传区域与触发或心跳地址重叠，请检查零起始地址");
+    }
+
+    public bool Poll(OpContext context, int trigger)
+    {
+        if (trigger is < 1 or > 65535) throw new ArgumentException("检测触发值须在 1–65535，0 用于复位");
+        var read = _device.Copy();
+        read.RegisterCount = 1;
+        var runtime = context.DeviceRuntime;
+        int value = DeviceService.ReadRegistersAsync(read, context.CancellationToken, runtime).GetAwaiter().GetResult()[0];
+        context.Vars.Set("Value", value);
+        if (_device.MonitorsHeartbeat)
+        {
+            _epoch = runtime.GetHeartbeatEpoch(_device);
+            if (_epoch == null)
+            {
+                if (runtime.GetHeartbeatStatus(_device.Id)?.State == HeartbeatState.Waiting)
+                {
+                    Status(context, _fault ?? "等待首次心跳变化");
+                    return false;
+                }
+                throw new InvalidOperationException("心跳未启动或超时");
+            }
+        }
+        if (value == 0)
+        {
+            Rearmed = _latched;
+            _latched = false;
+            _fault = null;
+        }
+        if (_latched || value != trigger)
+        {
+            Status(context, _fault ?? (_latched ? "等待触发回零" : "等待检测触发"));
+            return false;
+        }
+        _latched = Accepted = true;
+        Status(context, "检测中");
+        return true;
+    }
+
+    public void VerifyHeartbeat(OpContext context)
+    {
+        if (!Accepted || _device.MonitorsHeartbeat &&
+            (_epoch == null || !ReferenceEquals(_epoch, context.DeviceRuntime.GetHeartbeatEpoch(_device))))
+            throw new InvalidOperationException("本次触发已失效或检测期间心跳中断，禁止回传");
+    }
+
+    public byte[] Write(OpContext context, DeviceProfile device, byte[] pdu, int address, int count)
+    {
+        CheckAddress(device, device.UnitId, address, count);
+        device.Validate();
+        VerifyHeartbeat(context);
+        // Validate again after waiting for other transactions and establishing the socket.
+        var reply = context.DeviceRuntime.GetModbusClient(device).ExchangeAsync((byte)device.UnitId, pdu,
+            device.TimeoutMs, context.CancellationToken, () => VerifyHeartbeat(context)).GetAwaiter().GetResult();
+        VerifyHeartbeat(context);
+        return reply;
+    }
+}

@@ -39,9 +39,14 @@ public sealed class DeviceAcquireOp : IOperator
         var slot = p.Int("IM Out", device.ImageSlot);
         if (slot < 0 || slot > 31)
             throw new ArgumentException("输出图像槽位无效");
-        if (device.SupportsCaptureBudget && device.CaptureBudgetMs > 0)
-            ctx.ClearCaptureSlot(slot);
-        using var frame = DeviceService.AcquireAsync(device, ctx.ProjectDir, ctx.CancellationToken, ctx.DeviceRuntime, requestedAt).GetAwaiter().GetResult();
+        // A parallel branch may have inherited the last frame. Invalidate it before
+        // the SDK can time out, return a failure, or be cancelled.
+        ctx.ClearCaptureSlot(slot);
+        // A single camera operator already runs on its branch worker. Avoid queuing
+        // another worker and blocking this one behind it. Multi-channel Capture
+        // and the editor keep the asynchronous path.
+        using var frame = DeviceService.AcquireAsync(device, ctx.ProjectDir, ctx.CancellationToken, ctx.DeviceRuntime,
+            requestedAt, onCaptureWorker: Thread.CurrentThread.IsThreadPoolThread).GetAwaiter().GetResult();
         if (frame.IsCanceled || ctx.CancellationToken.IsCancellationRequested)
             return false;
         if (frame.FailureMessage is { } failure)
@@ -92,6 +97,12 @@ public sealed class DeviceExchangeOp : IOperator
         var token = ctx.CancellationToken;
         switch (p.Str("Action", "Send / Receive"))
         {
+            case InspectionCycle.ActionName:
+                var cycle = ctx.Inspection ?? throw new InvalidOperationException("检测触发必须放在主程序首行");
+                ctx.Vars.Set("Triggered", cycle.Poll(ctx, p.Int("Value")));
+                ctx.Vars.Set("Response", cycle.Message);
+                ctx.OperationSummary = cycle.Message;
+                return true;
             case "Start / Connect" when device.Protocol == "深视3D":
                 var connection = Sszn3DService.TestConnectionAsync(device, ctx.ProjectDir, token).GetAwaiter().GetResult();
                 if (token.IsCancellationRequested)

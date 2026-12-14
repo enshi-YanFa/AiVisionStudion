@@ -230,6 +230,7 @@ public partial class ExecutionEngine
     private string _traceScope = "root";
     private bool _preserveOutputsOnStart;
     private int _parallelDepth;
+    private InspectionCycle _inspectionCycle = new();
     private readonly Dictionary<string, List<Operation>> _programs = new(StringComparer.Ordinal);
     private readonly Stack<Frame> _frames = new();
     private List<Operation> _entry;
@@ -276,6 +277,7 @@ public partial class ExecutionEngine
         lock (_lifecycleGate)
         {
             _stopRequested = true;
+            if (_parallelDepth == 0) Context.DeviceRuntime.StopAutomaticPolling();
             _pauseRequested = false;
             _cancellation.Cancel();
             if (!_executing && IsPaused)
@@ -401,6 +403,18 @@ public partial class ExecutionEngine
                     op.ErrorMessage = null;
                 }
                 _frames.Push(new Frame(list) { Position = Math.Clamp(startIndex, 0, list.Count), TraceScope = _traceScope });
+                if (_parallelDepth == 0)
+                {
+                    Context.Inspection = null;
+                    var triggerIndex = list.FindIndex(InspectionCycle.IsTrigger);
+                    if (triggerIndex >= 0)
+                    {
+                        Context.Inspection = _inspectionCycle;
+                        if (triggerIndex != 0 || !list[0].Enabled || startIndex != 0)
+                            throw new InvalidOperationException("请启用检测触发并从主程序第一步开始执行");
+                        _inspectionCycle.Begin(Context, list);
+                    }
+                }
             }
             // Each resume has a new UI request token. Keep the paused engine token, but
             // connect this request for the entire resumed execution (including Lua).
@@ -465,6 +479,24 @@ public partial class ExecutionEngine
                     throw new InvalidOperationException($"运行超过 {MaxOperations} 个操作，可能存在无限跳转");
                 executingOperation = op;
                 RunOperation(frame, op, log);
+                if (Context.Inspection is { } cycle && !Context.CancellationToken.IsCancellationRequested)
+                {
+                    if (op.State == OpState.Fail)
+                    {
+                        if (_parallelDepth == 0)
+                        {
+                            cycle.Fault(Context, op.Name + "：" + op.ErrorMessage);
+                            log(cycle.Message, true);
+                        }
+                        foreach (var active in _frames)
+                            active.Position = active.Operations.Count;
+                    }
+                    else if (_parallelDepth == 0 && ReferenceEquals(op, list[0]) && !cycle.Accepted)
+                    {
+                        // Idle, held trigger or awaiting the first heartbeat.
+                        frame.Position = frame.Operations.Count;
+                    }
+                }
                 if (!Context.CancellationToken.IsCancellationRequested) executingOperation = null;
                 steps++;
             }
@@ -476,6 +508,7 @@ public partial class ExecutionEngine
         catch (Exception ex)
         {
             aborted = true;
+            if (_parallelDepth == 0) Context.Inspection?.Fault(Context, ex.Message);
             if (NextOperation is { } op)
             {
                 op.State = OpState.Fail;
@@ -625,7 +658,7 @@ public partial class ExecutionEngine
                     deferred = true;
                     break;
                 case "Parallel Call":
-                    success = RunParallel(p, log, traceTicket?.Key);
+                    success = RunParallel(p, Context.Inspection == null ? log : Context.Log, traceTicket?.Key);
                     break;
                 default:
                     implementation = OperatorRegistry.Resolve(op.Driver, Context, op.Uuid) ?? throw new NotSupportedException($"未实现：{op.Driver}");
@@ -767,6 +800,8 @@ public partial class ExecutionEngine
             Context.Images.Dispose();
             Context.DisposeResources();
             Context.DeviceRuntime.Reset(keepModbusClients);
+            Context.Inspection = null;
+            if (keepModbusClients == null) _inspectionCycle = new();
             Context.Clouds.Clear();
             Context.Profiles.Clear();
             Context.OpOutputs.Clear();

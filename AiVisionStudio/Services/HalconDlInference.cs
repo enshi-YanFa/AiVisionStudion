@@ -21,6 +21,29 @@ public sealed record HalconDlResult(string ModelType, string DeviceName, double 
 /// </summary>
 public sealed partial class HalconDlInference : IDisposable
 {
+    internal void Warm(HalconDlRuntime runtime, HalconModelSession.Key key, CancellationToken token)
+    {
+#if HALCON_DL
+        runtime.WithModel(key.File, key.Device, key.Precision, token, model =>
+        {
+            using var width = ModelField(model, "image_width");
+            using var height = ModelField(model, "image_height");
+            using var channels = ModelField(model, "image_num_channels");
+            using var sample = new Mat(height.I, width.I,
+                channels.I == 1 ? MatType.CV_8UC1 : MatType.CV_8UC3, Scalar.All(127));
+            var rect = new Rect(0, 0, width.I, height.I);
+            // Use the real preprocessing and execution paths without publishing any
+            // image, overlay, result or statistic to the inspection context.
+            var prediction = Predict(model, key.File, key.Preprocessing, sample, rect, sample, rect,
+                null, .5, 0, token);
+            prediction.MarkedImage.Dispose();
+            return true;
+        }, out _);
+#else
+        throw HalconDlRuntime.Unavailable();
+#endif
+    }
+
     public HalconDlResult Run(HalconDlRuntime runtime, string modelPath, string preprocessPath,
         string deviceKey, string precision, Mat image, Mat roiMask, double minConfidence, int backgroundId,
         CancellationToken token)

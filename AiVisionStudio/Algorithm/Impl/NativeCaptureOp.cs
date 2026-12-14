@@ -18,9 +18,8 @@ public sealed class NativeCaptureOp : IOperator
         parameters.Context ??= context;
         var channels = ReadChannels(context.Devices, parameters);
         ValidateOutputAccess(context, channels);
-        if (channels.Any(c => c.Device.SupportsCaptureBudget && c.Device.CaptureBudgetMs > 0))
-            foreach (var channel in channels)
-                context.ClearCaptureSlot(channel.Slot);
+        foreach (var channel in channels)
+            context.ClearCaptureSlot(channel.Slot);
 
         using var batch = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
         var firstDeadline = channels.Where(c => c.Device.TimesCaptureRequest && c.Device.CaptureBudgetMs > 0)

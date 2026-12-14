@@ -309,6 +309,8 @@
             </GroupBox>
             <GroupBox x:Name="RegistersSection" Header="寄存器 / 点位" Style="{StaticResource DeviceSection}">
               <StackPanel>
+                <TextBlock x:Name="ClientTriggerHint" TextWrapping="Wrap" Foreground="{DynamicResource TextDim}"
+                           Text="使用“读取检测触发（回零复位）”时，下方零起始地址为触发寄存器。触发值在首个通信算子设置。每件保持到收到结果，再写 0 复位。触发、心跳、结果区不能重叠。" />
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="单元号" Style="{StaticResource FieldLabel}" />
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding UnitId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />

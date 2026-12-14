@@ -62,7 +62,13 @@ public sealed class NativeModbusOp(string driver):IOperator
 
     public bool Run(OpContext ctx,ParamBag p)
     {
-        p.Context??=ctx;var write=driver.Contains("Write");if(write&&!NativeDeviceRegistration.Active(p))return true;var bits=driver.EndsWith("Bit");var profile=NativeDeviceRegistration.Device(ctx,p).Copy();if(profile.Category!="Modbus")throw new ArgumentException("请选择 Modbus 组设备");
+        p.Context??=ctx;var write=driver.Contains("Write");
+        if(write&&!NativeDeviceRegistration.Active(p))
+        {
+            if (ctx.Inspection != null) throw new InvalidOperationException("检测回传未激活");
+            return true;
+        }
+        var bits=driver.EndsWith("Bit");var profile=NativeDeviceRegistration.Device(ctx,p).Copy();if(profile.Category!="Modbus")throw new ArgumentException("请选择 Modbus 组设备");
         profile.UnitId=Integer(p,"Slave Address",1,1,255);var address=Integer(p,"Address",0,0,65535);
         var type=p.Str("Type",bits?"Coil":"Holding Register");var allowed=bits?new[]{"Coil","Discrete Input"}:new[]{"Holding Register","Input Register"};if(!allowed.Contains(type))throw new ArgumentException("Modbus 区域无效");
         if(write&&type==allowed[1])throw new NotSupportedException("Modbus 主站不能写入只读离散输入/输入寄存器；请写入线圈/保持寄存器");
@@ -136,7 +142,9 @@ public sealed class NativeModbusOp(string driver):IOperator
                 var request = Request((byte)(bits ? 15 : 16), address + offset, count, bytes.ToArray());
                 try
                 {
-                    var response = Exchange(request);
+                    var response = !bits && ctx.Inspection != null
+                        ? ctx.Inspection.Write(ctx, profile, request, address + offset, count)
+                        : Exchange(request);
                     if (!response.AsSpan().SequenceEqual(request.AsSpan(0, 5)))
                         throw new IOException("Modbus 写入回执地址或数量不匹配");
                 }

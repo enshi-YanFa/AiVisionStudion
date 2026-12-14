@@ -56,57 +56,75 @@ public static class SsznPointCloudConverter
         if (token.IsCancellationRequested) return DeviceFrame.Canceled();
         if (error != null) return new DeviceFrame { FailureMessage = error };
 
-        // 先统计有效点再分配四个坐标列表，稀疏批次不会按整幅大小保留四份空余缓冲。
-        var validCount = CountValidHeights(batch.Heights, token);
+        // Count contiguous row blocks before writing. Prefix offsets preserve the
+        // exact row-major order even when a block contains only missing points.
+        var blocks = Math.Min(Math.Min(batch.Height, Environment.ProcessorCount),
+            Math.Clamp(batch.Heights.Length / 262144, 1, 4));
+        int Row(int block) => batch.Height * block / blocks;
+        var starts = new int[blocks + 1];
+        var encoderStarts = new long[blocks];
+        for (int block = 0; block < blocks; block++)
+        {
+            int first = Row(block), end = Row(block + 1);
+            starts[block + 1] = starts[block] + CountValidHeights(
+                batch.Heights.AsSpan(first * batch.Width, (end - first) * batch.Width), token);
+            if (token.IsCancellationRequested) return DeviceFrame.Canceled();
+            if (useEncoder && block + 1 < blocks)
+            {
+                long offset = encoderStarts[block];
+                for (int row = Math.Max(1, first); row < end; row++)
+                    offset += unchecked(batch.Encoders[row] - batch.Encoders[row - 1]);
+                encoderStarts[block + 1] = offset;
+            }
+        }
+        var validCount = starts[blocks];
         if (token.IsCancellationRequested)
             return DeviceFrame.Canceled();
         if (validCount == 0)
             return new DeviceFrame { FailureMessage = "深视批处理没有有效高度点，请检查激光、曝光、扫描区域及触发设置" };
 
-        var cloud = new PointCloud
-        {
-            X = new List<float>(validCount),
-            Y = new List<float>(validCount),
-            Z = new List<float>(validCount),
-            I = new List<float>(validCount)
-        };
+        var cloud = new PointCloud(validCount);
         // 拓扑表在遍历时逐格赋值。四个坐标列表的最终长度已知，可直接写连续缓冲区。
         var indices = GC.AllocateUninitializedArray<int>(batch.Heights.Length);
-        var xValues = PrepareCoordinates(cloud.X, validCount);
-        var yValues = PrepareCoordinates(cloud.Y, validCount);
-        var zValues = PrepareCoordinates(cloud.Z, validCount);
-        var intensities = PrepareCoordinates(cloud.I, validCount);
-        var nextPoint = 0;
-        long encoderOffset = 0;
-        for (var row = 0; row < batch.Height; row++)
+        CollectionsMarshal.SetCount(cloud.X, validCount);
+        CollectionsMarshal.SetCount(cloud.Y, validCount);
+        CollectionsMarshal.SetCount(cloud.Z, validCount);
+        CollectionsMarshal.SetCount(cloud.I, validCount);
+        void Fill(int block)
         {
-            if (token.IsCancellationRequested)
-                return DeviceFrame.Canceled();
-
-            if (useEncoder && row > 0)
-                encoderOffset += unchecked(batch.Encoders[row] - batch.Encoders[row - 1]);
-
-            var y = (float)(originY + (useEncoder ? encoderOffset * encoderScale : row * yPitch));
-            var offset = row * batch.Width;
-            for (var column = 0; column < batch.Width; column++)
+            int nextPoint = starts[block], end = Row(block + 1);
+            long encoderOffset = encoderStarts[block];
+            var xValues = CollectionsMarshal.AsSpan(cloud.X);
+            var yValues = CollectionsMarshal.AsSpan(cloud.Y);
+            var zValues = CollectionsMarshal.AsSpan(cloud.Z);
+            var intensities = CollectionsMarshal.AsSpan(cloud.I);
+            for (int row = Row(block); row < end; row++)
             {
-                if ((column & 4095) == 0 && token.IsCancellationRequested)
-                    return DeviceFrame.Canceled();
-                var index = offset + column;
-                var rawHeight = batch.Heights[index];
-                if (!IsValidHeight(rawHeight))
+                if (useEncoder && row > 0)
+                    encoderOffset += unchecked(batch.Encoders[row] - batch.Encoders[row - 1]);
+                var y = (float)(originY + (useEncoder ? encoderOffset * encoderScale : row * yPitch));
+                int offset = row * batch.Width;
+                for (int column = 0; column < batch.Width; column++)
                 {
-                    indices[index] = -1;
-                    continue;
+                    if ((column & 4095) == 0 && token.IsCancellationRequested) return;
+                    int index = offset + column;
+                    var rawHeight = batch.Heights[index];
+                    if (!IsValidHeight(rawHeight))
+                    {
+                        indices[index] = -1;
+                        continue;
+                    }
+                    indices[index] = nextPoint;
+                    xValues[nextPoint] = (float)(originX + column * batch.XPitchMm);
+                    yValues[nextPoint] = y;
+                    zValues[nextPoint] = (float)(rawHeight * HeightScaleMm);
+                    intensities[nextPoint] = batch.Intensities == null ? 0 : batch.Intensities[index];
+                    nextPoint++;
                 }
-                indices[index] = nextPoint;
-                xValues[nextPoint] = (float)(originX + column * batch.XPitchMm);
-                yValues[nextPoint] = y;
-                zValues[nextPoint] = (float)(rawHeight * HeightScaleMm);
-                intensities[nextPoint] = batch.Intensities == null ? 0 : batch.Intensities[index];
-                nextPoint++;
             }
         }
+        if (blocks == 1) Fill(0);
+        else Parallel.For(0, blocks, Fill);
 
         if (token.IsCancellationRequested)
             return DeviceFrame.Canceled();
@@ -171,13 +189,6 @@ public static class SsznPointCloudConverter
             heights = heights[block.Length..];
         }
         return total;
-    }
-
-    /// <summary>在独占的结果列表上设定长度；填完四个缓冲区后才发布点云。</summary>
-    private static Span<float> PrepareCoordinates(List<float> coordinates, int length)
-    {
-        CollectionsMarshal.SetCount(coordinates, length);
-        return CollectionsMarshal.AsSpan(coordinates);
     }
 
     /// <summary>在任何整幅分配或索引前验证维度、数组长度与坐标标定。</summary>

@@ -205486,8 +205486,8 @@
       { "name": "CaptureElapsedMs", "display_name": "本次采集耗时（ms）", "type": "float" },
       { "name": "CameraPrepareMs", "display_name": "采集请求到相机就绪（ms）", "type": "float" },
       { "name": "FrameWaitMs", "display_name": "触发及等待完整帧（ms）", "type": "float" },
-      { "name": "FrameCopyMs", "display_name": "像素转换与复制（ms）", "type": "float" },
-      { "name": "FrameHandoffMs", "display_name": "缓冲区归还及图像交付（ms）", "type": "float" },
+      { "name": "FrameCopyMs", "display_name": "像素复制或批次收尾及点云转换（ms）", "type": "float" },
+      { "name": "FrameHandoffMs", "display_name": "缓冲区归还及数据交付（ms）", "type": "float" },
       { "name": "MaxCaptureElapsedMs", "display_name": "最长成功采集耗时（ms）", "type": "float" },
       { "name": "TimedCaptureCount", "display_name": "成功采集计时帧数", "type": "int" },
       { "name": "Width", "type": "int" },
@@ -205550,9 +205550,16 @@
           "Stop / Disconnect",
           "Send / Receive",
           "Read Holding Registers",
+          "读取检测触发（回零复位）",
           "Write Single Register"
         ],
         "default": "Send / Receive"
+      },
+      {
+        "field": "basic",
+        "type": "string",
+        "name": "Status Variable",
+        "default": ""
       },
       {
         "field": "basic",
@@ -205573,6 +205580,7 @@
       { "name": "Response", "type": "string" },
       { "name": "Bytes", "type": "int" },
       { "name": "Registers", "type": "array" },
+      { "name": "Triggered", "type": "bool" },
       { "name": "Value", "type": "int" }
     ],
     "parameter_values": {

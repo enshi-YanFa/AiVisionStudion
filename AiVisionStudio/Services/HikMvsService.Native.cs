@@ -432,7 +432,7 @@ public static partial class HikMvsService
                     {
                         long bufferReady = Stopwatch.GetTimestamp();
                         var copied = CopyImage(_device, frame.Image);
-                        copied.HikTiming = new HikFrameTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
+                        copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
                         return copied;
                     },
                     () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token);

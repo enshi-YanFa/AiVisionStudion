@@ -9,6 +9,9 @@ internal static class ArchiveRenderThread
     private static readonly Lazy<WpfDispatcher> CloudWorker = new(() => Start("3D"));
     public static WpfDispatcher ImageDispatcher => ImageWorker.Value;
     public static WpfDispatcher CloudDispatcher => CloudWorker.Value;
+    private static readonly Lazy<Task> RenderWarmup = new(() => Task.WhenAll(
+        Task.Run(ResultImageWriter2D.Warmup), Task.Run(Views.CloudArchiveImages.Warmup)));
+    internal static Task Warmup => RenderWarmup.Value;
 
     private static WpfDispatcher Start(string mode)
     {

@@ -22,7 +22,8 @@ public static partial class DeviceService
     public static Task<DeviceFrame> AcquireAsync(DeviceProfile profile, string directory, CancellationToken token = default)
         => AcquireAsync(profile, directory, token, null);
 
-    internal static async Task<DeviceFrame> AcquireAsync(DeviceProfile profile, string directory, CancellationToken token, DeviceRuntime runtime, long requestedAt = 0)
+    internal static async Task<DeviceFrame> AcquireAsync(DeviceProfile profile, string directory, CancellationToken token,
+        DeviceRuntime runtime, long requestedAt = 0, bool onCaptureWorker = false)
     {
         if (requestedAt == 0) requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         ArgumentNullException.ThrowIfNull(profile);
@@ -36,6 +37,8 @@ public static partial class DeviceService
         if (snapshot.Protocol == "海康 MVS")
         {
             var batch = runtime?.CameraBatchFor(snapshot);
+            if (onCaptureWorker && batch != null && snapshot.CaptureBudgetMs == 0 && snapshot.TriggerMode == "软触发")
+                return batch.Capture(snapshot, token, null);
             if (snapshot.CaptureBudgetMs == 0)
                 return await HikMvsService.AcquireAsync(snapshot, token, null, batch).ConfigureAwait(false);
             var received = runtime?.CaptureBudgetReceivedAt ?? 0;
@@ -44,7 +47,8 @@ public static partial class DeviceService
             return await CaptureBudget.RunAsync(snapshot, ct => HikMvsService.AcquireAsync(snapshot, ct, null, batch), token).ConfigureAwait(false);
         }
         if (snapshot.Protocol == "深视3D")
-            return await Sszn3DService.AcquireAsync(snapshot, directory, token).ConfigureAwait(false);
+            return await (runtime?.SsznSeries(snapshot.Id)?.CaptureAsync(snapshot, token, onCaptureWorker)
+                ?? Sszn3DService.AcquireAsync(snapshot, directory, token)).ConfigureAwait(false);
         if (snapshot.Protocol == "SDK 适配器")
             return await AcquireAdapterAsync(snapshot, directory, token).ConfigureAwait(false);
 

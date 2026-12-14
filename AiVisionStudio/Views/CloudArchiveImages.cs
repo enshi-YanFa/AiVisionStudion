@@ -13,6 +13,20 @@ internal static class CloudArchiveImages
 {
     private static readonly Size ImageSize = new(960, 720);
 
+    internal static void Warmup()
+    {
+        ArchiveRenderThread.CloudDispatcher.Invoke(() =>
+        {
+            var cloud = new PointCloud();
+            for (int i = 0; i < 64; i++)
+                cloud.Add(i % 8, i / 8, i % 3, 128);
+            var view = new CloudView3D { AxisTickValuesVisible = false };
+            view.ShowArchiveCloud(cloud, cloud);
+            using var buffer = new MemoryStream();
+            WriteJpeg(view, buffer, 90, new ProductionImageCaption(true, "3D 高度差"), default);
+        });
+    }
+
     public static void Write(OpContext context, int slot, int sourceSlot, bool rendered, int jpegQuality, string path,
         ProductionImageCaption caption, CancellationToken token)
     {
@@ -35,11 +49,12 @@ internal static class CloudArchiveImages
                 view.SetOverlays(texts, boxes);
                 view.SetNativeOverlays(overlays);
             }
-            WriteJpeg(view, path, jpegQuality, caption, token);
+            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            WriteJpeg(view, stream, jpegQuality, caption, token);
         }, DispatcherPriority.Normal, token);
     }
 
-    private static void WriteJpeg(CloudView3D view, string path, int quality, ProductionImageCaption caption, CancellationToken token)
+    private static void WriteJpeg(CloudView3D view, Stream stream, int quality, ProductionImageCaption caption, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         view.Measure(ImageSize);
@@ -57,7 +72,6 @@ internal static class CloudArchiveImages
         token.ThrowIfCancellationRequested();
         var encoder = new JpegBitmapEncoder { QualityLevel = quality };
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
         encoder.Save(stream);
     }
 }

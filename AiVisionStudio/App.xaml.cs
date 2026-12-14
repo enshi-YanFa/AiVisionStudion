@@ -18,6 +18,15 @@ public partial class App : Application
         ShutdownMode=ShutdownMode.OnExplicitShutdown;
         DispatcherUnhandledException += OnCrash;
 
+#if STUDIO_OFFLINE_LICENSE
+        // Check the installed license before opening any GUI, server or worker entry point.
+        if (!Authorize(e.Args.Any(a => a.StartsWith("--", StringComparison.Ordinal))))
+        {
+            Shutdown(23);
+            return;
+        }
+#endif
+
         // 批量验证模式：--verify <目录> [输出文件]
         var argv = e.Args;
         if (argv is ["--csharp-worker", var parent] && int.TryParse(parent, out var parentPid))
@@ -313,6 +322,25 @@ public partial class App : Application
         catch { }
         try { Console.WriteLine(text); } catch { }
     }
+
+#if STUDIO_OFFLINE_LICENSE
+    private static bool Authorize(bool headless)
+    {
+        try
+        {
+            var machine = EnshiVision.Licensing.OfflineLicense.MachineCode();
+            if (EnshiVision.Licensing.OfflineLicense.IsAuthorized(machine, out var reason)) return true;
+            if (headless) return false;
+            return new ActivationWindow(machine, reason).ShowDialog() == true &&
+                   EnshiVision.Licensing.OfflineLicense.IsAuthorized(machine, out _);
+        }
+        catch (Exception error)
+        {
+            if (!headless) MessageBox.Show(error.Message, "机器授权验证失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
+    }
+#endif
 
     private static void StartupLog(string message)
     {

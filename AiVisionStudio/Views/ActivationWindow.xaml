@@ -1,0 +1,13 @@
+<Window x:Class="AiVisionStudio.Views.ActivationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ES-Vision-Studio · 离线授权" Width="570" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="28">
+        <TextBlock Text="此电脑的机器码" FontSize="20" Margin="0,0,0,12"/>
+        <TextBox x:Name="Code" IsReadOnly="True" Padding="8" FontSize="16"/>
+        <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,16"/>
+        <TextBlock x:Name="Progress" TextWrapping="Wrap" Margin="0,0,0,16"/>
+        <Button Content="复制机器码" Click="CopyCode" HorizontalAlignment="Right" Padding="12,6"/>
+    </StackPanel>
+</Window>

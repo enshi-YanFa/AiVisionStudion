@@ -44,15 +44,15 @@ internal sealed class ModbusTcpClientSession(string host, int port) : IDisposabl
     internal Task ConnectAsync(int timeoutMs, CancellationToken token) =>
         ConnectOrExchangeAsync(0, null, timeoutMs, token);
 
-    internal Task<byte[]> ExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token)
+    internal Task<byte[]> ExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token, Action beforeSend = null)
     {
         if (request is not { Length: >= 1 and <= MaxPduLength })
             throw new ArgumentException("Modbus TCP 请求 PDU 长度须为 1 至 253 字节", nameof(request));
-        return ConnectOrExchangeAsync(unit, request, timeoutMs, token);
+        return ConnectOrExchangeAsync(unit, request, timeoutMs, token, beforeSend);
     }
 
     // A manual connect and a request share the same socket, queue and timeout semantics.
-    private async Task<byte[]> ConnectOrExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token)
+    private async Task<byte[]> ConnectOrExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token, Action beforeSend = null)
     {
         CancellationTokenSource deadline;
         lock (_state)
@@ -73,6 +73,7 @@ internal sealed class ModbusTcpClientSession(string host, int port) : IDisposabl
                     {
                         var stream = await OpenStreamAsync(deadline.Token).ConfigureAwait(false);
                         if (request == null) return Array.Empty<byte>();
+                        beforeSend?.Invoke();
                         response = await SendAndReceiveAsync(stream, unit, request, deadline.Token).ConfigureAwait(false);
                     }
                     catch

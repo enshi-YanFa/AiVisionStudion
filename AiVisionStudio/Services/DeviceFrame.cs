@@ -4,7 +4,7 @@ using OpenCvSharp;
 
 namespace AiVisionStudio.Services;
 
-internal readonly record struct HikFrameTiming(long WaitStarted, long BufferReady, long CopyFinished);
+internal readonly record struct AcquisitionTiming(long WaitStarted, long BufferReady, long CopyFinished);
 
 /// <summary>一次采集的独立结果。图像所有权交给接收方，停止状态不携带图像或点云。</summary>
 public sealed class DeviceFrame : IDisposable
@@ -17,14 +17,13 @@ public sealed class DeviceFrame : IDisposable
     /// <summary>设备连接或本批数据校验失败的原因，供界面和流程报告。</summary>
     public string FailureMessage { get; init; }
     public double? CaptureElapsedMs { get; internal set; }
-    internal HikFrameTiming? HikTiming { get; set; }
+    internal AcquisitionTiming? Timing { get; set; }
 
     internal void ConfirmReady(DeviceProfile device, long requestedAt, long readyAt)
     {
         if (device.TimesCaptureRequest)
             CaptureElapsedMs = CaptureBudget.ConfirmFrameReady(device, requestedAt, readyAt);
-        else if (HikTiming.HasValue && !CaptureElapsedMs.HasValue)
-            CaptureElapsedMs = Stopwatch.GetElapsedTime(requestedAt, readyAt).TotalMilliseconds;
+        else CaptureElapsedMs ??= Stopwatch.GetElapsedTime(requestedAt, readyAt).TotalMilliseconds;
     }
 
     internal void WriteTimings(DeviceProfile device, DeviceRuntime runtime, string operation,
@@ -32,7 +31,7 @@ public sealed class DeviceFrame : IDisposable
     {
         if (CaptureElapsedMs is not double elapsed) return;
         set("CaptureElapsedMs", elapsed);
-        if (HikTiming is { } timing)
+        if (Timing is { } timing)
         {
             set("CameraPrepareMs", Stopwatch.GetElapsedTime(requestedAt, timing.WaitStarted).TotalMilliseconds);
             set("FrameWaitMs", Stopwatch.GetElapsedTime(timing.WaitStarted, timing.BufferReady).TotalMilliseconds);

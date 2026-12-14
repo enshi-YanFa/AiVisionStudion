@@ -213,6 +213,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         bool keepManualCamera = false;
         try
         {
+            if (!IsCycling && !IsExecutionPaused) await AwaitModelsAsync(cancellation.Token);
             PrepareRun(configurationReady, manualRun);
             Status = step ? "单步执行中" : "运行中";
             if (UseNativeKernel)
@@ -317,6 +318,8 @@ public partial class MainViewModel : INotifyPropertyChanged
             if (inspections.Length > 0)
                 Status = $"执行完成（工具失败 {_engine.LastFailCount}） · {string.Join(" / ", inspections)}";
         }
+        if (!UseNativeKernel && _engine.IsCompleted && _engine.Context.Inspection is { } cycle)
+            Status = cycle.Accepted ? "检测完成，等待触发回零" : cycle.Message;
         ImageChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -772,6 +775,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         RunTimeMilliseconds = 0;
         RunTimeText = "运行时间:0 ms";
         Status = $"已打开：{ProjectName}";
+        StartProjectWarmup();
         ImageChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -885,6 +889,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         _invalidParameters.Clear();
         _nodeDrafts.Clear();
         ClearPreflightError();
+        ModelWarmup = Task.CompletedTask;
         _engine.Reset();
         ClearImageSourceLabels();
         InvalidateNativeExecution();

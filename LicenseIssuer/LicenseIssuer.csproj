@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>ES-Vision-Studio-授权签发</AssemblyName>
+    <Version>1.1.1</Version>
+    <ApplicationIcon>..\AiVisionStudio\Assets\Brand\ESVision.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../AiVisionStudio/Licensing/LicenseFormat.cs" Link="LicenseFormat.cs" />
+    <Compile Include="../AiVisionStudio/Licensing/IssuerPublicKey.cs" Link="IssuerPublicKey.cs" />
+  </ItemGroup>
+</Project>

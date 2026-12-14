@@ -34,9 +34,8 @@ public sealed class HalconDlOp : IInspectionOperator
             : null;
         if (mask != null && Cv2.CountNonZero(mask) == 0)
             throw new ArgumentException("检测区域未覆盖输入图像");
-        var runtime = context.GetOrCreateModelResource("halcon-model/" + context.OperationUuid, () => new HalconDlRuntime());
-        var inference = context.GetOrCreateModelResource("halcon-inference/" + context.OperationUuid, () => new HalconDlInference());
-        var result = inference.Run(runtime, model, preprocess, device, precision, source, mask, minConfidence,
+        var session = HalconModelSession.For(context, context.OperationUuid);
+        var result = session.Inference.Run(session.Runtime, model, preprocess, device, precision, source, mask, minConfidence,
             backgroundId, token);
         Mat ownedImage = result.MarkedImage;
         try
@@ -111,6 +110,16 @@ public sealed class HalconDlOp : IInspectionOperator
     
 
 
+
+    internal static HalconModelSession.Key WarmupKey(OpContext context, ParamBag p)
+    {
+        var file = new FileInfo(ResolveFile(context, p.Str("Model File"), ".hdl", "模型"));
+        var value = p.Str("Preprocess File").Trim();
+        var settings = value.Length == 0 ? null : new FileInfo(ResolveFile(context, value, ".hdict", "预处理参数"));
+        return new(file.FullName, settings?.FullName ?? "", p.Str("Inference Device", "tensorrt"),
+            p.Str("Precision", "float32"), file.Length, file.LastWriteTimeUtc,
+            settings?.Length ?? 0, settings?.LastWriteTimeUtc ?? default);
+    }
 
     private static string ResolveFile(OpContext context, string value, string extension, string label)
     {

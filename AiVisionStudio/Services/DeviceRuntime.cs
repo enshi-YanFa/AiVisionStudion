@@ -53,14 +53,17 @@ public sealed partial class DeviceRuntime : IDisposable
     internal Task EndCameraBatchAsync()
     {
         var batch = Interlocked.Exchange(ref _hikCameras, null);
-        return batch == null ? Task.CompletedTask : Task.Run(() => FinishCameraBatch(batch));
+        return batch == null && _series.IsEmpty ? Task.CompletedTask : Task.Run(() => FinishCameraBatch(batch));
     }
     private void FinishCameraBatch(HikMvsService.CaptureBatch batch)
     {
-        if (batch == null) return;
-        batch.Dispose();
-        if (batch.ReuseFreeRunDevice)
-            foreach (var camera in _hikConnections.Values) camera.Batch.EndExplicitCycle();
+        try
+        {
+            batch?.Dispose();
+            if (batch?.ReuseFreeRunDevice == true)
+                foreach (var camera in _hikConnections.Values) camera.Batch.EndExplicitCycle();
+        }
+        finally { EndSsznSeries(); }
     }
 
     private static bool SameHikCamera(DeviceProfile first, DeviceProfile second) =>

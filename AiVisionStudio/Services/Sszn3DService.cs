@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Runtime.ExceptionServices;
@@ -71,7 +72,7 @@ public static partial class Sszn3DService
 
     /// <summary>同一 IP 或同一 SDK 设备号共享通信使用权，独立控制器可并行执行。</summary>
     private static async Task<T> WithDeviceAsync<T>(DeviceProfile profile, Func<DeviceProfile, T> operation,
-        Func<T> canceled, CancellationToken token, bool requireCaptureSettings = true)
+        Func<T> canceled, CancellationToken token, bool requireCaptureSettings = true, bool onCaptureWorker = false)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (token.IsCancellationRequested) return canceled();
@@ -89,6 +90,7 @@ public static partial class Sszn3DService
             if (!await EnterAsync(deviceGate, token).ConfigureAwait(false)) return canceled();
             try
             {
+                if (onCaptureWorker) return token.IsCancellationRequested ? canceled() : operation(snapshot);
                 // 不传 Task.Run 取消令牌，保证停止返回状态而不是取消异常任务。
                 return await Task.Run(() => token.IsCancellationRequested ? canceled() : operation(snapshot)).ConfigureAwait(false);
             }
@@ -110,8 +112,9 @@ public static partial class Sszn3DService
         return false;
     }
     
-    /// <summary>SDK 回调只提交独立缓冲区，转换在采集线程进行；清理先关闭接收，再停止和断开。</summary>
-    private static DeviceFrame AcquireCore(DeviceProfile profile, Func<ISsznBatchSession> createSession, CancellationToken token)
+    /// <summary>每次触发独占接收器。转换前先关接收，连续软触发在整个会话结束时停测。</summary>
+    private static DeviceFrame AcquireCore(DeviceProfile profile, Func<ISsznBatchSession> createSession, CancellationToken token,
+        ISsznContinuousSession prepared = null)
     {
         if (token.IsCancellationRequested) return DeviceFrame.Canceled();
         using var received = new BatchReceiver();
@@ -119,23 +122,26 @@ public static partial class Sszn3DService
         Exception failure = null;
         string connectionError = null;
         SsznBatchData batch = null;
+        long waitStarted = 0, batchReady = 0;
         try
         {
-            session = createSession();
-            connectionError = session.TryConnect(profile);
+            session = prepared ?? createSession();
+            if (prepared == null) connectionError = session.TryConnect(profile);
             if (connectionError == null && !token.IsCancellationRequested)
             {
-                session.Prepare();
+                if (prepared == null) session.Prepare();
                 if (!token.IsCancellationRequested)
                 {
                     var mode = profile.SsznBatchStartMode;
                     var arming = mode == "立即启动" ? SsznBatchArming.Immediate : SsznBatchArming.WaitForTrigger;
+                    waitStarted = Stopwatch.GetTimestamp();
                     session.Start(arming, received.Accept, received.Fail);
                     if (!token.IsCancellationRequested && mode == "软触发") session.Trigger();
                     if (received.Wait(profile.SsznBatchTimeoutMs, token))
                     {
                         failure = received.Error;
                         batch = received.Batch;
+                        batchReady = Stopwatch.GetTimestamp();
                     }
                     else if (!token.IsCancellationRequested)
                         throw new TimeoutException($"深视整批采集超时（{profile.SsznBatchTimeoutMs} ms）。请检查批处理触发、逐行采样/编码器、运动和批处理行数。");
@@ -146,7 +152,11 @@ public static partial class Sszn3DService
         finally
         {
             received.Close();
-            try { session?.Dispose(); }
+            try
+            {
+                if (prepared == null) session?.Dispose();
+                else prepared.FinishBatch();
+            }
             catch (Exception cleanupError)
             {
                 if (failure == null) failure = cleanupError;
@@ -158,6 +168,7 @@ public static partial class Sszn3DService
         if (connectionError != null) return new DeviceFrame { FailureMessage = connectionError };
         if (batch == null) return new DeviceFrame { FailureMessage = "深视未返回完整批处理数据" };
         var frame = SsznPointCloudConverter.ConvertFrame(batch, profile, token);
+        frame.Timing = new AcquisitionTiming(waitStarted, batchReady, Stopwatch.GetTimestamp());
         return token.IsCancellationRequested ? DeviceFrame.Canceled() : frame;
     }
 
@@ -201,6 +212,11 @@ public static partial class Sszn3DService
 }
 
 /// <summary>将原生 SDK 生命周期与等待状态机分开，便于无硬件验证停止、失败和迟到回调。</summary>
+internal interface ISsznContinuousSession : ISsznBatchSession
+{
+    void FinishBatch();
+}
+
 internal interface ISsznBatchSession : IDisposable
 {
     string TryConnect(DeviceProfile profile);

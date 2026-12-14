@@ -71,8 +71,9 @@ public static class HikFrameWait
             if (!isConnected())
                 throw new IOException("海康相机已断开，已结束触发等待；请检查网络、USB 和相机电源。");
 
-            // 部分设备立即返回“无数据”；补足这次轮询间隔，避免空转占满 CPU。
-            var rest = (int)Math.Max(0, wait - (elapsed.ElapsedMilliseconds - started));
+            // 部分驱动立即返回无数据。软触发和连续采集短暂退让，避免空转或额外等待整轮 100 ms。
+            var backoff = waitForHardwareTrigger ? wait : Math.Min(wait, 2u);
+            var rest = (int)Math.Max(0, backoff - (elapsed.ElapsedMilliseconds - started));
             if (rest > 0 && token.WaitHandle.WaitOne(rest))
                 return DeviceFrame.Canceled();
         }

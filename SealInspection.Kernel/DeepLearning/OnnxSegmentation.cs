@@ -53,9 +53,7 @@ public sealed class OnnxSegmentation : IAppearanceDetector
         //}
         if (profilePrefix is not null)
         {
-
             opts.ProfileOutputPathPrefix = profilePrefix; opts.EnableProfiling = true;
-
         }
         session = new InferenceSession(modelPath, opts);
         try
@@ -75,16 +73,7 @@ public sealed class OnnxSegmentation : IAppearanceDetector
             session.Dispose();
             throw;
         }
-
-
-
-
     }
-
-    
-
-    
-
     /// <summary>
     /// 数据集加载
     /// </summary>

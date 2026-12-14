@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Models;
 using OpenCvSharp;
+using YamlDotNet.RepresentationModel;
 
 namespace AiVisionStudio.Services;
 
@@ -35,6 +36,35 @@ public partial class ExecutionEngine
         public void Dispose(){Boxes.Clear();Labels.Clear();}
     }
     private static ExecutionOutputImages OutputImages(OpContext context)=>context.OutputImageOwner;
+
+    // Avoid serializing every operator to YAML and parsing it again between the
+    // PLC read and the two camera commands. Preserve aliases within each copy.
+    private static YamlNode CopyParameters(YamlNode source)
+    {
+        if (source == null) return null;
+        var copies = new Dictionary<YamlNode, YamlNode>(ReferenceEqualityComparer.Instance);
+        return Copy(source);
+
+        YamlNode Copy(YamlNode node)
+        {
+            if (copies.TryGetValue(node, out var existing)) return existing;
+            YamlNode result = node switch
+            {
+                YamlScalarNode s => new YamlScalarNode(s.Value) { Style = s.Style },
+                YamlSequenceNode seq => new YamlSequenceNode { Style = seq.Style },
+                YamlMappingNode map => new YamlMappingNode { Style = map.Style },
+                _ => ProjectFile.Clone(node)
+            };
+            copies.Add(node, result);
+            result.Tag = node.Tag;
+            result.Anchor = node.Anchor;
+            if (node is YamlSequenceNode sequence)
+                foreach (var child in sequence.Children) ((YamlSequenceNode)result).Add(Copy(child));
+            if (node is YamlMappingNode mapping)
+                foreach (var (key, value) in mapping.Children) ((YamlMappingNode)result).Add(Copy(key), Copy(value));
+            return result;
+        }
+    }
 
     private bool RunParallel(ParamBag p,Action<string,bool> log,string traceParent=null)
     {
@@ -76,7 +106,7 @@ public partial class ExecutionEngine
                         continue;
                     engine._programs[entry.Key]=entry.Value.Select(op=>{
                         originals[op.Uuid]=op;
-                        return new Operation{Uuid=op.Uuid,Name=op.Name,Driver=op.Driver,Version=op.Version,Enabled=op.Enabled,ParametersRaw=ProjectFile.Clone(op.ParametersRaw as YamlDotNet.RepresentationModel.YamlNode),Index=op.Index};
+                        return new Operation{Uuid=op.Uuid,Name=op.Name,Driver=op.Driver,Version=op.Version,Enabled=op.Enabled,ParametersRaw=CopyParameters(op.ParametersRaw as YamlNode),Index=op.Index};
                     }).ToList();
                 }
                 var snapshot=new ExecutionValueSnapshot(Context.CancellationToken);
@@ -92,6 +122,7 @@ public partial class ExecutionEngine
                 // Physical connections are shared and synchronized by DeviceRuntime;
                 // all configuration and algorithm data remain private.
                 child.DeviceRuntime=Context.DeviceRuntime;
+                child.Inspection=Context.Inspection;
                 child.Shot = Context.Shot;
                 child.FrameStartedAt = Context.FrameStartedAt;
                 child.Globals=snapshot.Pool(initialGlobals);
@@ -154,7 +185,8 @@ public partial class ExecutionEngine
             }
             Context.CancellationToken.ThrowIfCancellationRequested();
             // All validation completed. Commit data before notifying UI subscribers.
-            foreach(var kv in changes)Context.Globals.Set(kv.Key,kv.Value);
+            if (Context.Inspection == null || branches.All(b => b.Engine.LastFailCount == 0 && b.Engine.IsCompleted))
+                foreach(var kv in changes)Context.Globals.Set(kv.Key,kv.Value);
             if(recipeChanges.Length==1)Context.RecipePath=recipeChanges[0];
             string callOverlayOwner="parallel:"+callId+"/";
             var overlayState=Context.GetOrCreateResource(callOverlayOwner,()=>new ParallelOverlayState());

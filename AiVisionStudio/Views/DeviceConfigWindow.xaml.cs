@@ -216,6 +216,7 @@ public sealed partial class DeviceConfigWindow : Window
         Show(_disconnect, !sszn);
         Show(CaptureSignalSection, protocol == "TCP 服务器");
         Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
+        Show(ClientTriggerHint, protocol == "Modbus TCP");
         Show(ShotDeadlineSection, protocol is "TCP 服务器" or "Modbus TCP 服务器");
         Show(NetworkSection, plc || protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "Modbus TCP" or "Modbus TCP 服务器");
         Show(HeartbeatSection, device?.SupportsHeartbeat == true);
@@ -223,7 +224,7 @@ public sealed partial class DeviceConfigWindow : Window
         Show(HeartbeatRegisterRow, device?.UsesRegisterHeartbeat == true);
         Show(HeartbeatRegisterHint, device?.UsesRegisterHeartbeat == true);
         HeartbeatRegisterHint.Text = device?.PollsHeartbeatRegister == true
-            ? "轮询对端保持寄存器。对端应定期改变该值，超时未变化时报警。"
+            ? "轮询对端保持寄存器，建议 PLC 定期递增计数。首次读数仅作基准，数值变化后心跳正常。"
             : "等待对端写入本机保持寄存器。该值应定期变化，重复写入同一个值不会刷新心跳。";
         Show(HeartbeatUdpHint, protocol == "UDP");
         Show(HeartbeatUdpPortRow, protocol == "UDP" && device.NativeDriver != "Udp");

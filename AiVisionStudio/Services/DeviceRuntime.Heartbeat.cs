@@ -19,6 +19,15 @@ public sealed partial class DeviceRuntime
     private HeartbeatMonitor CreateHeartbeat(DeviceProfile profile) =>
         profile.MonitorsHeartbeat ? new(profile, NotifyHeartbeatChanged) : null;
 
+    // An outage followed by recovery during a long inspection must invalidate
+    // that inspection even when the current reading looks healthy again.
+    internal object GetHeartbeatEpoch(DeviceProfile profile)
+    {
+        lock (_gate)
+            return _polledHeartbeats.TryGetValue(profile.Id, out var poll) && poll.Matches(profile)
+                ? poll.Monitor.HealthyEpoch() : null;
+    }
+
     internal HeartbeatStatus GetHeartbeatStatus(string deviceId)
     {
         lock (_gate)
@@ -42,7 +51,7 @@ public sealed partial class DeviceRuntime
         return alarms.ToArray();
     }
 
-    internal string StartHeartbeat(DeviceProfile profile)
+    internal string StartHeartbeat(DeviceProfile profile, bool automatic = false)
     {
         profile.Validate();
         if (!profile.MonitorsHeartbeat) throw new InvalidOperationException("请先启用设备和心跳监测");
@@ -54,10 +63,19 @@ public sealed partial class DeviceRuntime
             {
                 StopPolledHeartbeat(profile.Id);
                 var client = profile.Protocol == "Modbus TCP" ? GetModbusClient(profile) : null;
-                _polledHeartbeats.Add(profile.Id, new PolledHeartbeat(profile.Copy(), this, client));
+                _polledHeartbeats.Add(profile.Id, new PolledHeartbeat(profile.Copy(), this, client, automatic));
             }
+            else if (!automatic) existing.Automatic = false;
         }
         return $"已启动 Modbus 心跳监测，轮询保持寄存器 {profile.HeartbeatRegister}";
+    }
+
+    // A connection explicitly started in the device editor remains operator-owned.
+    internal void StopAutomaticPolling()
+    {
+        lock (_gate)
+            foreach (var (id, poll) in _polledHeartbeats.ToArray())
+                if (poll.Automatic) StopPolledHeartbeat(id);
     }
 
     private void StopPolledHeartbeat(string deviceId)
@@ -71,14 +89,20 @@ public sealed partial class DeviceRuntime
         private readonly CancellationTokenSource _stop = new();
 
         public HeartbeatMonitor Monitor { get; }
+        public bool Automatic { get; set; }
 
-        public PolledHeartbeat(DeviceProfile device, DeviceRuntime runtime, ModbusTcpClientSession client)
+        public PolledHeartbeat(DeviceProfile device, DeviceRuntime runtime, ModbusTcpClientSession client, bool automatic)
         {
+            Automatic = automatic;
             _device = device;
             Monitor = runtime.CreateHeartbeat(device);
             var request = device.Copy();
             request.Register = device.HeartbeatRegister;
             request.RegisterCount = 1;
+            // A background read shares the socket with production requests. Bound
+            // its occupancy so a stalled poll cannot consume their entire deadline.
+            if (client != null)
+                request.TimeoutMs = Math.Min(device.TimeoutMs / 3, Math.Clamp(device.HeartbeatTimeoutMs / 4, 50, 750));
             var token = _stop.Token;
             _ = Task.Run(() => PollAsync(request, client, token));
         }
@@ -91,7 +115,7 @@ public sealed partial class DeviceRuntime
 
         private async Task PollAsync(DeviceProfile request, ModbusTcpClientSession client, CancellationToken token)
         {
-            var interval = Math.Clamp(request.HeartbeatTimeoutMs / 4, 10, 1000);
+            var interval = Math.Clamp(request.HeartbeatTimeoutMs / 4, 10, client == null ? 1000 : 250);
             try
             {
                 while (!token.IsCancellationRequested)
@@ -106,7 +130,8 @@ public sealed partial class DeviceRuntime
                     {
                         // A failed read leaves the last value and heartbeat deadline unchanged.
                     }
-                    await Task.Delay(interval, token).ConfigureAwait(false);
+                    // Avoid phase locking to a PLC that alternates between two values.
+                    await Task.Delay(interval - Random.Shared.Next(interval / 5 + 1), token).ConfigureAwait(false);
                 }
             }
             catch (Exception) when (token.IsCancellationRequested) { }
@@ -132,6 +157,14 @@ public sealed partial class DeviceRuntime
         private int _registerValue = -1;
         private bool _disposed;
         private volatile HeartbeatState _state;
+        private object _epoch = new();
+
+        public object HealthyEpoch()
+        {
+            lock (_gate)
+                return !_disposed && _state == HeartbeatState.Receiving &&
+                       Stopwatch.GetElapsedTime(_lastReceived).TotalMilliseconds < _timeoutMs ? _epoch : null;
+        }
 
         public string Name { get; }
         public string AlarmLabel { get; }
@@ -212,6 +245,7 @@ public sealed partial class DeviceRuntime
         {
             if (_state == HeartbeatState.TimedOut) return;
             _state = HeartbeatState.TimedOut;
+            _epoch = new object();
             var reason = _message == null ? $"保持寄存器 {_register} 未检测到变化" : "未收到心跳";
             _changed($"{AlarmLabel}：心跳超时（{_timeoutMs} ms {reason}）", true);
         }

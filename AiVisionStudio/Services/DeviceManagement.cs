@@ -34,7 +34,7 @@ public partial class MainViewModel
         if (UseNativeKernel) return;
         foreach (var device in devices.Where(device => device.MonitorsHeartbeat && device.Id != captureSource?.Id))
         {
-            try { DeviceRuntime.StartHeartbeat(device); }
+            try { DeviceRuntime.StartHeartbeat(device, automatic: true); }
             catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or
                 System.Net.Sockets.SocketException or System.ComponentModel.Win32Exception)
             {
@@ -62,6 +62,8 @@ public partial class MainViewModel
             row.Name = row.Name.Trim();
         }
         var old = ReadDevices();
+        foreach (var program in Programs.Where(p => InspectionCycle.IsTrigger(p.Operations.FirstOrDefault())))
+            new InspectionCycle().ValidateLayout(rows, program.Operations);
         if (rows.Count(d => d.IsCaptureSignalSource) > 1)
             throw new ArgumentException("请只启用一个连续运行拍照指令源");
         foreach (var removed in old.Where(d => !rows.Any(r => r.Id == d.Id)))
