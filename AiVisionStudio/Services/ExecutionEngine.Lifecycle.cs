@@ -51,7 +51,6 @@ public partial class ExecutionEngine
             RequireIdle();list=operations.ToList();ValidateEntryIdentities(list);
             if(testTarget!=null)InvalidateExecution();
             _executing=true;_stopRequested=false;
-            FirstParameterError = null;
         }
         try
         {

@@ -43,7 +43,7 @@ public partial class ParamsWindow
     private bool FinishRoiBeforeTest()
     {
         if(Preview.IsCreatingGeometry||Preview.IsCreatingCloudGeometry)
-        {ShowParameterError("请先完成 ROI 绘制，或按 Esc 取消后再保存或测试");return false;}
+        {TestStatus.Text="请先完成 ROI 绘制，或按 Esc 取消后再保存/测试";return false;}
         CancelRoiEditing();return true;
     }
     private void CommitRoi(string kind,YamlMappingNode patch)

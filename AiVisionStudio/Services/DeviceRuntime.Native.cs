@@ -118,7 +118,15 @@ public sealed partial class DeviceRuntime
         private TcpClient _tcp,_pendingTcp;private UdpClient _udp;private SerialDevice _serial;private readonly List<byte> _pending=new();
         private readonly Channel<byte[]> _businessMessages = heartbeat == null ? null :
             Channel.CreateBounded<byte[]>(new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest });
-        private volatile IPEndPoint _udpBusinessPeer;
+        private IPEndPoint UdpListenEndpoint
+        {
+            get
+            {
+                if (profile.NativeDriver != "Udp") return new(IPAddress.Any, profile.HeartbeatUdpListenPort);
+                if (!IPAddress.TryParse(profile.Host, out var host)) throw new ArgumentException("UDP 本地监听地址必须是 IP");
+                return new(host, profile.Port);
+            }
+        }
 
         public void StartHeartbeatReceiver()
         {
@@ -126,7 +134,7 @@ public sealed partial class DeviceRuntime
         }
 
         public string StartHeartbeat() => profile.Protocol == "UDP"
-            ? $"已启动 UDP 心跳监测（本机 {profile.Host}:{profile.Port}）"
+            ? $"已启动 UDP 心跳监测（本机 {UdpListenEndpoint}）"
             : "已启动心跳监测，等待设备心跳";
 
         private async Task ReceiveWithHeartbeatAsync()
@@ -146,7 +154,6 @@ public sealed partial class DeviceRuntime
                         {
                             var packet = await transport.Udp.ReceiveAsync(token);
                             if (heartbeat.TryReceive(HeartbeatContent(packet.Buffer, ending))) continue;
-                            _udpBusinessPeer = packet.RemoteEndPoint;
                             _businessMessages.Writer.TryWrite(packet.Buffer);
                         }
                     }
@@ -180,7 +187,6 @@ public sealed partial class DeviceRuntime
                         {
                             _udp.Dispose();
                             _udp = null;
-                            _udpBusinessPeer = null;
                         }
                         if (transport.Serial != null && ReferenceEquals(_serial, transport.Serial))
                         {
@@ -211,7 +217,8 @@ public sealed partial class DeviceRuntime
                 }
                 else if(profile.Protocol=="UDP")
                 {
-                    UdpClient udp;if(profile.NativeDriver=="Udp"||heartbeat!=null){if(!IPAddress.TryParse(profile.Host,out var host))throw new ArgumentException("UDP 本地监听地址必须是 IP");udp=new UdpClient(new IPEndPoint(host,profile.Port));}else udp=new UdpClient();
+                    var udp = profile.NativeDriver == "Udp" || heartbeat != null
+                        ? new UdpClient(UdpListenEndpoint) : new UdpClient();
                     try{lock(_transportGate){CheckOpen();token.ThrowIfCancellationRequested();_udp=udp;}}catch{udp.Dispose();throw;}
                 }
                 else if(profile.Protocol=="串口")
@@ -241,8 +248,7 @@ public sealed partial class DeviceRuntime
                 {
                     if (heartbeat != null && profile.NativeDriver != "Udp")
                     {
-                        var peer = _udpBusinessPeer ?? throw new InvalidOperationException("请先接收一条 UDP 业务报文以确定回复地址");
-                        await udp.SendAsync(bytes, peer, timeout.Token);
+                        await udp.SendAsync(bytes, profile.Host, profile.Port, timeout.Token);
                         return;
                     }
                     var parameters=NativeDeviceConfiguration.Parameters(profile);if(parameters.TryGetProperty("Enable Send",out var enabled)&&!enabled.GetBoolean())throw new InvalidOperationException("UDP 发送已禁用");

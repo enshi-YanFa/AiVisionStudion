@@ -214,10 +214,14 @@
                             <Setter Property="Text" Value="{Binding Status}" />
                             <Setter Property="Foreground" Value="{StaticResource TextDim}" />
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding HasHeartbeatAlarm}" Value="True">
                                     <Setter Property="Text" Value="{Binding HeartbeatAlarm}" />
                                     <Setter Property="ToolTip" Value="{Binding HeartbeatAlarm}" />
                                     <Setter Property="Foreground" Value="{StaticResource Warn}" />
+                                    <Setter Property="Visibility" Value="Visible" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>

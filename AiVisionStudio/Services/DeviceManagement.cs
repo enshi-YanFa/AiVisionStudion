@@ -30,10 +30,13 @@ public partial class MainViewModel
 
     private void StartConfiguredHeartbeats(IEnumerable<DeviceProfile> devices, DeviceProfile captureSource = null)
     {
+        // The reference kernel owns its communication connections during a reference run.
+        if (UseNativeKernel) return;
         foreach (var device in devices.Where(device => device.MonitorsHeartbeat && device.Id != captureSource?.Id))
         {
             try { DeviceRuntime.StartHeartbeat(device); }
-            catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or System.Net.Sockets.SocketException)
+            catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or
+                System.Net.Sockets.SocketException or System.ComponentModel.Win32Exception)
             {
                 Log($"{device.Name}：心跳监测启动失败，{error.Message}", true);
             }

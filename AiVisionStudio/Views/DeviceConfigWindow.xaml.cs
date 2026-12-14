@@ -218,14 +218,15 @@ public sealed partial class DeviceConfigWindow : Window
         Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
         Show(ShotDeadlineSection, protocol is "TCP 服务器" or "Modbus TCP 服务器");
         Show(NetworkSection, plc || protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "Modbus TCP" or "Modbus TCP 服务器");
-        HeartbeatSettings.IsEnabled = device?.SupportsHeartbeat == true;
+        Show(HeartbeatSection, device?.SupportsHeartbeat == true);
         Show(HeartbeatTextRow, device?.UsesTextHeartbeat == true);
         Show(HeartbeatRegisterRow, device?.UsesRegisterHeartbeat == true);
         Show(HeartbeatRegisterHint, device?.UsesRegisterHeartbeat == true);
         HeartbeatRegisterHint.Text = device?.PollsHeartbeatRegister == true
-            ? "轮询对端保持寄存器。对端应定期递增该值，超时未变化时报警。"
+            ? "轮询对端保持寄存器。对端应定期改变该值，超时未变化时报警。"
             : "等待对端写入本机保持寄存器。该值应定期变化，重复写入同一个值不会刷新心跳。";
         Show(HeartbeatUdpHint, protocol == "UDP");
+        Show(HeartbeatUdpPortRow, protocol == "UDP" && device.NativeDriver != "Udp");
         Show(RegistersSection, plc || protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站" or "虚拟 I/O");
         Show(SerialSection, protocol is "串口" or "Modbus RTU 主站" or "Modbus RTU 从站");
         Show(PlcSdkSection, plc);

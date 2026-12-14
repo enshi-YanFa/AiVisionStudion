@@ -78,7 +78,7 @@ public partial class MainWindow
     private void UpdateResponsiveLayout()
     {
         if(WorkspaceGrid==null)return;var compact=ActualWidth<1050;
-        ToolbarStatus.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+        ToolbarStatus.Tag=compact;
         CaptionTitle.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
         LeftColumn.MinWidth=ProjectPanelMenu.IsChecked||ToolPanelMenu.IsChecked?compact?165:185:0;
         RunColumn.MinWidth=RunPanelMenu.IsChecked?compact?190:210:0;

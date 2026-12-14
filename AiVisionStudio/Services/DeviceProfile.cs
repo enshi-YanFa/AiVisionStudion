@@ -149,6 +149,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public string HeartbeatText { get; set; } = "HEARTBEAT";
     public int HeartbeatTimeoutMs { get; set; } = 5000;
     public int HeartbeatRegister { get; set; } = 100;
+    public string HeartbeatAlarmMessage { get; set; } = "";
+    public int HeartbeatUdpListenPort { get; set; } = 5001;
     [JsonIgnore]
     public bool SupportsHeartbeat => UsesTextHeartbeat || UsesRegisterHeartbeat;
     internal bool UsesTextHeartbeat => Protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "串口";
@@ -158,8 +160,10 @@ public sealed class DeviceProfile : INotifyPropertyChanged
 
     internal bool SameHeartbeatSettings(DeviceProfile other) => MonitorsHeartbeat == other.MonitorsHeartbeat &&
         (!MonitorsHeartbeat || (Name == other.Name && HeartbeatTimeoutMs == other.HeartbeatTimeoutMs &&
+            HeartbeatAlarmMessage == other.HeartbeatAlarmMessage &&
             (UsesRegisterHeartbeat ? HeartbeatRegister == other.HeartbeatRegister :
-             HeartbeatText == other.HeartbeatText && Terminator == other.Terminator && TriggerCycleByTcp == other.TriggerCycleByTcp)));
+             HeartbeatText == other.HeartbeatText && Terminator == other.Terminator && TriggerCycleByTcp == other.TriggerCycleByTcp &&
+             (Protocol != "UDP" || NativeDriver == "Udp" || HeartbeatUdpListenPort == other.HeartbeatUdpListenPort))));
     public string AssemblyPath { get; set; } = "";
     public string TypeName { get; set; } = "";
     public string OptionsJson { get; set; } = "{}";
@@ -204,6 +208,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         if (!MonitorsHeartbeat) return;
         if (HeartbeatTimeoutMs <= 0)
             throw new ArgumentException("心跳超时必须大于 0 毫秒");
+        if (HeartbeatAlarmMessage is { } message && (message.Length > 120 || message.IndexOfAny(['\r', '\n']) >= 0))
+            throw new ArgumentException("超时报警内容须为单行文本，最长 120 个字符");
         if (UsesRegisterHeartbeat)
         {
             if (HeartbeatRegister is < 0 or > 65535)
@@ -221,8 +227,11 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         if (Protocol == "TCP 服务器" && TriggerCycleByTcp &&
             (ending is not ("\n" or "\r\n") || HeartbeatText == CaptureCommand || HeartbeatText == PauseCommand))
             throw new ArgumentException("拍照指令和心跳共用 TCP 服务器时，请以换行分隔，并为心跳设置独立的内容");
-        if (Protocol == "UDP" && !System.Net.IPAddress.TryParse(Host, out _))
-            throw new ArgumentException("启用 UDP 心跳监测时，请填写本机监听 IP");
+        if (Protocol != "UDP") return;
+        if (NativeDriver == "Udp" && !System.Net.IPAddress.TryParse(Host, out _))
+            throw new ArgumentException("UDP 本机监听地址必须是 IP");
+        if (NativeDriver != "Udp" && HeartbeatUdpListenPort is (< 1 or > 65535))
+            throw new ArgumentException("UDP 心跳监听端口须为 1–65535");
     }
 
     internal static string DecodeTerminator(string value) => (value ?? "").Replace("\\r", "\r").Replace("\\n", "\n");

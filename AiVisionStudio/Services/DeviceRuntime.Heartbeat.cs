@@ -35,10 +35,10 @@ public sealed partial class DeviceRuntime
         var alarms = new List<string>();
         lock (_gate)
             alarms.AddRange(_sessions.Values.Select(session => session.Heartbeat).Concat(_polledHeartbeats.Values.Select(poll => poll.Monitor))
-                .Where(heartbeat => heartbeat?.State == HeartbeatState.TimedOut).Select(heartbeat => heartbeat.Name));
+                .Where(heartbeat => heartbeat?.State == HeartbeatState.TimedOut).Select(heartbeat => heartbeat.AlarmLabel));
         lock (_nativeGate)
             alarms.AddRange(_nativeSessions.Values.Select(session => session.Heartbeat)
-                .Where(heartbeat => heartbeat?.State == HeartbeatState.TimedOut).Select(heartbeat => heartbeat.Name));
+                .Where(heartbeat => heartbeat?.State == HeartbeatState.TimedOut).Select(heartbeat => heartbeat.AlarmLabel));
         return alarms.ToArray();
     }
 
@@ -134,11 +134,14 @@ public sealed partial class DeviceRuntime
         private volatile HeartbeatState _state;
 
         public string Name { get; }
+        public string AlarmLabel { get; }
         public HeartbeatState State => _state;
 
         public HeartbeatMonitor(DeviceProfile profile, Action<string, bool> changed)
         {
             Name = profile.Name;
+            AlarmLabel = string.IsNullOrWhiteSpace(profile.HeartbeatAlarmMessage)
+                ? Name : $"{Name}（{profile.HeartbeatAlarmMessage.Trim()}）";
             _changed = changed;
             _timeoutMs = profile.HeartbeatTimeoutMs;
             _message = profile.UsesTextHeartbeat ? Encoding.UTF8.GetBytes(profile.HeartbeatText) : null;
@@ -210,7 +213,7 @@ public sealed partial class DeviceRuntime
             if (_state == HeartbeatState.TimedOut) return;
             _state = HeartbeatState.TimedOut;
             var reason = _message == null ? $"保持寄存器 {_register} 未检测到变化" : "未收到心跳";
-            _changed($"{Name}：心跳超时（{_timeoutMs} ms {reason}）", true);
+            _changed($"{AlarmLabel}：心跳超时（{_timeoutMs} ms {reason}）", true);
         }
 
         public void Dispose()
