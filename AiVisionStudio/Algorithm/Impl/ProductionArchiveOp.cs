@@ -46,7 +46,9 @@ public sealed class ProductionArchiveOp : IOperator
             configuredDirectory = ".";
         var directory = ctx.ResolveOutputPath(configuredDirectory);
         if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("请选择归档目录");
-        var barcode = parameters.TextValue("Barcode");
+        bool hasBarcodeBinding = parameters.Bindings.ContainsKey("Barcode") || parameters.Globals.ContainsKey("Barcode");
+        var barcode = hasBarcodeBinding ? parameters.TextValue("Barcode").Trim() : "";
+        if (barcode.Length == 0) barcode = "无条码";
         bool isOk = parameters.Raw("State") switch
         {
             bool passed => passed,
@@ -54,9 +56,11 @@ public sealed class ProductionArchiveOp : IOperator
             string text when string.Equals(text.Trim(), "NG", StringComparison.OrdinalIgnoreCase) => false,
             _ => throw new ArgumentException("请绑定本件检测判定，支持 OK、NG 或合格布尔值")
         };
-        string captionDetail = is3D
-            ? "3D 高度差：" + height.ToString("F3", CultureInfo.InvariantCulture) + " mm"
-            : isOk ? null : "缺陷类型：" + (defectTypes.Length == 0 ? "未分类" : string.Join("、", defectTypes));
+        string captionDetail = barcode;
+        if (is3D)
+            captionDetail += "\n3D 高度差：" + height.ToString("F3", CultureInfo.InvariantCulture) + " mm";
+        else if (!isOk)
+            captionDetail += "\n缺陷类型：" + (defectTypes.Length == 0 ? "未分类" : string.Join("、", defectTypes));
         var caption = new ProductionImageCaption(isOk, captionDetail);
         var capturedAt = ctx.FrameStartedAt;
         var time = parameters.Raw("Station Time");

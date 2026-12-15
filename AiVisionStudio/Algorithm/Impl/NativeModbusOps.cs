@@ -73,7 +73,7 @@ public sealed class NativeModbusOp(string driver):IOperator
         var type=p.Str("Type",bits?"Coil":"Holding Register");var allowed=bits?new[]{"Coil","Discrete Input"}:new[]{"Holding Register","Input Register"};if(!allowed.Contains(type))throw new ArgumentException("Modbus 区域无效");
         if(write&&type==allowed[1])throw new NotSupportedException("Modbus 主站不能写入只读离散输入/输入寄存器；请写入线圈/保持寄存器");
         var format = p.Str("Format", "Signed");
-        bool textFormat = write && !bits && format == "String";
+        bool textFormat = !bits && format == "String";
         if (!bits && !textFormat && !Formats.Contains(format)) throw new ArgumentException("Modbus 格式无效");
         int width = bits ? 1 : textFormat ? 2 : Width(format);
         var output = new List<object>();
@@ -82,11 +82,35 @@ public sealed class NativeModbusOp(string driver):IOperator
         byte[] Exchange(byte[] request) => DeviceService.ExchangeModbusPduAsync(profile, request, ctx.CancellationToken, ctx.DeviceRuntime).GetAwaiter().GetResult();
         if(!write)
         {
-            var number=Integer(p,"Number",1,1,65536);var units=bits?1:width/2;if((long)address+(long)number*units>65536)throw new ArgumentException("Modbus 读取数量越界");
-            for(int offset=0;offset<number;)
+            // 条码必须在一次请求中读完，防止多次读取跨越运控换件。
+            int number = Integer(p, "Number", 1, 1, textFormat ? 125 : 65536);
+            int units = bits ? 1 : width / 2;
+            if ((long)address + (long)number * units > 65536) throw new ArgumentException("Modbus 读取数量越界");
+            int expectedBytes = textFormat ? Integer(p, "Expected Bytes", 0, 0, number * 2) : 0;
+            byte function = (byte)(bits ? (type == "Coil" ? 1 : 2) : (type == "Holding Register" ? 3 : 4));
+            for (int offset = 0; offset < number;)
             {
-                ctx.CancellationToken.ThrowIfCancellationRequested();var count=Math.Min(number-offset,bits?2000:125/units);var registerCount=count*units;var function=(byte)(bits?(type=="Coil"?1:2):(type=="Holding Register"?3:4));var response=Exchange(Request(function,address+offset*units,registerCount));var expectedBytes=bits?(count+7)/8:count*width;
-                if(response.Length!=2+expectedBytes||response[1]!=expectedBytes)throw new IOException("Modbus 读取字节数不匹配");for(int i=0;i<count;i++)output.Add(bits?(response[2+i/8]&(1<<(i%8)))!=0:Decode(response.AsSpan(2+i*width,width).ToArray(),format));offset+=count;
+                ctx.CancellationToken.ThrowIfCancellationRequested();
+                int count = Math.Min(number - offset, bits ? 2000 : 125 / units);
+                var response = Exchange(Request(function, address + offset * units, count * units));
+                int byteCount = bits ? (count + 7) / 8 : count * width;
+                if (response.Length != 2 + byteCount || response[1] != byteCount)
+                    throw new IOException("Modbus 读取字节数不匹配");
+                if (textFormat)
+                {
+                    string text = ModbusRegisterText.Unpack(response.AsSpan(2), p.Str("String Encoding", "UTF-8"),
+                        p.Str("Byte Order", "AB"), expectedBytes);
+                    ctx.Vars.Set("Text", text);
+                    ctx.OperationSummary = $"已读取 {number} 个寄存器，解码得到 {text.Length} 个字符";
+                    output.Add(text);
+                }
+                else
+                {
+                    for (int i = 0; i < count; i++)
+                        output.Add(bits ? (response[2 + i / 8] & (1 << (i % 8))) != 0
+                            : Decode(response.AsSpan(2 + i * width, width).ToArray(), format));
+                }
+                offset += count;
             }
             ctx.Vars.Set("Values",output);ctx.Vars.Set("Value",output);ctx.Vars.Set("Data",output);
         }

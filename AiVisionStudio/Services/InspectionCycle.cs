@@ -1,3 +1,4 @@
+using System.IO;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Models;
 using YamlDotNet.RepresentationModel;
@@ -79,6 +80,49 @@ internal sealed class InspectionCycle
             throw new ArgumentException("回传区域与触发或心跳地址重叠，请检查零起始地址");
     }
 
+    private sealed record SavedCloud(string Path, long Length, DateTime Written, byte[] Hash);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SavedCloud> _resetFiles =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    internal void TrackSavedCloud(string file)
+    {
+        if (!Accepted) return;
+        string path = Path.GetFullPath(file);
+        using var stream = File.OpenRead(path);
+        _resetFiles[path] = new SavedCloud(path, stream.Length, File.GetLastWriteTimeUtc(stream.SafeFileHandle),
+            System.Security.Cryptography.SHA256.HashData(stream));
+    }
+
+    private void ClearSavedClouds(OpContext context)
+    {
+        foreach (var saved in _resetFiles.Values)
+        {
+            try
+            {
+                // Verify and truncate through one exclusive handle so another writer cannot swap the file.
+                using var stream = File.Open(saved.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                if (stream.Length == 0) continue;
+                if (stream.Length != saved.Length || File.GetLastWriteTimeUtc(stream.SafeFileHandle) != saved.Written ||
+                    !System.Security.Cryptography.SHA256.HashData(stream).AsSpan().SequenceEqual(saved.Hash))
+                {
+                    context.Log($"回零时点云文件已变更，跳过清空：{saved.Path}", true);
+                    continue;
+                }
+                stream.SetLength(0);
+                context.Log($"回零已清空点云文件：{saved.Path}", false);
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                context.Log($"回零清空点云失败：{saved.Path}，{ex.Message}", true);
+                throw;
+            }
+
+        }
+        _resetFiles.Clear();
+    }
+
     public bool Poll(OpContext context, int trigger)
     {
         if (trigger is < 1 or > 65535) throw new ArgumentException("检测触发值须在 1–65535，0 用于复位");
@@ -102,6 +146,7 @@ internal sealed class InspectionCycle
         }
         if (value == 0)
         {
+            if (_latched && !_resetFiles.IsEmpty) ClearSavedClouds(context);
             Rearmed = _latched;
             _latched = false;
             _fault = null;
