@@ -66,10 +66,10 @@ public static class HikFrameWait
             // 用户停止优先于同一次轮询的错误返回，避免停止后再弹“获取图像失败”。
             if (token.IsCancellationRequested)
                 return DeviceFrame.Canceled();
+            if (!isConnected())
+                throw new DeviceDisconnectedException("海康相机已断开，已结束触发等待；请检查网络、USB 和相机电源。");
             if (result.Code != NoData)
                 throw new IOException($"海康获取图像失败：0x{result.Code:X8}");
-            if (!isConnected())
-                throw new IOException("海康相机已断开，已结束触发等待；请检查网络、USB 和相机电源。");
 
             // 部分驱动立即返回无数据。软触发和连续采集短暂退让，避免空转或额外等待整轮 100 ms。
             var backoff = waitForHardwareTrigger ? wait : Math.Min(wait, 2u);

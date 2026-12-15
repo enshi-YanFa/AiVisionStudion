@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -7,6 +8,63 @@ namespace AiVisionStudio.Views;
 
 public partial class MainWindow
 {
+    private void RefreshMenuSettings()
+    {
+        AutoBackupProject.IsChecked = StudioSettings.Current.AutoBackupProject;
+        AutoResume.IsChecked = StudioSettings.Current.ResumeDetectionAfterReconnect;
+        ManualResume.IsChecked = !AutoResume.IsChecked;
+    }
+
+    private void OnSaveMenuSetting(object sender, RoutedEventArgs e)
+    {
+        var draft = StudioSettings.Current.Copy();
+        if (sender == AutoBackupProject) draft.AutoBackupProject = AutoBackupProject.IsChecked;
+        else draft.ResumeDetectionAfterReconnect = sender == AutoResume;
+        try
+        {
+            draft.SaveMenuSettings();
+            _vm.Status = sender == AutoBackupProject
+                ? draft.AutoBackupProject ? "已开启工程自动备份。覆盖保存时保留上一版本。" : "已关闭自动备份，已有备份保留。"
+                : draft.ResumeDetectionAfterReconnect ? "断线重连后自动继续先前的连续检测" : "断线重连后等待手动启动";
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, error.Message, "设置未保存", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { RefreshMenuSettings(); }
+    }
+
+    private void OnRestoreProjectBackup(object sender, RoutedEventArgs e)
+    {
+        var project = _vm.ProjectPath;
+        if (string.IsNullOrEmpty(project)) { _vm.Status = "请先打开要恢复的工程"; return; }
+        try
+        {
+            var folder = ProjectFile.BackupDirectory(project);
+            if (!Directory.Exists(folder) || !Directory.EnumerateFiles(folder, "*.aivs.bak").Any())
+            {
+                _vm.Status = "当前工程暂无备份。可在设置中勾选“工程自动备份”。";
+                return;
+            }
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = $"恢复 {_vm.ProjectName} 的历史版本（保存后生效）",
+                InitialDirectory = folder, Filter = "工程备份 (*.aivs.bak)|*.aivs.bak"
+            };
+            if (dialog.ShowDialog(this) != true || !ConfirmPendingChanges()) return;
+            if (_vm.ProjectPath != project) { _vm.Status = "已另存为新工程，请重新选择备份"; return; }
+            _vm.RestoreProjectBackup(dialog.FileName);
+            _vm.Status = "已载入备份，确认保存后才会覆盖当前工程：" + Path.GetFileName(dialog.FileName);
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, error.Message, "恢复工程备份失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void OnStartInspection(object sender, RoutedEventArgs e)
+        => await _vm.StartInspectionAsync();
+
     private void OnManual(object sender,RoutedEventArgs e){try{ManualCatalog.Open(ManualCatalog.UrlFor(_vm.SelectedOperation?.Driver));}catch(Exception ex){_vm.Status=ex.Message;}}
     private void OnManualAudit(object sender,RoutedEventArgs e)=>new ManualAuditWindow{Owner=this}.Show();
     private void OnNumericalFidelity(object sender,RoutedEventArgs e)
@@ -22,7 +80,16 @@ public partial class MainWindow
     private void OnPause(object sender,RoutedEventArgs e)=>_vm.RequestPause();
     private void OnClearResults(object sender,RoutedEventArgs e){if(_vm.CanEdit)_vm.ClearHmiResults();}
     private void OnSystemSettings(object sender,RoutedEventArgs e)
-    {if(new StudioSettingsWindow{Owner=this}.ShowDialog()==true){_vm.RefreshGlobalVars();RefreshImageViews();_vm.Status="系统参数已保存；自动启动选项在下次启动生效";}}
+    {
+        var dialog = new StudioSettingsWindow { Owner = this };
+        if (StartWithWindows.IsChecked) dialog.StartupOverrideNotice.Visibility = Visibility.Visible;
+        if (dialog.ShowDialog() != true) return;
+        _vm.RefreshGlobalVars();
+        RefreshImageViews();
+        _vm.Status = StartWithWindows.IsChecked
+            ? "系统参数已保存。开机自启动期间优先恢复上次运行的工程，不自动循环运行。"
+            : "系统参数已保存；自动启动选项在下次启动生效";
+    }
     private DeviceConfigWindow _devicesWindow;
     private bool? _compactLayout;
     private void OnDevices(object sender,RoutedEventArgs e) => ShowDeviceConfiguration();

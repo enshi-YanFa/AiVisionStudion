@@ -1,6 +1,8 @@
 <Window x:Class="AiVisionStudio.Views.HmiWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="{StaticResource CnetTitleLogo}"
+        WindowState="Maximized"
         Width="1280" Height="800" MinWidth="640" MinHeight="420"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Microsoft YaHei UI"
         PreviewKeyDown="OnWindowPreviewKeyDown" Loaded="OnWindowLoaded" Closed="OnWindowClosed">

@@ -279,6 +279,15 @@ public partial class App : Application
             return;
         }
 
+        // 只限制交互主窗口。脚本工作进程、验证和内核服务已从各自入口返回。
+        if (!AcquireStudioWindow())
+        {
+            if (argv.Length > 0 && File.Exists(argv[0]))
+                MessageBox.Show("软件已在运行。请在原窗口中通过“文件 → 打开工程”切换，当前工程未改变。",
+                    "ES-Vision-Studio", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown(0);
+            return;
+        }
         var settingsError=Services.StudioSettings.Load();if(settingsError!=null)StartupLog(settingsError);
         var splash = new SplashWindow();
         splash.Show();
@@ -297,6 +306,8 @@ public partial class App : Application
             MainWindow = main;
             splash.SetProgress(2, 3, "显示工作区");
             main.Show();
+            _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,
+                (_, _) => Dispatcher.BeginInvoke(main.ActivateStudioWindow), null, Timeout.Infinite, false);
             ShutdownMode=ShutdownMode.OnMainWindowClose;
             StartupLog("主窗口已就绪；计算内核按运行请求启动");
             splash.SetProgress(3, 3, "就绪");
@@ -308,6 +319,24 @@ public partial class App : Application
             MessageBox.Show(splash, "启动失败：" + error.Message + "\n详细信息已写入 UserData/startup.log。", "ES-Vision-Studio", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
+    }
+
+    private EventWaitHandle _activation;
+    private RegisteredWaitHandle _activationWait;
+
+    private bool AcquireStudioWindow()
+    {
+        _activation = new EventWaitHandle(false, EventResetMode.AutoReset,
+            @"Local\ES-Vision-Studio.08D57083-CF80-47F9-8F0D-73C432F30B08", out var first);
+        if (!first) _activation.Set();
+        return first;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _activationWait?.Unregister(null);
+        _activation?.Dispose();
+        base.OnExit(e);
     }
 
     /// <summary>点云体检结果同时写文件和 stdout（WPF 程序默认没有控制台）。</summary>

@@ -100,6 +100,19 @@ internal sealed class CaptureSignalGate(DeviceProfile profile, bool timed = fals
         }
     }
 
+    internal void DiscardPendingShots()
+    {
+        lock (_sync)
+        {
+            _shots = 0;
+            _programs.Clear();
+            _received.Clear();
+            _needsConfirmation = false;
+            _resumeSignal = default;
+            // 保留暂停与积压报警；重连不能替操作员确认恢复。
+        }
+    }
+
     internal void Close()
     {
         lock (_sync)

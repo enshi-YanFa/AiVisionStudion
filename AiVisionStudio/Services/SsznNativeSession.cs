@@ -31,6 +31,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
     private int[] _heights, _encoders;
     private byte[] _intensities;
     private Exception _connectionError;
+    private DeviceRuntime _standbyOwner;
     private Action<SsznBatchData> _completed;
     private Action<Exception> _failed;
 
@@ -39,10 +40,67 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
         get { lock (_callbackGate) return _connectionError?.Message; }
     }
 
+    internal void SetStandby(DeviceRuntime owner)
+    {
+        lock (_callbackGate)
+        {
+            if (_connectionError != null) throw new IOException("深视控制器已断开", _connectionError);
+            _standbyOwner = owner;
+        }
+    }
+
+    private bool Matches(DeviceProfile p) => p.Enabled && p.Protocol == "深视3D" &&
+        p.Id == _profile.Id && p.Host == _profile.Host && p.SsznDeviceId == _profile.SsznDeviceId &&
+        p.SsznSdkPath == _profile.SsznSdkPath;
+
+    internal static bool IsStandby(DeviceRuntime owner, DeviceProfile profile)
+    {
+        if (!Active.TryGetValue(profile.SsznDeviceId, out var session)) return false;
+        lock (session._callbackGate)
+            return session._standbyOwner == owner && session._connectionError == null && session.Matches(profile);
+    }
+
+    // 首次采集、连续运行或参数访问接管预连接，之后仍由原有会话生命周期负责关闭。
+    internal static SsznNativeSession TakeOrCreate(DeviceProfile profile, string path)
+    {
+        if (Active.TryGetValue(profile.SsznDeviceId, out var session))
+        {
+            lock (session._callbackGate)
+            {
+                if (session._standbyOwner == null || session._profile.Id != profile.Id)
+                    return new SsznNativeSession(path);
+                session._standbyOwner = null;
+                if (session._connectionError == null && session.Matches(profile) &&
+                    string.Equals(session.SdkPath, path, StringComparison.OrdinalIgnoreCase))
+                    return session;
+            }
+            session.Dispose();
+        }
+        return new SsznNativeSession(path);
+    }
+
+    private string SdkPath => sdkPath;
+
+    internal static void ReleaseStandby(DeviceRuntime owner, string id = null,
+        IReadOnlyDictionary<string, DeviceProfile> keep = null)
+    {
+        foreach (var session in Active.Values)
+        {
+            lock (session._callbackGate)
+            {
+                if (session._standbyOwner != owner || id != null && id != session._profile.Id) continue;
+                if (keep != null && keep.TryGetValue(session._profile.Id, out var profile) && session.Matches(profile)) continue;
+                session._standbyOwner = null;
+            }
+            session.Dispose();
+        }
+    }
+
     /// <summary>只打开控制器通信。厂家响应失败时返回诊断，允许调用方释放设备号后重试。</summary>
     public string TryConnect(DeviceProfile profile)
     {
         _profile = profile;
+        if (_opened) return ((ISsznParameterSession)this).ConnectionFailure;
         _api = SsznNativeApi.Load(sdkPath);
         if (!Active.TryAdd(profile.SsznDeviceId, this))
             throw new InvalidOperationException("深视设备号仍被占用或上次关闭失败，请恢复控制器连接后重启软件");
@@ -163,7 +221,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
         lock (_callbackGate)
         {
             if (_disposed) return;
-            _connectionError = new IOException($"深视连接异常，命令/状态：{command}");
+            _connectionError = new DeviceDisconnectedException($"深视连接异常，命令/状态：{command}");
             if (!_accepting) return;
             _accepting = false;
             _failed?.Invoke(_connectionError);

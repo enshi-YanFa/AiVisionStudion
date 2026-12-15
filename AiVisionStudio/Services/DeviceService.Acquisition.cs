@@ -34,6 +34,23 @@ public static partial class DeviceService
         if (token.IsCancellationRequested)
             return DeviceFrame.Canceled();
 
+        try
+        {
+            var frame = await AcquireFrameAsync(snapshot, directory, token, runtime, requestedAt, onCaptureWorker).ConfigureAwait(false);
+            if (frame.ConnectionFailed && !token.IsCancellationRequested)
+                runtime?.ReportDisconnect(snapshot, frame.FailureMessage);
+            return frame;
+        }
+        catch (Exception error) when (error.GetBaseException() is DeviceDisconnectedException && !token.IsCancellationRequested)
+        {
+            runtime?.ReportDisconnect(snapshot, error.Message);
+            throw;
+        }
+    }
+
+    private static async Task<DeviceFrame> AcquireFrameAsync(DeviceProfile snapshot, string directory,
+        CancellationToken token, DeviceRuntime runtime, long requestedAt, bool onCaptureWorker)
+    {
         if (snapshot.Protocol == "海康 MVS")
         {
             var batch = runtime?.CameraBatchFor(snapshot);

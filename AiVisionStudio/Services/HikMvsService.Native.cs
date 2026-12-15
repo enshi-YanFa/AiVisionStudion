@@ -232,7 +232,7 @@ public static partial class HikMvsService
                 {
                     info = SelectDevice(profile, out var warning);
                     if (info == null)
-                        return new DeviceFrame { FailureMessage = warning };
+                        return new DeviceFrame { FailureMessage = warning, ConnectionFailed = true };
                     key = string.IsNullOrWhiteSpace(info.SerialNumber)
                         ? $"{info.ModelName}:{profile.CameraIndex}"
                         : info.SerialNumber;
@@ -371,7 +371,7 @@ public static partial class HikMvsService
                         {
                             info = batch.SelectDevice(profile, out var selectionWarning);
                             if (info == null)
-                                return new DeviceFrame { FailureMessage = selectionWarning };
+                                return new DeviceFrame { FailureMessage = selectionWarning, ConnectionFailed = true };
                         }
                         _device = DeviceFactory.CreateDevice(info);
                         var openCode = _device.Open();
@@ -382,7 +382,8 @@ public static partial class HikMvsService
                                 : "请检查相机连接和设备选择。";
                             return new DeviceFrame
                             {
-                                FailureMessage = $"无法打开 {info.ModelName}（{info.SerialNumber}），错误码 0x{openCode:X8}。\n{reason}\n关闭提示后可重新选择相机或重试。"
+                                ConnectionFailed = true,
+                                FailureMessage = $"无法打开 {info.ModelName}（{info.SerialNumber}），错误码 0x{openCode:X8}。\n{reason}"
                             };
                         }
                     }

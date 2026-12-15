@@ -129,8 +129,8 @@ internal sealed class InspectionCycle
         device.Validate();
         VerifyHeartbeat(context);
         // Validate again after waiting for other transactions and establishing the socket.
-        var reply = context.DeviceRuntime.GetModbusClient(device).ExchangeAsync((byte)device.UnitId, pdu,
-            device.TimeoutMs, context.CancellationToken, () => VerifyHeartbeat(context)).GetAwaiter().GetResult();
+        var reply = context.DeviceRuntime.ExchangeModbusAsync(device, pdu,
+            context.CancellationToken, () => VerifyHeartbeat(context)).GetAwaiter().GetResult();
         VerifyHeartbeat(context);
         return reply;
     }

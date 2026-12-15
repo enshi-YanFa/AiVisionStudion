@@ -16,6 +16,7 @@ public sealed class DeviceFrame : IDisposable
     }
     /// <summary>设备连接或本批数据校验失败的原因，供界面和流程报告。</summary>
     public string FailureMessage { get; init; }
+    internal bool ConnectionFailed { get; init; }
     public double? CaptureElapsedMs { get; internal set; }
     internal AcquisitionTiming? Timing { get; set; }
 

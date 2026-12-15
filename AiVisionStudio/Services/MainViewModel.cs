@@ -93,7 +93,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             System.Windows.Input.CommandManager.InvalidateRequerySuggested();
         }
     }
-    public bool CanEdit => !_disposed && !_disposeRequested && !IsRunning && !IsCycling;
+    public bool CanEdit => !_disposed && !_disposeRequested && !IsRunning && !IsCycling && !IsConnectingDevices;
     private readonly ExecutionEngine _engine = new();
 
     /// <summary>最近一次运行的算子输出（uuid -> 变量池），供批量比对原版结果使用。</summary>
@@ -150,6 +150,11 @@ public partial class MainViewModel : INotifyPropertyChanged
         StepCommand = new RelayCommand(async _ => await RunInteractiveAsync(true), _ => CanEdit && Operations.Count > 0);
         StopCommand = new RelayCommand(async _ =>
         {
+            if (IsConnectingDevices)
+            {
+                _startupConnection.Cancel();
+                return;
+            }
             _cycleCancellation?.Cancel();
             _interactiveCancellation?.Cancel();
             _engine.Stop();
@@ -169,7 +174,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                 InvalidateNativeExecution();
             Status = IsRunning ? "正在停止运行" : "运行已停止";
             System.Windows.Input.CommandManager.InvalidateRequerySuggested();
-        }, _ => IsRunning || IsCycling || IsExecutionPaused || DeviceRuntime.HikCameras?.ManualRun == true);
+        }, _ => IsRunning || IsCycling || IsConnectingDevices || IsExecutionPaused || DeviceRuntime.HikCameras?.ManualRun == true);
         UndoCommand = new RelayCommand(_ => Undo(), _ => CanEdit && _undo.Count > 0);
         RedoCommand = new RelayCommand(_ => Redo(), _ => CanEdit && _redo.Count > 0);
         OpenRecentCommand = new RelayCommand(p =>
@@ -195,12 +200,21 @@ public partial class MainViewModel : INotifyPropertyChanged
     }
 
     // ---------------- 运行 ----------------
+    internal event Action ProjectRunStarted;
+    internal bool HasRunCurrentProject { get; private set; }
+
+    private void NotifyProjectRunStarted()
+    {
+        HasRunCurrentProject = true;
+        ProjectRunStarted?.Invoke();
+    }
+
     /// <summary>从界面启动一次运行或单步；后台计算结束后在 UI 线程统一刷新结果和释放运行状态。</summary>
     public Task RunInteractiveAsync(bool step = false) => RunInteractiveAsync(step, false);
 
     private async Task RunInteractiveAsync(bool step, bool configurationReady)
     {
-        if (_disposeRequested || _disposed || IsRunning || !ApplyParameters() || Operations.Count == 0)
+        if (_disposeRequested || _disposed || IsRunning || IsConnectingDevices || !ApplyParameters() || Operations.Count == 0)
             return;
         if (!IsCycling && !CheckBeforeRun()) return;
         using var cancellation = new CancellationTokenSource();
@@ -215,6 +229,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         {
             if (!IsCycling && !IsExecutionPaused) await AwaitModelsAsync(cancellation.Token);
             PrepareRun(configurationReady, manualRun);
+            if (!IsCycling) NotifyProjectRunStarted();
             Status = step ? "单步执行中" : "运行中";
             if (UseNativeKernel)
                 await ExecuteNativeAsync(step, Log, cancellation.Token);
@@ -593,10 +608,11 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (_disposed)
             return;
         _disposeRequested = true;
+        _startupConnection?.Cancel();
         _cycleCancellation?.Cancel();
         _interactiveCancellation?.Cancel();
         _engine.Stop();
-        if (!IsRunning)
+        if (!IsRunning && !IsConnectingDevices)
             DisposeIdleResources();
     }
     /// <summary>仅在空闲时执行一次资源释放，避免停止和关闭之间重复释放缓冲区。</summary>
@@ -738,14 +754,25 @@ public partial class MainViewModel : INotifyPropertyChanged
 
 
     /// <summary>加载工程并重建程序、变量和设备配置；相机连接由实际采集时创建。</summary>
-    public void OpenProject(string path)
+    public void OpenProject(string path) => LoadProject(path, null);
+
+    internal void RestoreProjectBackup(string backup)
+    {
+        if (string.IsNullOrEmpty(ProjectPath) || !backup.EndsWith(".aivs.bak", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetDirectoryName(Path.GetFullPath(backup)), ProjectFile.BackupDirectory(ProjectPath), StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("请选择当前工程的备份文件。");
+        LoadProject(ProjectPath, backup);
+    }
+
+    private void LoadProject(string path, string backup)
     {
         if (!CanEdit)
             throw new InvalidOperationException("请先停止运行再打开工程。");
-        var programs = ProjectFile.Load(path);
+        var programs = ProjectFile.Load(backup ?? path);
         _pendingNativeGlobals.Clear();
         if (programs.Count == 0)
             throw new InvalidDataException("工程不包含 programs.define 程序定义。");
+        HasRunCurrentProject = false;
         _invalidParameters.Clear();
         _nodeDrafts.Clear();
         ClearPreflightError();
@@ -769,8 +796,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         RefreshGlobalVars();
         _undo.Clear();
         _redo.Clear();
-        _savedDocument = ProjectFile.Serialize(Programs);
-        IsDirty = false;
+        // 恢复只加载到内存，仍从原工程目录解析模型和配方，由用户确认保存。
+        _savedDocument = backup == null ? ProjectFile.Serialize(Programs) : null;
+        IsDirty = backup != null;
         RememberProject(path);
         RunTimeMilliseconds = 0;
         RunTimeText = "运行时间:0 ms";
@@ -836,23 +864,42 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (!ApplyParameters())
             return false;
         var path = ProjectPath;
-        if (string.IsNullOrEmpty(ProjectPath) || saveAs)
+        var readOnly = !string.IsNullOrEmpty(path) && new FileInfo(path) is { Exists: true, IsReadOnly: true };
+        var choosePath = saveAs || string.IsNullOrEmpty(path) || readOnly;
+        while (true)
         {
-            var dlg = new Microsoft.Win32.SaveFileDialog
+            if (choosePath)
             {
-                Filter = "ES-Vision 工程 (*.aivs)|*.aivs",
-                FileName = string.IsNullOrEmpty(ProjectPath) ? "new project.aivs" : Path.GetFileName(ProjectPath),
-                Title = "保存工程"
-            };
-            if (dlg.ShowDialog() != true)
+                var dlg = new Microsoft.Win32.SaveFileDialog
+                {
+                    Filter = "ES-Vision 工程 (*.aivs)|*.aivs",
+                    FileName = readOnly ? Path.GetFileNameWithoutExtension(path) + " - 副本.aivs"
+                        : string.IsNullOrEmpty(path) ? "new project.aivs" : Path.GetFileName(path),
+                    Title = readOnly ? "原工程为只读，请另存为" : "保存工程"
+                };
+                if (readOnly) dlg.InitialDirectory = ProjectDirectory;
+                if (dlg.ShowDialog() != true)
+                {
+                    Status = "已取消保存";
+                    return false;
+                }
+                path = dlg.FileName;
+            }
+            if (SaveProject(path, out var writeFailed)) return true;
+            if (!writeFailed || System.Windows.MessageBox.Show(
+                $"{Status}\n{path}\n\n是否另存为其他文件？", "工程未保存",
+                System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
                 return false;
-            path = dlg.FileName;
+            choosePath = true;
+            readOnly = false;
         }
-        return SaveProject(path);
     }
 
-    public bool SaveProject(string path)
+    public bool SaveProject(string path) => SaveProject(path, out _);
+
+    private bool SaveProject(string path, out bool writeFailed)
     {
+        writeFailed = false;
         if (!CanEdit)
         {
             Status = "请先停止运行再保存工程";
@@ -875,7 +922,13 @@ public partial class MainViewModel : INotifyPropertyChanged
             Status = $"已保存：{ProjectName}    {DateTime.Now:HH:mm:ss}";
             return true;
         }
-        catch (Exception ex) { Status = "保存失败：" + ex.Message; Log(Status, true); return false; }
+        catch (Exception ex)
+        {
+            writeFailed = ex is UnauthorizedAccessException or IOException;
+            Status = "保存失败：" + ex.Message;
+            Log(Status, true);
+            return false;
+        }
     }
 
     public void NewProject()
@@ -885,6 +938,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             Status = "请先停止运行再新建工程";
             return;
         }
+        HasRunCurrentProject = false;
         _pendingNativeGlobals.Clear();
         _invalidParameters.Clear();
         _nodeDrafts.Clear();

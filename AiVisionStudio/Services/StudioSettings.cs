@@ -5,6 +5,8 @@ namespace AiVisionStudio.Services;
 
 public sealed class StudioSettings
 {
+    public bool AutoBackupProject {get;set;}
+    public bool ResumeDetectionAfterReconnect {get;set;}
     public bool LoadProjectOnStartup {get;set;}
     public string ProjectPath {get;set;}="";
     public string ProgramName {get;set;}="";
@@ -29,9 +31,14 @@ public sealed class StudioSettings
         if((RunOnStartup||OpenHmiOnStartup)&&!LoadProjectOnStartup)throw new ArgumentException("自动运行或自动打开 HMI 需要启用自动加载工程");
         if(LoadProjectOnStartup&&(string.IsNullOrWhiteSpace(ProjectPath)||!Path.IsPathRooted(ProjectPath)||checkFile&&!File.Exists(ProjectPath)))throw new ArgumentException("请选择有效的工程绝对路径");
     }
-    public void Save(string path=null)
+    public void Save(string path=null) => SaveSettings(path, checkFile:true);
+
+    // 菜单开关与固定启动工程互相独立，工程暂时离线时也应能保存开关。
+    internal void SaveMenuSettings() => SaveSettings(null, checkFile:false);
+
+    private void SaveSettings(string path, bool checkFile)
     {
-        Validate();path??=SettingsPath;var file=Path.GetFullPath(path);Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        Validate(checkFile);path??=SettingsPath;var file=Path.GetFullPath(path);Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temporary=file+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{File.WriteAllText(temporary,JsonSerializer.Serialize(this,new JsonSerializerOptions{WriteIndented=true}));File.Move(temporary,file,true);Current=Copy();}
         finally{if(File.Exists(temporary))File.Delete(temporary);}

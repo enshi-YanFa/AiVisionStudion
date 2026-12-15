@@ -109,16 +109,27 @@ public static partial class DeviceService
         }
         if (p.Protocol != "TCP 客户端")
             throw new InvalidOperationException("收发测试适用于 TCP、UDP 或串口");
-        using var tcp = new TcpClient();
-        await tcp.ConnectAsync(p.Host, p.Port, timeout.Token);
+        try { return await ExchangeTcpAsync(p, request, timeout.Token, runtime); }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            (error is EndOfStreamException or OperationCanceledException || error.GetBaseException() is SocketException))
+        {
+            runtime?.ReportDisconnect(p, error.Message);
+            throw;
+        }
+    }
+
+    private static async Task<byte[]> ExchangeTcpAsync(DeviceProfile p, byte[] request, CancellationToken token, DeviceRuntime runtime)
+    {
+        using var tcp = runtime?.TakeStartupTcp(p) ?? new TcpClient();
+        if (!tcp.Connected) await tcp.ConnectAsync(p.Host, p.Port, token);
         var stream = tcp.GetStream();
-        await stream.WriteAsync(request, timeout.Token);
+        await stream.WriteAsync(request, token);
         var buffer = new byte[4096];
         using var result = new MemoryStream();
         var terminator = Encoding.UTF8.GetBytes(p.Terminator.Replace("\\r", "\r").Replace("\\n", "\n"));
         while (result.Length < 1048576)
         {
-            var count = await stream.ReadAsync(buffer, timeout.Token);
+            var count = await stream.ReadAsync(buffer, token);
             if (count == 0)
                 break;
             result.Write(buffer, 0, count);
@@ -128,7 +139,7 @@ public static partial class DeviceService
         if (result.Length >= 1048576)
             throw new IOException("接收数据超过 1MB，请配置结束符");
         if (result.Length == 0)
-            throw new IOException("远端已断开且没有返回数据");
+            throw new EndOfStreamException("远端已断开且没有返回数据");
         return result.ToArray();
     }
     /// <summary>读取寄存器；PLC 厂家桥接、本地从站内存和 Modbus 客户端分别路由。</summary>
@@ -231,8 +242,8 @@ public static partial class DeviceService
     {
         if (!p.Enabled || p.Protocol != "Modbus TCP")
             throw new InvalidOperationException("请选择启用的 Modbus TCP 设备");
-        using var temporary = runtime == null ? new ModbusTcpClientSession(p.Host, p.Port) : null;
-        var session = temporary ?? runtime.GetModbusClient(p);
-        return await session.ExchangeAsync((byte)p.UnitId, body, p.TimeoutMs, token).ConfigureAwait(false);
+        if (runtime != null) return await runtime.ExchangeModbusAsync(p, body, token).ConfigureAwait(false);
+        using var temporary = new ModbusTcpClientSession(p.Host, p.Port);
+        return await temporary.ExchangeAsync((byte)p.UnitId, body, p.TimeoutMs, token).ConfigureAwait(false);
     }
 }

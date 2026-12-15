@@ -5,7 +5,7 @@
         xmlns:v="clr-namespace:AiVisionStudio.Views"
         Title="ES-Vision-Studio V1" Icon="/AiVisionStudio;component/Assets/Brand/ESVision.ico"
         Width="1280" Height="800" MinWidth="720" MinHeight="480"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="CenterScreen" WindowState="Maximized"
         WindowStyle="None" ResizeMode="CanResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
@@ -29,7 +29,7 @@
 
         <!-- ============ 标题栏 ============ -->
         <Grid Grid.Row="0" Background="{StaticResource Bg}" MouseLeftButtonDown="OnTitleBarDrag">
-            <Image Source="/AiVisionStudio;component/Assets/Brand/EnshiLogo.png" Width="25" Height="25" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <Image Source="{StaticResource CnetTitleLogo}" Width="25" Height="25" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0"/>
             <TextBlock x:Name="CaptionTitle" Text="ES-Vision-Studio V1" Foreground="{StaticResource Text}" FontSize="12"
                        HorizontalAlignment="Center" VerticalAlignment="Center" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,2,0">
@@ -64,6 +64,7 @@
                 </MenuItem>
                 <MenuItem Header="保存" Command="{Binding SaveCommand}" InputGestureText="Ctrl+S" IsEnabled="{Binding CanEdit}" />
                 <MenuItem Header="另存为..." Command="{Binding SaveAsCommand}" InputGestureText="Ctrl+Shift+S" IsEnabled="{Binding CanEdit}" />
+                <MenuItem Header="恢复工程备份…" Click="OnRestoreProjectBackup" IsEnabled="{Binding CanEdit}"/>
                 <Separator />
                 <MenuItem Header="退出" Click="OnExitClick" />
             </MenuItem>
@@ -94,6 +95,15 @@
                 <MenuItem Header="打开 HMI 文件..." Click="OnOpenHmi" />
             </MenuItem>
             <MenuItem Header="设置(_S)">
+                <MenuItem x:Name="StartWithWindows" Header="开机自启动" IsCheckable="True" Click="OnStartWithWindows"
+                          ToolTip="登录 Windows 后自动打开软件。每次启动恢复上次运行的工程和 HMI，连接设备。启用期间暂停固定工程和自动循环运行。"/>
+                <MenuItem x:Name="AutoBackupProject" Header="工程自动备份" IsCheckable="True" Click="OnSaveMenuSetting"
+                          ToolTip="覆盖保存时将上一版本保留在工程旁的“工程备份”文件夹，可从文件菜单恢复。"/>
+                <MenuItem Header="断线恢复方式" IsEnabled="{Binding CanEdit}">
+                    <MenuItem x:Name="ManualResume" Header="重连后等待手动启动" IsCheckable="True" Click="OnSaveMenuSetting"/>
+                    <MenuItem x:Name="AutoResume" Header="重连后自动继续检测" IsCheckable="True" Click="OnSaveMenuSetting"
+                              ToolTip="仅恢复因设备掉线而中断的连续检测。手动停止后不会自动启动。"/>
+                </MenuItem>
                 <MenuItem Header="系统参数…" Click="OnSystemSettings" IsEnabled="{Binding CanEdit}"/>
                 <MenuItem Header="使用原版参照内核（数值对照）" IsCheckable="True" IsChecked="{Binding UseNativeKernel, Mode=TwoWay}" IsEnabled="{Binding CanEdit}"
                           ToolTip="默认使用自有源码内核。勾选后使用已安装的原版内核进行对照；两种模式不会自动混用。" />
@@ -111,6 +121,7 @@
                 <MenuItem Header="配方管理…" Click="OnManageRecipes" />
                 <Separator/>
                 <MenuItem Header="运行" Command="{Binding RunCommand}" InputGestureText="F5" />
+                <MenuItem Header="一键启动检测" Click="OnStartInspection" IsEnabled="{Binding CanEdit}"/>
                 <MenuItem Header="单步" Command="{Binding StepCommand}" InputGestureText="F10" />
             </MenuItem>
             <MenuItem Header="调试(_D)">
@@ -175,6 +186,10 @@
                     <Button Style="{StaticResource ToolButton}" ToolTip="连续运行" Click="OnCycleRun" IsEnabled="{Binding CanEdit}">
                         <Path Data="M3,2 L9,8 L3,14 Z M8,2 L14,8 L8,14 Z" Fill="{StaticResource Ok}" />
                     </Button>
+                    <Button Style="{StaticResource ToolButton}" Width="88" Click="OnStartInspection" IsEnabled="{Binding CanEdit}"
+                            ToolTip="先检查工程、模型和设备连接，就绪后开始连续检测">
+                        <TextBlock Text="一键启动检测" Foreground="{StaticResource Ok}" FontWeight="SemiBold"/>
+                    </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="删除所选算子" Click="OnCtxDelete" IsEnabled="{Binding CanEdit}">
                         <Path Data="M3,4 L13,4 M6,2 L10,2 M4,4 L5,14 L11,14 L12,4 M7,6 L7,12 M9,6 L9,12" Stroke="{StaticResource Fail}" StrokeThickness="1.1" />
                     </Button>
@@ -212,6 +227,7 @@
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Text" Value="{Binding Status}" />
+                            <Setter Property="ToolTip" Value="{Binding Status}" />
                             <Setter Property="Foreground" Value="{StaticResource TextDim}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">

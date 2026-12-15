@@ -48,6 +48,8 @@ public partial class MainWindow : Window
         WindowScreenBehavior.Attach(this);
         SizeChanged+=(_,_)=>UpdateResponsiveLayout();
         DataContext = _vm;
+        RefreshMenuSettings();
+        _vm.ProjectRunStarted += RememberRunningProject;
         _vm.ConfirmCaptureResume = ConfirmCaptureResumeAsync;
         ImageSlotSelector.ItemsSource = Enumerable.Range(0, 32).Select(index => "IM" + index);
         ImageSlotSelector.SelectedIndex = 0;
@@ -59,12 +61,14 @@ public partial class MainWindow : Window
         Closed += (_, _) => { _isClosed = true; _statusTimer?.Stop(); _searchTimer?.Stop(); _logWindow?.Close(); _hmiWindow?.Close(); _hmiRuntime?.Dispose(); foreach (var view in ImageWorkspace.Viewers.Values) view.Clear(); _vm.Dispose(); };
         _vm.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(MainViewModel.ProjectPath) && _vm.HasRunCurrentProject)
+                RememberRunningProject();
             if (e.PropertyName is nameof(MainViewModel.IsRunning) or nameof(MainViewModel.IsCycling))
             {
                 if (_resumeStudioDisplay) RestoreStudioDisplay();
                 else if (_vm.CanEdit && StudioSettings.Current.FastMode) RefreshImageViews();
             }
-            if (e.PropertyName is nameof(MainViewModel.IsRunning) or nameof(MainViewModel.IsCycling) && _vm.CanEdit && _closeWhenStopped)
+            if (e.PropertyName is nameof(MainViewModel.IsRunning) or nameof(MainViewModel.IsCycling) or nameof(MainViewModel.IsConnectingDevices) && _vm.CanEdit && _closeWhenStopped)
                 Dispatcher.BeginInvoke(new Action(() => { if (!_isClosed) Close(); }));
         };
         _vm.ImageChanged += (_, _) =>
@@ -88,12 +92,16 @@ public partial class MainWindow : Window
         {
             if (_startupCompleted) return;
             _startupCompleted = true;
+            StartConnectionMonitor();
             _vm.RefreshSearch(SearchBox.Text);
             foreach (var t in _vm.Tools)
                 t.IsExpanded = false;
             var args = Environment.GetCommandLineArgs();
+            bool startupKnown = ReadStartupSetting();
             if (args.Length > 1 && File.Exists(args[1])) _vm.OpenProject(args[1]);
-            else if(args.Length==1)
+            else if (args.Length == 1 && StartWithWindows.IsChecked)
+                await RestoreLastRunAsync();
+            else if(args.Length==1 && startupKnown)
             {
                 var settings=StudioSettings.Current;
                 if(settings.LoadProjectOnStartup)
@@ -113,6 +121,7 @@ public partial class MainWindow : Window
                     catch(Exception ex){_vm.Status="自动启动未完成："+ex.Message;}
                 }
             }
+            if (_isClosed || _closeWhenStopped) return;
             StartStatusTimer();
             if (args.Contains("--run"))
                 await _vm.RunInteractiveAsync();
@@ -314,6 +323,8 @@ public partial class MainWindow : Window
 
     private void OnHmiSurfaceVisibilityChanged(object sender, EventArgs e)
     {
+        if (ReferenceEquals(sender, _hmiWindow) && _hmiWindow.HasVisibleRuntimeSurface && _vm.HasRunCurrentProject)
+            RememberRunningProject();
         if (ReferenceEquals(sender, _hmiWindow)) UpdateStudioPresentation();
     }
 

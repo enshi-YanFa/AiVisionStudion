@@ -39,6 +39,7 @@ public sealed partial class DeviceConfigWindow : Window
     private bool _updatingCameraChoices;
     private CancellationTokenSource _cancel;
     private bool _busy;
+    internal bool IsBusy => _busy;
     private bool _closeAfter;
     private bool _closed;
     private enum OperationScope { Device, EditorOnly, CameraParameters }
@@ -213,7 +214,7 @@ public sealed partial class DeviceConfigWindow : Window
         _connect.Content = sszn ? "测试连接" : "连接 / 启动";
         _connect.ToolTip = sszn ? "连接控制器后立即断开。使用“采集到 IM”读取一批点云。" :
             protocol == "海康 MVS" ? "打开相机并保持连接。点击“采集到 IM”或运行流程时取图。" : null;
-        Show(_disconnect, !sszn);
+        Show(_disconnect, !sszn || SsznNativeSession.IsStandby(_vm.DeviceRuntime, device));
         Show(CaptureSignalSection, protocol == "TCP 服务器");
         Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
         Show(ClientTriggerHint, protocol == "Modbus TCP");
@@ -249,7 +250,9 @@ public sealed partial class DeviceConfigWindow : Window
         bool server = device?.Protocol is "TCP 服务器" or "Modbus TCP 服务器";
         bool camera = device?.Protocol == "海康 MVS";
         bool modbusClient = device?.Protocol == "Modbus TCP";
-        bool showStatus = server || camera || modbusClient;
+        bool standby = device?.Protocol == "深视3D" && SsznNativeSession.IsStandby(_vm.DeviceRuntime, device);
+        bool showStatus = server || camera || modbusClient || standby;
+        if (device?.Protocol == "深视3D") _disconnect.Visibility = standby ? Visibility.Visible : Visibility.Collapsed;
         ListenerStatusRow.Visibility = showStatus ? Visibility.Visible : Visibility.Collapsed;
         bool showHeartbeat = device?.SupportsHeartbeat == true;
         _listenerTimer.IsEnabled = (showStatus || showHeartbeat) && IsVisible && !_closed;
@@ -277,6 +280,11 @@ public sealed partial class DeviceConfigWindow : Window
         }
         if (!showStatus) return;
 
+        if (standby)
+        {
+            ListenerStatusText.Text = $"控制器已连接 · {device.Host}，等待采集";
+            return;
+        }
         if (camera)
         {
             ListenerStatusText.Text = _vm.DeviceRuntime.IsHikCameraConnected(device) ? "相机已连接" : "相机未连接";
@@ -334,7 +342,11 @@ public sealed partial class DeviceConfigWindow : Window
             else
                 status = await DeviceService.TestAsync(profile, DirectoryPath(), token, _vm.DeviceRuntime, ShowCameraWarning);
             if (!token.IsCancellationRequested)
+            {
+                if (profile.Protocol is "海康 MVS" or "Modbus TCP" && _vm.DeviceRuntime.IsConnected(profile))
+                    _vm.DeviceRuntime.WatchConnection(profile);
                 _status.Text = $"{status}。如需保留修改的参数，请点击下方的“保存参数”。";
+            }
         }, protocol == "深视3D" ? "测试控制器连接" : "连接 / 启动", capture: protocol is not ("深视3D" or "海康 MVS" or "Modbus TCP"));
     }
 
@@ -629,7 +641,10 @@ public sealed partial class DeviceConfigWindow : Window
         }
         catch (Exception error)
         {
-            _status.Text = error.Message;
+            _status.Text = _list.SelectedItem is DeviceProfile device &&
+                (error.GetBaseException() is System.Net.Sockets.SocketException or DllNotFoundException ||
+                 error is TimeoutException or DeviceDisconnectedException)
+                ? DeviceDiagnostics.Describe(device, error) : error.Message;
         }
         finally
         {

@@ -71,6 +71,10 @@ public sealed partial class DeviceRuntime
         }
     }
 
+    internal TcpClient TakeStartupTcp(DeviceProfile profile)
+        => _nativeSessions.TryGetValue(profile.Id, out var session) && session.Matches(profile)
+            ? session.TakeStartupTcp() : null;
+
     private Session TcpServerSession(DeviceProfile profile)
     {
         lock (_gate)
@@ -85,7 +89,9 @@ public sealed partial class DeviceRuntime
         {
             await TcpServerSession(p).SendOnlyAsync(bytes,token);return;
         }
-        var sessionRaw=Raw(p);await sessionRaw.SendAsync(bytes,token);
+        try { await Raw(p).SendAsync(bytes,token); }
+        catch (Exception error) when (p.Protocol == "TCP 客户端" && !token.IsCancellationRequested && error is IOException or SocketException)
+        { ReportDisconnect(p, error.Message); throw; }
     }
     public async Task<byte[]> ReceiveNativeAsync(DeviceProfile p,int timeoutMs,CancellationToken token)
     {
@@ -96,6 +102,8 @@ public sealed partial class DeviceRuntime
             return await Raw(p).ReceiveAsync(timeout.Token);
         }
         catch(OperationCanceledException)when(!token.IsCancellationRequested&&timeout.IsCancellationRequested){throw new TimeoutException("接收字符串超时");}
+        catch (Exception error) when (p.Protocol == "TCP 客户端" && !token.IsCancellationRequested && error is IOException or SocketException)
+        { ReportDisconnect(p, error.Message); throw; }
     }
     private sealed class RawSession(DeviceProfile profile, HeartbeatMonitor heartbeat):IDisposable
     {
@@ -206,6 +214,44 @@ public sealed partial class DeviceRuntime
             lock(_transportGate){if(ReferenceEquals(_tcp,failed))_tcp=null;}
             failed.Dispose();
         }
+        private bool _standbyTcp;
+
+        public bool IsTcpConnected()
+        {
+            lock (_transportGate)
+            {
+                try
+                {
+                    if (_tcp?.Connected == true && (!_tcp.Client.Poll(0, SelectMode.SelectRead) || _tcp.Available > 0))
+                        return true;
+                }
+                catch (Exception error) when (error is SocketException or ObjectDisposedException) { }
+                _tcp?.Dispose();
+                _tcp = null;
+                _standbyTcp = false;
+                return false;
+            }
+        }
+
+        public async Task ConnectForStartupAsync(CancellationToken token)
+        {
+            await EnsureAsync(token);
+            lock (_transportGate) _standbyTcp = heartbeat == null && _tcp != null;
+        }
+
+        // 普通请求只接管尚未被原生收发或心跳使用的预连接，随后仍按原协议关闭。
+        public TcpClient TakeStartupTcp()
+        {
+            lock (_transportGate)
+            {
+                if (!_standbyTcp) return null;
+                _standbyTcp = false;
+                var client = _tcp;
+                _tcp = null;
+                return client;
+            }
+        }
+
         private async Task EnsureAsync(CancellationToken token)
         {
             await _connect.WaitAsync(token);try
@@ -234,7 +280,7 @@ public sealed partial class DeviceRuntime
             while(true)
             {
                 await EnsureAsync(token);
-                lock(_transportGate){CheckOpen();if(_tcp!=null||_udp!=null||_serial!=null)return (_tcp,_udp,_serial);}
+                lock(_transportGate){CheckOpen();_standbyTcp=false;if(_tcp!=null||_udp!=null||_serial!=null)return (_tcp,_udp,_serial);}
             }
         }
         public async Task SendAsync(byte[] bytes,CancellationToken token)

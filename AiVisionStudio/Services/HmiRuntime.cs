@@ -26,9 +26,16 @@ public partial class MainViewModel
     internal CancellationToken HmiCycleToken => _cycleCancellation?.Token ?? default;
     internal CancellationToken HmiFrameToken => _interactiveCancellation?.Token ?? default;
 
-    public async Task RunContinuouslyAsync()
+    public Task RunContinuouslyAsync() => RunCycleAsync(checkDevices: false);
+
+    public Task StartInspectionAsync() => RunCycleAsync(checkDevices: true);
+
+    private async Task RunCycleAsync(bool checkDevices)
     {
-        if (!CanEdit || Operations.Count == 0 || !ApplyParameters() || !CheckBeforeRun()) return;
+        if (!CanEdit) return;
+        if (Operations.Count == 0) { Status = "运行列表为空，请先选择检测程序"; return; }
+        if (checkDevices && IsExecutionPaused) { Status = "程序已暂停，请先停止或从断点继续"; return; }
+        if (!ApplyParameters() || !CheckBeforeRun()) return;
         using var cancellation = new CancellationTokenSource();
         _cycleCancellation = cancellation;
         OnPropertyChanged(nameof(IsCycling));
@@ -39,7 +46,15 @@ public partial class MainViewModel
         CaptureSignalGate signals = null;
         try
         {
-            if (!IsExecutionPaused) await AwaitModelsAsync(cancellation.Token);
+            if (!IsExecutionPaused)
+            {
+                try { await AwaitModelsAsync(cancellation.Token); }
+                catch (Exception ex) when (!cancellation.IsCancellationRequested)
+                {
+                    ReportStartupError("模型准备失败，请检查模型、预处理文件和推理设备：" + ex.Message);
+                    return;
+                }
+            }
             if (DeviceRuntime.HikCameras?.ManualRun == true)
                 await DeviceRuntime.EndCameraBatchAsync();
             var devices = ReadDevices();
@@ -51,6 +66,7 @@ public partial class MainViewModel
                 cameras.Any(camera => !camera.CaptureBudgetFromRequest));
             if (UseNativeKernel && (cameras.Length > 0 || timeFromSignal))
                 throw new InvalidOperationException("筛选机取图和回传时限需要使用自有源码内核");
+            if (checkDevices && !UseNativeKernel && !await PrepareInspectionDevicesAsync(devices, cancellation.Token)) return;
             foreach (var camera in cameras)
                 await PrepareSoftwareCameraAsync(camera, cancellation.Token);
             if (signalDevice != null)
@@ -82,6 +98,9 @@ public partial class MainViewModel
                     Log("相机预取流未就绪，将按流程执行采集：" + error.Message, true);
                 }
             }
+            // 等待第一条拍照指令也属于运行中，每次启动连续运行只记录一次。
+            cancellation.Token.ThrowIfCancellationRequested();
+            NotifyProjectRunStarted();
             while (!cancellation.IsCancellationRequested)
             {
                 if (signals != null)
@@ -93,9 +112,22 @@ public partial class MainViewModel
                     if (signal.ProgramNumber is ushort programNumber)
                         DeviceRuntime.ModbusProgramCommand = (signalDevice.Id, signalDevice.Register, programNumber);
                 }
+                DeviceRuntime.ClearDisconnects();
                 try { await RunInteractiveAsync(false, signals != null); }
                 finally { DeviceRuntime.ModbusProgramCommand = null; }
                 if (IsExecutionPaused || cancellation.IsCancellationRequested) break;
+                var lost = DeviceRuntime.InterruptedDevices(devices, Log);
+                if (lost.Length > 0)
+                {
+                    // 丢弃本次失败采集，不重放触发或回传；保留检测触发的回零锁存。
+                    await DeviceRuntime.EndCameraBatchAsync();
+                    if (!await RecoverDetectionAsync(lost, cancellation.Token)) break;
+                    foreach (var camera in cameras)
+                        await PrepareSoftwareCameraAsync(camera, cancellation.Token);
+                    needPrepare = inspectionCameras.Length > 0;
+                    signals?.DiscardPendingShots();
+                    continue;
+                }
                 if (inspectionCameras.Length > 0)
                 {
                     if (!needPrepare && ExecutionFailureCount > 0)

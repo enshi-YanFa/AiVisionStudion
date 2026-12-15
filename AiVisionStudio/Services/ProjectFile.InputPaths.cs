@@ -13,7 +13,7 @@ public static partial class ProjectFile
         try
         {
             foreach (var change in changes) change.Node.Value = change.After;
-            saved = SaveAll(path, programs);
+            saved = SaveAll(path, programs, StudioSettings.Current.AutoBackupProject);
             return saved;
         }
         finally

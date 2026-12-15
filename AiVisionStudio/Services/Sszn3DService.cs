@@ -21,7 +21,24 @@ public static partial class Sszn3DService
         => TestWithSessionAsync(profile, p => CreateSession(p, directory), token);
 
     private static SsznNativeSession CreateSession(DeviceProfile profile, string directory)
-        => new(ResolveSdkPath(profile.SsznSdkPath, directory));
+        => SsznNativeSession.TakeOrCreate(profile, ResolveSdkPath(profile.SsznSdkPath, directory));
+
+    // 只打开控制器通信，实际采集时才准备批处理、注册回调和触发。
+    internal static Task ConnectStandbyAsync(DeviceRuntime owner, DeviceProfile profile, string directory, CancellationToken token)
+        => WithDeviceAsync(profile, p =>
+        {
+            if (SsznNativeSession.IsStandby(owner, p)) return true;
+            SsznNativeSession.ReleaseStandby(owner, p.Id);
+            var session = new SsznNativeSession(ResolveSdkPath(p.SsznSdkPath, directory));
+            try
+            {
+                if (session.TryConnect(p) is { } error) throw new IOException(error);
+                token.ThrowIfCancellationRequested();
+                session.SetStandby(owner);
+                return true;
+            }
+            catch { session.Dispose(); throw; }
+        }, () => false, token, requireCaptureSettings: false);
 
     internal static Task<(bool Connected, string Message)> TestWithSessionAsync(DeviceProfile profile,
         Func<DeviceProfile, ISsznBatchSession> createSession, CancellationToken token)
@@ -165,7 +182,7 @@ public static partial class Sszn3DService
         }
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         if (token.IsCancellationRequested) return DeviceFrame.Canceled();
-        if (connectionError != null) return new DeviceFrame { FailureMessage = connectionError };
+        if (connectionError != null) return new DeviceFrame { FailureMessage = connectionError, ConnectionFailed = true };
         if (batch == null) return new DeviceFrame { FailureMessage = "深视未返回完整批处理数据" };
         var frame = SsznPointCloudConverter.ConvertFrame(batch, profile, token);
         frame.Timing = new AcquisitionTiming(waitStarted, batchReady, Stopwatch.GetTimestamp());

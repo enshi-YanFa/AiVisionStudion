@@ -205,6 +205,14 @@ public sealed partial class DeviceRuntime : IDisposable
                     _registers.TryRemove(id, out _);
         }
         ReconcileNative(devices);
+        foreach (var (id, previous) in _watched)
+            if (!devices.TryGetValue(id, out var current) || !current.Enabled ||
+                current.Protocol != previous.Protocol || current.Host != previous.Host || current.Port != previous.Port ||
+                current.Protocol == "海康 MVS" && !SameHikConfiguration(previous, current) ||
+                current.Protocol == "深视3D" && (current.SsznDeviceId != previous.SsznDeviceId || current.SsznSdkPath != previous.SsznSdkPath))
+                ForgetConnection(id);
+            else WatchConnection(current);
+        SsznNativeSession.ReleaseStandby(this, keep: devices);
         lock (_hikConnectionGate)
             foreach (var camera in _hikConnections.Values)
                 if (!devices.TryGetValue(camera.Profile.Id, out var profile) || !SameHikConfiguration(camera.Profile, profile))
@@ -267,6 +275,8 @@ public sealed partial class DeviceRuntime : IDisposable
     }
     public void Stop(string id)
     {
+        ForgetConnection(id);
+        SsznNativeSession.ReleaseStandby(this, id);
         StopNative(id);
         lock (_gate)
         {
@@ -284,7 +294,10 @@ public sealed partial class DeviceRuntime : IDisposable
 
     internal void Reset(IReadOnlyList<DeviceProfile> keepModbusClients)
     {
+        _watched.Clear();
+        _disconnects.Clear();
         EndCameraBatch();
+        SsznNativeSession.ReleaseStandby(this);
         lock (_hikConnectionGate)
             foreach (var camera in _hikConnections.Values) RemoveHikConnection(camera);
         DisposeNative();

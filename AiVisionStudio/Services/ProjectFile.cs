@@ -232,6 +232,12 @@ public static partial class ProjectFile
 
     /// <summary>把当前编辑结果写回 .aivs（保留未知字段，仅更新 order / name / enabled / breakpoint / parameters）。</summary>
     public static bool SaveAll(string path, IEnumerable<ProgramModel> programs)
+        => SaveAll(path, programs, false);
+
+    internal static string BackupDirectory(string path) => Path.Combine(
+        Path.GetDirectoryName(Path.GetFullPath(path))!, "工程备份", Path.GetFileNameWithoutExtension(path));
+
+    private static bool SaveAll(string path, IEnumerable<ProgramModel> programs, bool backup)
     {
         var content = Serialize(programs);
         if (content == null) return false;
@@ -239,8 +245,22 @@ public static partial class ProjectFile
         var temporary = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, content, new System.Text.UTF8Encoding(false));
-            File.Move(temporary, full, true);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+            if (backup && File.Exists(full))
+            {
+                if (File.ReadAllBytes(full).AsSpan().SequenceEqual(bytes)) return true;
+                var folder = BackupDirectory(full);
+                Directory.CreateDirectory(folder);
+                var previous = Path.Combine(folder, $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss-fffffff}_{Guid.NewGuid().ToString("N")[..8]}.aivs.bak");
+                File.WriteAllBytes(temporary, bytes);
+                // 同一次替换保留上一个磁盘版本；不能建立备份时不退回无备份覆盖。
+                File.Replace(temporary, full, previous);
+            }
+            else
+            {
+                File.WriteAllBytes(temporary, bytes);
+                File.Move(temporary, full, true);
+            }
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         return true;
