@@ -199220,6 +199220,14 @@
         "default": "Fixed"
       },
       {
+        "depends": { "Method": "Fixed" },
+        "field": "basic",
+        "type": "bool",
+        "name": "Clear On Reset",
+        "display_name": "触发回零时清空本轮点云文件",
+        "default": false
+      },
+      {
         "depends": {
           "Method": "Fixed"
         },
@@ -209556,7 +209564,7 @@
         "display_name": "电芯条码（可选）",
         "type": "string",
         "default": "",
-        "field": "advance"
+        "field": "input"
       },
       {
         "name": "State",

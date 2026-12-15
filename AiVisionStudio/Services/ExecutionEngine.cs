@@ -479,6 +479,14 @@ public partial class ExecutionEngine
                     throw new InvalidOperationException($"运行超过 {MaxOperations} 个操作，可能存在无限跳转");
                 executingOperation = op;
                 RunOperation(frame, op, log);
+                if (Context.Inspection == null && op.State == OpState.Fail &&
+                    op.Driver is "ES Device Acquire" or "SavePointCloud" or "LoadPointCloud" &&
+                    frame.Operations.Any(item => item.Enabled && item.Driver == "LoadPointCloud") &&
+                    frame.Operations.Any(item => item.Enabled && item.Driver == "ES Device Acquire"))
+                {
+                    ClearSkipped(frame, frame.Position, frame.Operations.Count);
+                    frame.Position = frame.Operations.Count;
+                }
                 if (Context.Inspection is { } cycle && !Context.CancellationToken.IsCancellationRequested)
                 {
                     if (op.State == OpState.Fail)
@@ -560,6 +568,49 @@ public partial class ExecutionEngine
 
     
 
+    // A camera and a file loader sharing a slot form a capture/save/reload chain.
+    // Standalone playback with the camera switched off still uses the file selector.
+    private void CheckCloudReload(Frame frame, int current, ParamBag input)
+    {
+        int slot = input.Int("IM Out");
+        var operations = frame.Operations;
+        for (int i = current - 1; i >= 0; i--)
+        {
+            var camera = operations[i];
+            if (camera.Driver != "ES Device Acquire" || (!camera.Enabled && Context.Inspection == null))
+                continue;
+            var capture = ParamBag.FromYaml(camera.ParametersRaw as YamlDotNet.RepresentationModel.YamlNode, null, Context);
+            int output = capture.Has("IM Out") ? capture.Int("IM Out") : DeviceAcquireOp.Device(Context, capture).ImageSlot;
+            if (output != slot) continue;
+
+            // PublishedOutputs belongs to this invocation, including during single stepping.
+            // Never accept a previous run's successful status or a pre-existing file alone.
+            Context.ClearCaptureSlot(slot);
+            if (!camera.Enabled || camera.State != OpState.Ok ||
+                !frame.PublishedOutputs.TryGetValue(camera.Uuid, out long captured) ||
+                !Context.OpOutputs.TryGetValue(camera.Uuid, out var result) ||
+                result.Get("PointCount") is not int points || points <= 0)
+                throw new InvalidOperationException($"IM{slot} 本轮没有成功采集点云，已禁止读取历史文件");
+
+            for (int j = current - 1; j > i; j--)
+            {
+                var save = operations[j];
+                if (save.Driver != "SavePointCloud" || !save.Enabled) continue;
+                var parameters = ParamBag.FromYaml(save.ParametersRaw as YamlDotNet.RepresentationModel.YamlNode, null, Context);
+                if (parameters.Int("IM In") != slot) continue;
+                if (save.State == OpState.Ok && frame.PublishedOutputs.TryGetValue(save.Uuid, out long saved) &&
+                    saved > captured && Context.OpOutputs.TryGetValue(save.Uuid, out var savedOutput) &&
+                    savedOutput.Get("File") is string path &&
+                    input.Str("Type", "File").Equals("File", StringComparison.OrdinalIgnoreCase) &&
+                    Context.ResolvePath(input.Str("File")) is string requested &&
+                    string.Equals(System.IO.Path.GetFullPath(requested), path, StringComparison.OrdinalIgnoreCase))
+                    return;
+                break;
+            }
+            throw new InvalidOperationException($"IM{slot} 只允许读取本轮采集后保存的同一文件。相机直采请禁用加载点云。");
+        }
+    }
+
     /// <summary>执行并隔离单个算子的输出；成功或完整检测结果才进入可绑定输出池。</summary>
     private void RunOperation(Frame frame, Operation op, Action<string, bool> log)
     {
@@ -591,6 +642,7 @@ public partial class ExecutionEngine
             if (Trace != null)
                 traceTicket = Trace.Begin(frame.TraceScope, _programs.FirstOrDefault(kv => kv.Value.Any(item => item.Uuid == op.Uuid)).Key ?? "main", op, p, Context);
             int current = frame.Position++;
+            if (op.Driver == "LoadPointCloud") CheckCloudReload(frame, current, p);
             bool success = true;
             switch (op.Driver)
             {

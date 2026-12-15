@@ -266,6 +266,8 @@ public class SavePointCloudOp : IOperator
         {
             file = ctx.ResolveOutputPath(p.Str("File")) ?? throw new InvalidOperationException("保存点云：文件路径为空");
             PcdIO.Save(file, c, ctx.CancellationToken);
+            if (method == "Fixed" && p.Bool("Clear On Reset"))
+                ctx.Inspection?.TrackSavedCloud(file);
         }
         ctx.Vars.Set("File", Path.GetFullPath(file));
         ctx.Log($"保存点云 {Path.GetFileName(file)}：{c.Count} 点", false);
