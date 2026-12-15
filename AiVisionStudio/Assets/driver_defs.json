@@ -204625,6 +204625,15 @@
         "default": "%Y-%m-%d"
       },
       {
+        "depends": { "Method": "Continuous" },
+        "field": "basic",
+        "type": "int",
+        "name": "Retention Days",
+        "display_name": "保留天数（0 永久保留）",
+        "min": 0,
+        "default": 0
+      },
+      {
         "depends": {
           "Method": "Continuous"
         },
@@ -204677,7 +204686,7 @@
     "outputs": [
       { "name": "Saved File", "display_name": "实际写入的 CSV 文件", "type": "string" },
       { "name": "Result", "display_name": "写入成功", "type": "bool" },
-      { "name": "Warning", "display_name": "使用备用文件", "type": "bool" },
+      { "name": "Warning", "display_name": "写入或清理警告", "type": "bool" },
       { "name": "Message", "display_name": "消息", "type": "string" },
       { "name": "Time", "display_name": "耗时", "type": "float" }
     ],
@@ -204700,6 +204709,7 @@
       "Directory": "./检测记录",
       "Prefix": "检测结果",
       "Stamp": "%Y-%m-%d",
+      "Retention Days": 0,
       "Auto Organize": {
         "Enable": false,
         "Method": "By Date",

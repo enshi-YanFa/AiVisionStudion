@@ -13,6 +13,9 @@ public sealed class WriteCsvOp : IOperator
     private const string DefaultInspectionTimeFormat = "%Y/%m/%d %H:%M:%S.%i";
     private static readonly object WriteLock = new();
     private static readonly UTF8Encoding Utf8 = new(true, true);
+    // 由 WriteLock 保护。同一天、同一输出配置只扫描一次。
+    private static readonly HashSet<(string Root, string Folder, string Prefix, string Stamp, string Header, int Days)> Scanned = new();
+    private static DateTime scanDate;
 
     public bool Run(OpContext ctx, ParamBag p)
     {
@@ -50,6 +53,14 @@ public sealed class WriteCsvOp : IOperator
                 var backup = Path.Combine(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + "_备用.csv");
                 file = Append(backup, header, row, allowNewFile);
                 warning = $"主文件被占用，本条记录已写入备用文件：{file}";
+            }
+            if (p.Str("Method") == "Continuous" && p.Int("Retention Days", 0) > 0)
+            {
+                try { CleanExpired(ctx, p, now.Date, file, header); }
+                catch (Exception ex)
+                {
+                    warning = (warning == null ? "" : warning + "；") + $"CSV 已写入，过期文件清理未完成：{ex.Message}";
+                }
             }
         }
         ctx.Vars.Set("Saved File", file);
@@ -144,6 +155,65 @@ public sealed class WriteCsvOp : IOperator
     private static string CsvLine(IEnumerable<string> fields) => string.Join(",", fields.Select(s =>
         s.IndexOfAny([',', '"', '\r', '\n']) < 0 ? s : "\"" + s.Replace("\"", "\"\"") + "\""));
 
+    private static string FolderFormat(ParamBag p)
+    {
+        var organize = p.Group("Auto Organize");
+        if (organize == null || organize.GetValueOrDefault("Enable") is not true) return null;
+        string key = organize.GetValueOrDefault("Method") as string == "Custom" ? "Custom" : "Date Format";
+        return organize.GetValueOrDefault(key) as string ?? "%Y_%m_%d";
+    }
+
+    private static void CleanExpired(OpContext ctx, ParamBag p, DateTime today, string saved, string header)
+    {
+        int days = p.Int("Retention Days", 0);
+        string root = Path.GetFullPath(ctx.ResolvePath(p.Str("Directory", "./检测记录")));
+        string folder = FolderFormat(p);
+        string prefix = p.Str("Prefix", "检测结果");
+        string stamp = p.Str("Stamp", "%Y-%m-%d");
+        if (scanDate != today)
+        {
+            Scanned.Clear();
+            scanDate = today;
+        }
+        if (!Scanned.Add((root, folder, prefix, stamp, header, days))) return;
+
+        int depth = folder == null ? 0 : folder.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).Length;
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = depth > 0, MaxRecursionDepth = depth,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
+        };
+        string failure = null;
+        foreach (var candidate in new DirectoryInfo(root).EnumerateFiles("*.csv", options))
+        {
+            if (ctx.CancellationToken.IsCancellationRequested) break;
+            if (candidate.FullName.Equals(saved, StringComparison.OrdinalIgnoreCase) ||
+                (prefix.Length > 0 && !candidate.Name.StartsWith(prefix + "_", StringComparison.OrdinalIgnoreCase))) continue;
+            try
+            {
+                // 按最后写入日期保留，包含今天。用原命名规则核对归类路径、主文件和分卷。
+                var written = candidate.LastWriteTime;
+                if ((today - written.Date).Days < days) continue;
+                bool Matches(DateTime timestamp)
+                {
+                    string expected = Path.GetFullPath(OutputPath(ctx, p, timestamp));
+                    string stem = expected[..^4];
+                    return candidate.FullName.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
+                        && Regex.IsMatch(candidate.FullName[stem.Length..], @"^(?:_备用)?(?:_(?:[2-9]|[1-9][0-9]+))?\.csv$");
+                }
+                if (!Matches(written) && !Matches(candidate.CreationTime)) continue;
+                using (var reader = new StreamReader(candidate.FullName, Utf8, false))
+                    if (reader.ReadLine() != header) continue;
+                candidate.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+            {
+                failure ??= $"{candidate.Name} · {ex.Message}";
+            }
+        }
+        if (failure != null) throw new IOException(failure);
+    }
+
     private static string OutputPath(OpContext ctx, ParamBag p, DateTime now)
     {
         if (p.Str("Method", "Fixed") == "Fixed")
@@ -151,10 +221,9 @@ public sealed class WriteCsvOp : IOperator
         if (p.Str("Method") != "Continuous") throw new ArgumentException("请选择固定文件或连续文件");
         string directory = p.Str("Directory", "./检测记录");
         if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("请选择 CSV 保存目录");
-        if (p.Group("Auto Organize") is { } organize && organize.GetValueOrDefault("Enable") is true)
+        if (FolderFormat(p) is { } folderFormat)
         {
-            string key = organize.GetValueOrDefault("Method") as string == "Custom" ? "Custom" : "Date Format";
-            string folder = FormatTime(now, organize.GetValueOrDefault(key) as string ?? "%Y_%m_%d");
+            string folder = FormatTime(now, folderFormat);
             if (Path.IsPathRooted(folder) || folder.Split('/', '\\').Any(part => part is "." or ".."))
                 throw new ArgumentException("自动归类目录必须是保存目录下的相对路径");
             directory = Path.Combine(directory, folder);
