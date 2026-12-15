@@ -46,7 +46,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         WindowScreenBehavior.Attach(this);
-        SizeChanged+=(_,_)=>UpdateResponsiveLayout();
+        ResetWorkspaceSplits();
+        ApplyPanelVisibility();
+        SizeChanged += (_, _) => UpdateResponsiveLayout();
         DataContext = _vm;
         RefreshMenuSettings();
         _vm.ProjectFileReady += OnProjectFileReady;
@@ -878,26 +880,45 @@ public partial class MainWindow : Window
     private void OnHideRunPanel(object sender, RoutedEventArgs e) { RunPanelMenu.IsChecked = false; ApplyPanelVisibility(); }
     private void OnHideVariablesPanel(object sender, RoutedEventArgs e) { VariablesPanelMenu.IsChecked = false; ApplyPanelVisibility(); }
 
+    // 隐藏时移出星号分配，避免不可见的列仍占用工作区。恢复时使用原权重。
+    private readonly Dictionary<DefinitionBase, GridLength> _hiddenSplits = new();
+
+    private void SetPanelVisible(DefinitionBase panel, bool visible)
+    {
+        var property = panel is RowDefinition ? RowDefinition.HeightProperty : ColumnDefinition.WidthProperty;
+        if (!visible && _hiddenSplits.TryAdd(panel, (GridLength)panel.GetValue(property)))
+            panel.SetValue(property, new GridLength(0));
+        if (visible && _hiddenSplits.Remove(panel, out var length))
+            panel.SetValue(property, length);
+    }
+
     private void ApplyPanelVisibility()
     {
-        ProjectPanel.Visibility = ProjectPanelMenu.IsChecked ? Visibility.Visible : Visibility.Collapsed;
-        ToolPanel.Visibility = ToolPanelMenu.IsChecked ? Visibility.Visible : Visibility.Collapsed;
-        RunPanel.Visibility = RunPanelMenu.IsChecked ? Visibility.Visible : Visibility.Collapsed;
-        VariablesPanel.Visibility = VariablesPanelMenu.IsChecked ? Visibility.Visible : Visibility.Collapsed;
-        ProjectRow.Height = ProjectPanelMenu.IsChecked ? new GridLength(30, GridUnitType.Star) : new GridLength(0);
-        ToolRow.Height = ToolPanelMenu.IsChecked ? new GridLength(70, GridUnitType.Star) : new GridLength(0);
-        LeftSplitterRow.Height = new GridLength(ProjectPanelMenu.IsChecked && ToolPanelMenu.IsChecked ? 5 : 0);
-        LeftColumn.Width = ProjectPanelMenu.IsChecked || ToolPanelMenu.IsChecked ? new GridLength(16, GridUnitType.Star) : new GridLength(0);
-        RunColumn.Width = RunPanelMenu.IsChecked ? new GridLength(23, GridUnitType.Star) : new GridLength(0);
-        RunSplitterColumn.Width = new GridLength(RunPanelMenu.IsChecked ? 5 : 0);
-        VariablesRow.Height = new GridLength(VariablesPanelMenu.IsChecked ? 220 : 0);
-        VariablesSplitterRow.Height = new GridLength(VariablesPanelMenu.IsChecked ? 5 : 0);
+        var project = ProjectPanelMenu.IsChecked;
+        var tools = ToolPanelMenu.IsChecked;
+        var variables = VariablesPanelMenu.IsChecked;
+        LeftPanels.Visibility = LeftSplitter.Visibility = project || tools ? Visibility.Visible : Visibility.Collapsed;
+        ProjectPanel.Visibility = project ? Visibility.Visible : Visibility.Collapsed;
+        ToolPanel.Visibility = tools ? Visibility.Visible : Visibility.Collapsed;
+        ProjectSplitter.Visibility = project && tools ? Visibility.Visible : Visibility.Collapsed;
+        RunPanel.Visibility = RunSplitter.Visibility = RunPanelMenu.IsChecked ? Visibility.Visible : Visibility.Collapsed;
+        VariablesPanel.Visibility = VariablesSplitter.Visibility = variables ? Visibility.Visible : Visibility.Collapsed;
+
+        SetPanelVisible(LeftColumn, project || tools);
+        SetPanelVisible(RunColumn, RunPanelMenu.IsChecked);
+        SetPanelVisible(ProjectRow, project);
+        SetPanelVisible(ToolRow, tools);
+        SetPanelVisible(VariablesRow, variables);
+        ProjectRow.MinHeight = project ? 84 : 0;
+        ToolRow.MinHeight = tools ? 140 : 0;
+        VariablesRow.MinHeight = variables ? 122 : 0;
         UpdateResponsiveLayout();
     }
 
     private void OnResetLayout(object sender, RoutedEventArgs e)
     {
         ProjectPanelMenu.IsChecked = ToolPanelMenu.IsChecked = RunPanelMenu.IsChecked = VariablesPanelMenu.IsChecked = true;
+        ResetWorkspaceSplits();
         ApplyPanelVisibility();
         SetWorkspaceLayout(force: true);
         RefreshImageViews();

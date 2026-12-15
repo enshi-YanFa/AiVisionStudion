@@ -115,7 +115,6 @@ public partial class MainWindow
         _vm.Status = "系统参数已保存。";
     }
     private DeviceConfigWindow _devicesWindow;
-    private bool? _compactLayout;
     private void OnDevices(object sender,RoutedEventArgs e) => ShowDeviceConfiguration();
 
     /// <summary>设备菜单与采集步骤共用草稿窗口；跳转只选择设备和参数区域。</summary>
@@ -166,20 +165,36 @@ public partial class MainWindow
     private void SelectProgramInTree()=>Dispatcher.BeginInvoke(new Action(()=>{
         foreach(var program in _vm.Programs)if(ProgramTree.ItemContainerGenerator.ContainerFromItem(program) is TreeViewItem item)item.IsSelected=ReferenceEquals(program,_vm.SelectedProgram);
     }));
+
+    private void ResetWorkspaceSplits()
+    {
+        // 所有比例只在初始化和显式恢复布局时成组重置。
+        _hiddenSplits.Clear();
+        LeftColumn.Width = new(16, GridUnitType.Star);
+        RunColumn.Width = new(23, GridUnitType.Star);
+        ImageColumn.Width = new(61, GridUnitType.Star);
+        ProjectRow.Height = new(30, GridUnitType.Star);
+        ToolRow.Height = new(70, GridUnitType.Star);
+        ImageRow.Height = new(3, GridUnitType.Star);
+        VariablesRow.Height = new(1, GridUnitType.Star);
+    }
+
     private void UpdateResponsiveLayout()
     {
-        if(WorkspaceGrid==null)return;var compact=ActualWidth<1050;
-        ToolbarStatus.Tag=compact;
-        CaptionTitle.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-        LeftColumn.MinWidth=ProjectPanelMenu.IsChecked||ToolPanelMenu.IsChecked?compact?165:185:0;
-        RunColumn.MinWidth=RunPanelMenu.IsChecked?compact?190:210:0;
-        if(_compactLayout!=compact)
-        {
-            _compactLayout=compact;
-            if(ProjectPanelMenu.IsChecked||ToolPanelMenu.IsChecked)LeftColumn.Width=new(compact?23:16,GridUnitType.Star);
-            if(RunPanelMenu.IsChecked)RunColumn.Width=new(compact?28:23,GridUnitType.Star);
-        }
-        if(VariablesPanelMenu.IsChecked)VariablesRow.Height=new(Math.Clamp(ActualHeight*.23,100,220));
+        var compact = ActualWidth < 1050;
+        ToolbarStatus.Tag = compact;
+        CaptionTitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+
+        // 仅调整边界，缩放窗口或隐藏面板不改写用户拖出的比例。
+        var width = Math.Max(0, ActualWidth - WorkspaceGrid.Margin.Left - WorkspaceGrid.Margin.Right);
+        var left = ProjectPanelMenu.IsChecked || ToolPanelMenu.IsChecked;
+        var run = RunPanelMenu.IsChecked;
+        var extra = Math.Clamp((ActualWidth - MinWidth) / 16, 0, 20);
+        LeftColumn.MinWidth = left ? 165 + extra : 0;
+        LeftColumn.MaxWidth = left ? Math.Max(LeftColumn.MinWidth, width * 0.4) : 0;
+        RunColumn.MinWidth = run ? 202 + extra : 0;
+        RunColumn.MaxWidth = run ? double.PositiveInfinity : 0;
+        ImageColumn.MinWidth = Math.Clamp(width * 0.35, 300, 560);
     }
 }
 

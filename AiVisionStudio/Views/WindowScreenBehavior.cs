@@ -10,6 +10,8 @@ public static class WindowScreenBehavior
 {
     public static void Attach(Window window)
     {
+        if (double.IsFinite(window.Width) && double.IsFinite(window.Height))
+            ControlMetrics.SetReference(window, new Size(window.Width, window.Height));
         var minWidth=window.MinWidth;var minHeight=window.MinHeight;
         void Fit()=>FitToMonitor(window,minWidth,minHeight);
         window.Loaded+=(_,_)=>Fit();window.DpiChanged+=(_,_)=>window.Dispatcher.BeginInvoke(Fit);

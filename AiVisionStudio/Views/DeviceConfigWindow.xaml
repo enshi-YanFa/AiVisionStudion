@@ -140,7 +140,7 @@
         </DockPanel>
       </Grid>
       <ScrollViewer x:Name="_details" x:FieldModifier="private" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-        <Grid x:Name="_editor" x:FieldModifier="private">
+        <Grid x:Name="_editor" x:FieldModifier="private" DataContext="{x:Null}">
           <StackPanel Margin="2,0,8,8">
             <DockPanel Style="{StaticResource FieldRow}">
               <TextBlock Text="名称" Style="{StaticResource FieldLabel}" />

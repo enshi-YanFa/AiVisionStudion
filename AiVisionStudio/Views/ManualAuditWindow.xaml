@@ -20,10 +20,10 @@
         <DataGrid x:Name="FeatureGrid" ItemsSource="{Binding RowsView}" IsReadOnly="True"
                   AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionChanged="OnFeatureSelected">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="130"/>
-                <DataGridTextColumn Header="功能" Binding="{Binding Title}" Width="210"/>
-                <DataGridTextColumn Header="核对状态" Binding="{Binding Status}" Width="150"/>
-                <DataGridTextColumn Header="未完成 / 待验证范围" Binding="{Binding Gaps}" Width="*" MinWidth="220"/>
+                <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="130*" MinWidth="76"/>
+                <DataGridTextColumn Header="功能" Binding="{Binding Title}" Width="210*" MinWidth="116"/>
+                <DataGridTextColumn Header="核对状态" Binding="{Binding Status}" Width="150*" MinWidth="92"/>
+                <DataGridTextColumn Header="未完成 / 待验证范围" Binding="{Binding Gaps}" Width="350*" MinWidth="220"/>
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

@@ -18,9 +18,9 @@
   </Grid>
   <DataGrid x:Name="VariablesGrid" Grid.Row="2" ItemsSource="{Binding RowsView}" AutoGenerateColumns="False" BeginningEdit="OnBeginningEdit" CellEditEnding="OnCellEdit" SelectionChanged="OnSelection">
    <DataGrid.Columns>
-    <DataGridTextColumn Header="名称" Binding="{Binding Name,UpdateSourceTrigger=LostFocus}" Width="165"/>
+    <DataGridTextColumn Header="名称" Binding="{Binding Name,UpdateSourceTrigger=LostFocus}" Width="165*" MinWidth="112"/>
     <DataGridComboBoxColumn Header="类型" ItemsSource="{x:Static s:GlobalValue.Types}"
-                           SelectedItemBinding="{Binding Type,UpdateSourceTrigger=PropertyChanged}" Width="116" MinWidth="100"
+                           SelectedItemBinding="{Binding Type,UpdateSourceTrigger=PropertyChanged}" Width="116*" MinWidth="100"
                            EditingElementStyle="{StaticResource ToolComboBox}">
      <DataGridComboBoxColumn.ElementStyle>
       <Style TargetType="ComboBox" BasedOn="{x:Static DataGridComboBoxColumn.DefaultElementStyle}">
@@ -28,16 +28,16 @@
       </Style>
      </DataGridComboBoxColumn.ElementStyle>
     </DataGridComboBoxColumn>
-    <DataGridTextColumn Header="工程默认值" Binding="{Binding Default}" Width="180" MinWidth="150"/>
-    <DataGridTextColumn Header="当前运行值" Binding="{Binding Current}" IsReadOnly="True" Width="180"/>
-    <DataGridTemplateColumn Header="来源" Width="72" IsReadOnly="True">
+    <DataGridTextColumn Header="工程默认值" Binding="{Binding Default}" Width="180*" MinWidth="150"/>
+    <DataGridTextColumn Header="当前运行值" Binding="{Binding Current}" IsReadOnly="True" Width="180*" MinWidth="120"/>
+    <DataGridTemplateColumn Header="来源" Width="72" MinWidth="66" IsReadOnly="True">
      <DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock VerticalAlignment="Center">
       <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="工程"/><Style.Triggers>
        <DataTrigger Binding="{Binding RuntimeOnly}" Value="True"><Setter Property="Text" Value="仅运行"/></DataTrigger>
       </Style.Triggers></Style></TextBlock.Style>
      </TextBlock></DataTemplate></DataGridTemplateColumn.CellTemplate>
     </DataGridTemplateColumn>
-    <DataGridTextColumn Header="说明" Binding="{Binding Description}" Width="*" MinWidth="180"/>
+    <DataGridTextColumn Header="说明" Binding="{Binding Description}" Width="250*" MinWidth="160"/>
    </DataGrid.Columns>
   </DataGrid>
   <Border Grid.Row="3" Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="7" Padding="12" Margin="0,10,0,6">

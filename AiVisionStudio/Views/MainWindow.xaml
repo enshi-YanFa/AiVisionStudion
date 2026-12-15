@@ -11,6 +11,7 @@
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
         FontFamily="Microsoft YaHei UI" FontSize="12" PreviewKeyDown="OnWindowKeyDown">
     <Window.Resources>
+        <Style TargetType="Path" BasedOn="{StaticResource PanelIcon}"/>
         <v:RunIconConverter x:Key="RunIcon"/>
     </Window.Resources>
 
@@ -191,7 +192,7 @@
                         <Path Data="M3,2 L9,8 L3,14 Z M8,2 L14,8 L8,14 Z" Fill="{StaticResource Ok}" />
                     </Button>
                     <Grid Width="88" Height="26" Margin="1,0">
-                        <Button Style="{StaticResource ToolButton}" Width="88" Margin="0" Click="OnStartInspection"
+                        <Button Style="{StaticResource ToolButton}" Width="88" Height="26" Margin="0" Click="OnStartInspection"
                                 IsEnabled="{Binding CanEdit}" ToolTip="检查通过后开始连续检测">
                             <TextBlock Text="一键启动自检" Foreground="{StaticResource Ok}" FontWeight="SemiBold"/>
                         </Button>
@@ -290,22 +291,22 @@
         <!-- ============ 主体 ============ -->
         <Grid x:Name="WorkspaceGrid" Grid.Row="2" Margin="7,4,7,3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftColumn" Width="16*" />
-                <ColumnDefinition Width="5" />
-                <ColumnDefinition x:Name="RunColumn" Width="23*" />
-                <ColumnDefinition x:Name="RunSplitterColumn" Width="5" />
-                <ColumnDefinition Width="61*" />
+                <ColumnDefinition x:Name="LeftColumn" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="RunColumn" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="ImageColumn" />
             </Grid.ColumnDefinitions>
 
             <!-- 左：工程列表 + 工具列表 -->
-            <Grid Grid.Column="0">
+            <Grid x:Name="LeftPanels" Grid.Column="0">
                 <Grid.RowDefinitions>
-                    <RowDefinition x:Name="ProjectRow" Height="30*" />
-                    <RowDefinition x:Name="LeftSplitterRow" Height="5" />
-                    <RowDefinition x:Name="ToolRow" Height="70*" />
+                    <RowDefinition x:Name="ProjectRow" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="ToolRow" />
                 </Grid.RowDefinitions>
 
-                <Border x:Name="ProjectPanel" Grid.Row="0" Style="{StaticResource PanelBorder}">
+                <Border x:Name="ProjectPanel" v:ControlMetrics.Reference="260,200" Grid.Row="0" Style="{StaticResource PanelBorder}">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource ProjectZone}">
                             <Grid>
@@ -377,9 +378,9 @@
                     </DockPanel>
                 </Border>
 
-                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="Transparent" />
+                <v:LayoutSplitter x:Name="ProjectSplitter" Grid.Row="1" ResizeDirection="Rows" AutomationProperties.Name="调整工程和工具列表高度"/>
 
-                <Border x:Name="ToolPanel" Grid.Row="2" Style="{StaticResource PanelBorder}">
+                <Border x:Name="ToolPanel" v:ControlMetrics.Reference="260,460" Grid.Row="2" Style="{StaticResource PanelBorder}">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource ToolZone}">
                             <Grid>
@@ -467,10 +468,10 @@
                 </Border>
             </Grid>
 
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="Transparent" />
+            <v:LayoutSplitter x:Name="LeftSplitter" Grid.Column="1" ResizeDirection="Columns" AutomationProperties.Name="调整左栏宽度"/>
 
             <!-- 中：运行列表 -->
-            <Border x:Name="RunPanel" Grid.Column="2" Style="{StaticResource PanelBorder}">
+            <Border x:Name="RunPanel" v:ControlMetrics.Reference="360,650" Grid.Column="2" Style="{StaticResource PanelBorder}">
                 <DockPanel>
                     <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource RunZone}">
                         <Grid>
@@ -503,7 +504,7 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <ListBox x:Name="RunList" Style="{StaticResource RunListBox}" Margin="7,4,5,4"
+                        <ListBox x:Name="RunList" Style="{StaticResource RunListBox}" Margin="7,4,5,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ItemsSource="{Binding Operations}"
                              SelectedItem="{Binding SelectedOperation, Mode=TwoWay}"
                              SelectionChanged="OnRunSelectionChanged"
@@ -533,11 +534,11 @@
                                 <DataTemplate>
                                     <Grid MinHeight="39" Margin="0,0,4,0" ToolTip="{Binding RowSummary}">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="32" />
-                                            <ColumnDefinition Width="26" />
+                                            <ColumnDefinition Width="28" />
+                                            <ColumnDefinition Width="23" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" MaxWidth="48" />
                                             <ColumnDefinition Width="22" />
-                                            <ColumnDefinition Width="48" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{Binding RowNumber}" Foreground="{StaticResource TextDim}" FontSize="11"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -549,7 +550,7 @@
                                                 <Button x:Name="FoldButton" Visibility="Collapsed" DockPanel.Dock="Left" Content="{Binding FoldGlyph}"
                                                     VerticalAlignment="Center" Padding="2,0" MinWidth="18" Margin="0,0,3,0" ToolTip="折叠或展开流程块" Click="OnFoldBlock" />
                                                 <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{StaticResource Text}" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock x:Name="Summary" Text="{Binding RowSummary}" Foreground="{StaticResource TextDim}" FontSize="11" TextTrimming="CharacterEllipsis" />
                                                     <Expander x:Name="CheckDetails" Visibility="Collapsed" Header="{Binding FailureDetailsLabel}" FontSize="11">
                                                         <ItemsControl ItemsSource="{Binding FailureReasons}">
@@ -561,10 +562,10 @@
                                                 </StackPanel>
                                             </DockPanel>
                                         </Border>
-                                        <TextBlock Grid.Column="4" Text="{Binding ElapsedText}"
+                                        <TextBlock Grid.Column="3" Text="{Binding ElapsedText}" ToolTip="{Binding ElapsedText}" TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource TextDim}" FontSize="11"
                                                HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                        <Grid Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                        <Grid Grid.Column="4" VerticalAlignment="Center" HorizontalAlignment="Center">
                                             <Ellipse x:Name="stateCircle" Width="14" Height="14" Stroke="{StaticResource TextFaint}" StrokeThickness="1" />
                                             <Path x:Name="tick" Data="M3,7 L6,10 L11,4" Stroke="White" StrokeThickness="1.5"
                                               Width="10" Height="10" Stretch="Uniform" Visibility="Collapsed" />
@@ -605,17 +606,17 @@
                 </DockPanel>
             </Border>
 
-            <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Background="Transparent" />
+            <v:LayoutSplitter x:Name="RunSplitter" Grid.Column="3" ResizeDirection="Columns" AutomationProperties.Name="调整运行列表宽度"/>
 
             <!-- 右：图像视图 + 全局变量 -->
             <Grid Grid.Column="4">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition x:Name="VariablesSplitterRow" Height="5" />
-                    <RowDefinition x:Name="VariablesRow" Height="220" />
+                    <RowDefinition x:Name="ImageRow" MinHeight="192" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition x:Name="VariablesRow" />
                 </Grid.RowDefinitions>
 
-                <DockPanel Grid.Row="0">
+                <DockPanel Grid.Row="0" v:ControlMetrics.Reference="760,520">
                     <Border DockPanel.Dock="Top" Background="{StaticResource PanelHead}" Padding="6,2" BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1">
                         <WrapPanel VerticalAlignment="Center">
                             <TextBlock Text="显示窗口" VerticalAlignment="Center" Margin="3,0,7,0" />
@@ -656,9 +657,9 @@
                     <v:ImageWorkspace x:Name="ImageWorkspace" />
                 </DockPanel>
 
-                <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="Transparent" />
+                <v:LayoutSplitter x:Name="VariablesSplitter" Grid.Row="1" ResizeDirection="Rows" AutomationProperties.Name="调整图像和变量区高度"/>
 
-                <Border x:Name="VariablesPanel" Grid.Row="2" Style="{StaticResource PanelBorder}">
+                <Border x:Name="VariablesPanel" v:ControlMetrics.Reference="760,220" Grid.Row="2" Style="{StaticResource PanelBorder}">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource VariablesZone}">
                             <Grid>
@@ -688,38 +689,80 @@
                             </Grid>
                         </Border>
 
-                        <Grid DockPanel.Dock="Top" Height="32" Margin="0,0,0,2">
+                        <Grid DockPanel.Dock="Top" Height="32" Margin="20,0,18,2">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="220" />
-                                <ColumnDefinition Width="120" />
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="4*" MaxWidth="220" />
+                                <ColumnDefinition Width="2*" MinWidth="62" MaxWidth="120" />
+                                <ColumnDefinition Width="4*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="名称" Margin="18,0,0,0" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="类型" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Text="值" VerticalAlignment="Center" />
+                            <TextBlock Text="名称" Foreground="{StaticResource TextDim}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="类型" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="值" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" />
                         </Grid>
                         <TreeView x:Name="VariablesTree" ItemsSource="{Binding GlobalVars}" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Text}" TreeViewItem.Expanded="OnVariableExpanded"
                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True">
-                            <TreeView.ItemContainerStyle>
+                            <!-- 全局变量、算子输出和展开的子项使用同一套深色行样式。 -->
+                            <TreeView.Resources>
                                 <Style TargetType="TreeViewItem">
                                     <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="TreeViewItem">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                    </Grid.RowDefinitions>
+                                                    <Border x:Name="Row" Background="Transparent" CornerRadius="3">
+                                                        <Grid>
+                                                            <Border x:Name="Marker" Width="2" Margin="2,3,0,3" HorizontalAlignment="Left" CornerRadius="1"/>
+                                                            <ToggleButton x:Name="Expander" Style="{StaticResource TreeExpander}"
+                                                                          HorizontalAlignment="Left" Margin="3,0,0,0" Focusable="False"
+                                                                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                                            <ContentPresenter x:Name="PART_Header" ContentSource="Header" Margin="20,0,18,0"/>
+                                                        </Grid>
+                                                    </Border>
+                                                    <ItemsPresenter x:Name="ItemsHost" Grid.Row="1" Margin="18,0,0,0"/>
+                                                </Grid>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="HasItems" Value="False">
+                                                        <Setter TargetName="Expander" Property="Visibility" Value="Collapsed"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsExpanded" Value="False">
+                                                        <Setter TargetName="ItemsHost" Property="Visibility" Value="Collapsed"/>
+                                                    </Trigger>
+                                                    <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Row" Property="Background" Value="{StaticResource RowBg}"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Row" Property="Background" Value="{StaticResource PanelHead}"/>
+                                                        <Setter TargetName="Marker" Property="Background" Value="{StaticResource Accent}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="VirtualizingPanel.IsContainerVirtualizable" Value="False"/>
+                                        </Trigger>
+                                    </Style.Triggers>
                                 </Style>
-                            </TreeView.ItemContainerStyle>
+                            </TreeView.Resources>
                             <TreeView.ItemTemplate>
                                 <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                                     <Grid Height="24">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="220" />
-                                            <ColumnDefinition Width="120" />
-                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="4*" MaxWidth="220" />
+                                            <ColumnDefinition Width="2*" MinWidth="62" MaxWidth="120" />
+                                            <ColumnDefinition Width="4*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Name}" Margin="18,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Margin="6,0,8,0" VerticalAlignment="Center" FontSize="12"
                                                    Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" />
-                                        <Border Grid.Column="1" BorderBrush="{StaticResource Border}" BorderThickness="1" Padding="5,0" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Type}" FontSize="11" Foreground="{StaticResource Accent}" />
+                                        <Border Grid.Column="1" Background="{StaticResource InputBg}" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Type}" ToolTip="{Binding Type}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="{StaticResource Accent}" />
                                         </Border>
-                                        <TextBlock Grid.Column="2" Text="{Binding Value}" VerticalAlignment="Center" FontSize="12"
+                                        <TextBlock Grid.Column="2" Text="{Binding Value}" ToolTip="{Binding Value}" VerticalAlignment="Center" FontSize="12"
                                                    Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" />
                                     </Grid>
                                 </HierarchicalDataTemplate>

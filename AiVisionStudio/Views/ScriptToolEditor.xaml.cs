@@ -36,6 +36,7 @@ public partial class ScriptToolEditor : UserControl
     public ScriptToolEditor()
     {
         InitializeComponent();
+        OutputList.SizeChanged += ExpressionToolEditor.SizeVariableColumns;
         InitializeCompletion();
         ShowLanguage(false);
         SetBinding(CSharpModeProperty, new Binding(nameof(MainViewModel.IsCSharpScript)));

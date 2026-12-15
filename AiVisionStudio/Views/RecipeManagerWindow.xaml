@@ -8,7 +8,7 @@
     <StackPanel VerticalAlignment="Center"><TextBlock Text="RECIPE CENTER" Foreground="{StaticResource Accent}" FontSize="10"/><TextBlock Text="配方管理" FontSize="21" FontWeight="SemiBold"/><TextBlock x:Name="ActiveText" FontSize="11" Foreground="{StaticResource TextDim}" TextTrimming="CharacterEllipsis"/></StackPanel>
    </DockPanel>
   </Border>
-  <Grid Grid.Row="1" Margin="0,12,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="252"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Grid Grid.Row="1" Margin="0,12,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="22*" MinWidth="205" MaxWidth="360"/><ColumnDefinition Width="12"/><ColumnDefinition Width="78*"/></Grid.ColumnDefinitions>
    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="8" Padding="10">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">

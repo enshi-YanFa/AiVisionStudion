@@ -19,10 +19,10 @@
                   AutoGenerateColumns="False" SelectionMode="Single" CanUserAddRows="False"
                   HeadersVisibility="Column" MouseDoubleClick="OnSampleDoubleClick">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="检测" Binding="{Binding Mode}" Width="100"/>
-                <DataGridTextColumn Header="人工真值" Binding="{Binding ExpectedState}" Width="80"/>
-                <DataGridTextColumn Header="样例" Binding="{Binding Title}" Width="*"/>
-                <DataGridTextColumn Header="输入文件" Binding="{Binding InputLabel}" Width="*"/>
+                <DataGridTextColumn Header="检测" Binding="{Binding Mode}" Width="100*" MinWidth="70"/>
+                <DataGridTextColumn Header="人工真值" Binding="{Binding ExpectedState}" Width="85*" MinWidth="80"/>
+                <DataGridTextColumn Header="样例" Binding="{Binding Title}" Width="250*" MinWidth="128"/>
+                <DataGridTextColumn Header="输入文件" Binding="{Binding InputLabel}" Width="250*" MinWidth="128"/>
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

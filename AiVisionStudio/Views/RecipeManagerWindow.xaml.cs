@@ -18,7 +18,7 @@ public partial class RecipeManagerWindow:Window
     public RecipeDocument Document { get; private set; }
     public RecipeManagerWindow(MainViewModel vm)
     {
-        _vm=vm;InitializeComponent();DataContext=this;_projectRoot=vm.SelectedProgram?.Root;
+        _vm=vm;InitializeComponent();ControlMetrics.SetReference(this, new Size(Width, Height));DataContext=this;_projectRoot=vm.SelectedProgram?.Root;
         _vm.PropertyChanged+=OnVmChanged;_vm.ProjectManagementChanged+=OnManagement;
         Closed+=(_,_)=>{_vm.PropertyChanged-=OnVmChanged;_vm.ProjectManagementChanged-=OnManagement;};ReloadEntries();
     }

@@ -79,6 +79,7 @@ public partial class ParamsWindow : Window
         _showOverlays=true;TestStatus.Text=enabled?"结果显示选项已开启，点击测试刷新。":"结果显示选项已关闭，点击测试刷新。";
     }
 
+    private string _layoutKind;
     private void ConfigureLayout()
     {
         BindControllerShortcut();
@@ -102,14 +103,16 @@ public partial class ParamsWindow : Window
         RightPane.Visibility = single || script ? Visibility.Collapsed : Visibility.Visible;
         MainDivider.Visibility = single || script ? Visibility.Collapsed : Visibility.Visible;
         Grid.SetColumnSpan(LeftPane, single || script ? 3 : 1);
-        RightWidth.MinWidth = single || script ? 0 : 440;
-        RightWidth.Width = single || script ? new GridLength(0) : new GridLength(kind == "list_script" ? 42 : 60, GridUnitType.Star);
-        LeftWidth.Width = new GridLength(kind == "list_script" ? 58 : 40, GridUnitType.Star);
-        DividerWidth.Width = new GridLength(single || script ? 0 : 5);
+        if (_layoutKind != kind)
+        {
+            _layoutKind = kind;
+            RightWidth.Width = single || script ? new GridLength(0) : new GridLength(kind == "list_script" ? 42 : 60, GridUnitType.Star);
+            LeftWidth.Width = new GridLength(kind == "list_script" ? 58 : 40, GridUnitType.Star);
+        }
         PreviewPane.Visibility = kind is "image" or "list_image" ? Visibility.Visible : Visibility.Collapsed;
         SpecializedPreview.Visibility = kind is "list_horizontal" or "list_script" or "list_recipe" ? Visibility.Visible : Visibility.Collapsed;
         if (kind == "list_horizontal") SpecializedPreview.Content = new ToolListEditor { DataContext = _vm };
-        else if (kind == "list_script") SpecializedPreview.Content = new ExpressionToolEditor { DataContext = _vm };
+        else if (kind == "list_script") SpecializedPreview.Content = SpecializedPreview.Content as ExpressionToolEditor ?? new ExpressionToolEditor { DataContext = _vm };
         else if (kind == "list_recipe") SpecializedPreview.Content = new RecipeToolPreview { DataContext = _vm };
         else SpecializedPreview.Content = null;
         var inlineList = kind is "list_vertical" or "list_image" or "list_script";
@@ -147,21 +150,35 @@ public partial class ParamsWindow : Window
         if (_vm.CanEdit && _ssznDeviceId != null) _openController(_ssznDeviceId);
     }
 
+    private GridLength _stackedOutputHeight = new(48, GridUnitType.Star);
     public bool IsStackedLayout {get;private set;}
     private void AdaptLayout()
     {
-        var split=RightPane.Visibility==Visibility.Visible;var narrow=split&&ActualWidth>0&&ActualWidth<900;
-        IsStackedLayout=narrow;
-        UpperHeight.Height=new GridLength(narrow?52:1,GridUnitType.Star);LowerHeight.Height=narrow?new GridLength(48,GridUnitType.Star):new GridLength(0);
-        HorizontalDividerHeight.Height=new GridLength(narrow?5:0);
-        Grid.SetRow(RightPane,narrow?2:0);Grid.SetColumn(RightPane,narrow?0:2);Grid.SetColumnSpan(RightPane,narrow?3:1);
-        Grid.SetColumnSpan(LeftPane,narrow||!split?3:1);
-        RightWidth.MinWidth=split&&!narrow?360:0;LeftWidth.MinWidth=narrow?0:300;
-        DividerWidth.Width=new GridLength(split&&!narrow?5:0);
-        Grid.SetRow(MainDivider,narrow?1:0);Grid.SetColumn(MainDivider,narrow?0:1);Grid.SetColumnSpan(MainDivider,narrow?3:1);
-        MainDivider.Width=narrow?double.NaN:5;MainDivider.Height=narrow?5:double.NaN;MainDivider.HorizontalAlignment=HorizontalAlignment.Stretch;MainDivider.VerticalAlignment=VerticalAlignment.Stretch;
-        MainDivider.ResizeDirection=narrow?GridResizeDirection.Rows:GridResizeDirection.Columns;
-        PreviewHeight.MinHeight=narrow?70:100;OutputHeight.MinHeight=90;
+        var split = RightPane.Visibility == Visibility.Visible;
+        var narrow = split && ActualWidth > 0 && ActualWidth < 900;
+        if (narrow != IsStackedLayout)
+        {
+            if (IsStackedLayout) _stackedOutputHeight = LowerHeight.Height;
+            LowerHeight.Height = narrow ? _stackedOutputHeight : new GridLength(0);
+            IsStackedLayout = narrow;
+        }
+        MinHeight = narrow && _layoutKind == "list_script" ? 470 : 420;
+        UpperHeight.MinHeight = narrow ? 116 : 0;
+        LowerHeight.MinHeight = narrow ? (_layoutKind == "list_script" ? 264 : 188) : 0;
+        HorizontalDividerHeight.Height = narrow ? GridLength.Auto : new GridLength(0);
+        Grid.SetRow(RightPane, narrow ? 2 : 0);
+        Grid.SetColumn(RightPane, narrow ? 0 : 2);
+        Grid.SetColumnSpan(RightPane, narrow ? 3 : 1);
+        Grid.SetColumnSpan(LeftPane, narrow || !split ? 3 : 1);
+        RightWidth.MinWidth = split && !narrow ? 360 : 0;
+        LeftWidth.MinWidth = narrow ? 0 : 300;
+        DividerWidth.Width = split && !narrow ? GridLength.Auto : new GridLength(0);
+        Grid.SetRow(MainDivider, narrow ? 1 : 0);
+        Grid.SetColumn(MainDivider, narrow ? 0 : 1);
+        Grid.SetColumnSpan(MainDivider, narrow ? 3 : 1);
+        MainDivider.ResizeDirection = narrow ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+        PreviewHeight.MinHeight = _layoutKind == "list_script" ? 156 : narrow ? 72 : 110;
+        OutputHeight.MinHeight = 96;
         ParameterGroupItems.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;CompactGroups.Visibility=narrow?Visibility.Visible:Visibility.Collapsed;
     }
 

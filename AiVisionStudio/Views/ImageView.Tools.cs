@@ -64,7 +64,7 @@ public partial class ImageView
         UpdateViewTools();
         void Add(string id,string tip,Action action)
         {
-            var button=new Button{Style=buttonStyle,Content=ViewGlyph.Create(id,iconBrush),ToolTip=tip,Width=28,Height=27,Padding=new Thickness(3),
+            var button=new Button{Style=buttonStyle,Content=ViewGlyph.Create(id,iconBrush),ToolTip=tip,Padding=new Thickness(3),
                 Background=Brushes.Transparent,BorderThickness=new Thickness(0),Focusable=false};
             button.Click+=(_,e)=>{action();e.Handled=true;};_tools[id]=button;ViewTools.Children.Add(button);
         }

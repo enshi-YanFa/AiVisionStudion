@@ -135,20 +135,32 @@ public sealed partial class HmiSurface
             var outline = new Rectangle { Width = element.Width, Height = element.Height, Stroke = HmiVisuals.Brush(element.Locked ? "#e6b156" : "#70c6ef"), StrokeThickness = 1.2, IsHitTestVisible = false };
             AddChrome(outline, p.X, p.Y);
             if (_editingPointer || !_editor.IsEditable(element)) continue;
+            var grips = new List<(Thumb Handle, int X, int Y)>();
             foreach (var (hx, hy) in new[] { (0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2), (2, 2) })
             {
                 var thumb = new Thumb { Width = 8, Height = 8, Background = Brushes.White, BorderBrush = HmiVisuals.Brush("#5fb4df"), BorderThickness = new Thickness(1), Cursor = hx == 1 ? Cursors.SizeNS : hy == 1 ? Cursors.SizeWE : hx == hy ? Cursors.SizeNWSE : Cursors.SizeNESW };
+                grips.Add((thumb, hx, hy));
                 AddChrome(thumb, p.X + hx * element.Width / 2 - 4, p.Y + hy * element.Height / 2 - 4);
-                double sx = 0, sy = 0, sw = 0, sh = 0, accumulatedX = 0, accumulatedY = 0;
-                thumb.DragStarted += (_, _) => { _resizing = true; _pointerTransaction = _editor.BeginTransaction("调整组件尺寸"); sx = element.X; sy = element.Y; sw = element.Width; sh = element.Height; accumulatedX = accumulatedY = 0; };
+                double sx = 0, sy = 0, sw = 0, sh = 0;
+                Point origin = default;
+                thumb.DragStarted += (_, _) => { _resizing = true; _pointerTransaction = _editor.BeginTransaction("调整组件尺寸"); sx = element.X; sy = element.Y; sw = element.Width; sh = element.Height; origin = thumb.TranslatePoint(new Point(), this); };
                 thumb.DragDelta += (_, e) =>
                 {
-                    accumulatedX += e.HorizontalChange; accumulatedY += e.VerticalChange;
-                    var dx = Math.Round(accumulatedX); var dy = Math.Round(accumulatedY);
+                    var offset = thumb.TranslatePoint(new Point(e.HorizontalChange, e.VerticalChange), this) - origin;
+                    var dx = Math.Round(offset.X); var dy = Math.Round(offset.Y);
                     var minW = Math.Max(1, element.GetNumber("attr.minWidth", 12)); var minH = Math.Max(1, element.GetNumber("attr.minHeight", 12));
                     var w = hx == 1 ? sw : Math.Max(minW, sw + (hx == 0 ? -dx : dx)); var h = hy == 1 ? sh : Math.Max(minH, sh + (hy == 0 ? -dy : dy));
                     _editor.ResizeElement(element.Id, hx == 0 ? sx + sw - w : sx, hy == 0 ? sy + sh - h : sy, w, h);
                     SynchronizeFrames();
+                    outline.Width = w; outline.Height = h;
+                    var left = p.X + element.X - sx;
+                    var top = p.Y + element.Y - sy;
+                    SetLeft(outline, left); SetTop(outline, top);
+                    foreach (var grip in grips)
+                    {
+                        SetLeft(grip.Handle, left + grip.X * w / 2 - 4);
+                        SetTop(grip.Handle, top + grip.Y * h / 2 - 4);
+                    }
                 };
                 thumb.DragCompleted += (_, e) => { _resizing = false; var transaction = _pointerTransaction; _pointerTransaction = null; if (e.Canceled) transaction?.Cancel(); else transaction?.Commit(); RefreshSelection(); };
             }

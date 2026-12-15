@@ -11,25 +11,36 @@ public sealed class ParameterGroupsPanel : Panel
     private double[] _heights = [];
     private double[] _customWeights;
     private int _dragBoundary = -1;
-    private double _lastY;
+    private double _startY;
+    private double[] _startHeights;
 
     public ParameterGroupsPanel()
     {
+        // 让两组之间的留白也能命中鼠标。
+        Background = System.Windows.Media.Brushes.Transparent;
         PreviewMouseLeftButtonDown += (_, e) =>
         {
             var boundary = BoundaryAt(e.GetPosition(this).Y);
             if (boundary < 0) return;
-            _dragBoundary = boundary; _lastY = e.GetPosition(this).Y; CaptureMouse(); e.Handled = true;
+            if (!CaptureMouse()) return;
+            _dragBoundary = boundary;
+            _startY = e.GetPosition(this).Y;
+            _startHeights = _heights;
+            Cursor = Cursors.SizeNS;
+            e.Handled = true;
         };
         PreviewMouseMove += (_, e) =>
         {
             var y = e.GetPosition(this).Y;
             if (_dragBoundary >= 0 && e.LeftButton == MouseButtonState.Pressed)
-            { ResizeSections(_dragBoundary, y - _lastY); _lastY = y; e.Handled = true; }
+            {
+                ResizeSections(_dragBoundary, y - _startY, _startHeights);
+                e.Handled = true;
+            }
             else Cursor = BoundaryAt(y) >= 0 ? Cursors.SizeNS : null;
         };
         PreviewMouseLeftButtonUp += (_, e) => { if (_dragBoundary >= 0) { _dragBoundary = -1; ReleaseMouseCapture(); e.Handled = true; } };
-        LostMouseCapture += (_, _) => _dragBoundary = -1;
+        LostMouseCapture += (_, _) => { _dragBoundary = -1; _startHeights = null; Cursor = null; };
         MouseLeave += (_, _) => { if (_dragBoundary < 0) Cursor = null; };
     }
 
@@ -37,19 +48,20 @@ public sealed class ParameterGroupsPanel : Panel
     {
         var bottom = 0d;
         for (var index = 0; index < _heights.Length - 1; index++)
-        { bottom += _heights[index]; if (Math.Abs(y - bottom + 2.5) <= 4) return index; }
+        { bottom += _heights[index]; if (Math.Abs(y - bottom + 4.5) <= 4.5) return index; }
         return -1;
     }
 
-    public bool ResizeSections(int boundary, double delta)
+    public bool ResizeSections(int boundary, double delta) => ResizeSections(boundary, delta, _heights);
+
+    private bool ResizeSections(int boundary, double delta, double[] initial)
     {
-        if (boundary < 0 || boundary + 1 >= _heights.Length || !double.IsFinite(delta)) return false;
-        var total = _heights[boundary] + _heights[boundary + 1];
-        var minimum = Math.Min(50, total / 2);
-        var first = Math.Clamp(_heights[boundary] + delta, minimum, total - minimum);
-        _heights[boundary] = first; _heights[boundary + 1] = total - first;
-        _customWeights = (double[])_heights.Clone();
-        InvalidateMeasure(); return true;
+        if (boundary < 0 || boundary + 1 >= initial.Length || !double.IsFinite(delta)) return false;
+        double minimum = Math.Min(50, initial.Average());
+        _heights = SplitSize.Resize(initial.Select(h => new SplitSize(h, minimum)).ToArray(), boundary + 1, delta);
+        _customWeights = _heights;
+        InvalidateMeasure();
+        return true;
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -65,8 +77,9 @@ public sealed class ParameterGroupsPanel : Panel
         if (_customWeights?.Length == weights.Length) weights = _customWeights;
         // Start at 20/60/20, then preserve the user's dragged section proportions.
         var height = double.IsInfinity(availableSize.Height) ? 780 : availableSize.Height;
-        var totalWeight = Math.Max(1, weights.Sum());
-        _heights = weights.Select(weight => height * weight / totalWeight).ToArray();
+        var minimum = Math.Min(50, height / Math.Max(1, weights.Length));
+        _heights = new double[weights.Length];
+        SplitSize.Fit(weights.Select(weight => new SplitSize(weight, minimum)).ToArray(), height, _heights);
         for (var i = 0; i < InternalChildren.Count; i++) InternalChildren[i].Measure(new Size(width, Math.Max(0, _heights[i])));
         return new Size(width, height);
     }

@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using AiVisionStudio.Models;
 using AiVisionStudio.Services;
+using Microsoft.ML.OnnxRuntime;
 
 namespace AiVisionStudio.Views;
 
@@ -15,9 +16,9 @@ public sealed class ExpressionToolEditor : UserControl
     public ExpressionToolEditor()
     {
         var grid = new Grid();
-        grid.RowDefinitions.Add(new() { Height = new GridLength(40, GridUnitType.Star) });
-        grid.RowDefinitions.Add(new() { Height = new GridLength(5) });
-        grid.RowDefinitions.Add(new() { Height = new GridLength(60, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new() { Height = new GridLength(40, GridUnitType.Star), MinHeight = 56 });
+        grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new() { Height = new GridLength(60, GridUnitType.Star), MinHeight = 88 });
         var editor = new LuaCodeEditor { AcceptsReturn = true, AcceptsTab = true, FontFamily = new FontFamily("Consolas"), FontSize = 14, Padding = new Thickness(12), BorderThickness = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         editor.SetResourceReference(BackgroundProperty, "InputBg");
         editor.SetResourceReference(ForegroundProperty, "Text");
@@ -25,7 +26,7 @@ public sealed class ExpressionToolEditor : UserControl
         editor.SetBinding(TextBox.IsReadOnlyProperty, new Binding(nameof(MainViewModel.IsRunning)));
         editor.SetBinding(IsEnabledProperty, new Binding(nameof(MainViewModel.CanEdit)));
         grid.Children.Add(editor);
-        var splitter = new GridSplitter { Height = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent };
+        var splitter = new LayoutSplitter { ResizeDirection = GridResizeDirection.Rows };
         Grid.SetRow(splitter, 1); grid.Children.Add(splitter);
         var panel = new DockPanel { Background = Brush("#27272A") };
         var header = new TextBlock { Text = "全局变量", Height = 35, Padding = new Thickness(10,7,0,0), Background = Brush("#323233") };
@@ -34,6 +35,7 @@ public sealed class ExpressionToolEditor : UserControl
         list.Resources.Add(typeof(GridViewColumnHeader), FindResource("ToolGridHeader"));
         list.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(MainViewModel.GlobalVars)));
         list.View = new GridView { Columns = { new GridViewColumn { Header = "名称", Width = 180, DisplayMemberBinding = new Binding("Name") }, new GridViewColumn { Header = "类型", Width = 100, DisplayMemberBinding = new Binding("Type") }, new GridViewColumn { Header = "值", Width = 180, DisplayMemberBinding = new Binding("Value") } } };
+        list.SizeChanged += SizeVariableColumns;
         list.MouseDoubleClick += (_, _) =>
         {
             if (list.SelectedItem is not VarRow value || editor.IsReadOnly) return;
@@ -43,6 +45,17 @@ public sealed class ExpressionToolEditor : UserControl
         };
         panel.Children.Add(list); Grid.SetRow(panel, 2); grid.Children.Add(panel); Content = grid;
     }
+    // 与脚本页共用三列布局，为滚动条留出空间，窄至下限后仍允许横向滚动。
+    internal static void SizeVariableColumns(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged || sender is not ListView { View: GridView view }) return;
+        var width = Math.Max(224, e.NewSize.Width - 22);
+        var type = Math.Clamp(width * 0.22, 64, 110);
+        view.Columns[0].Width = (width - type) * 0.48;
+        view.Columns[1].Width = type;
+        view.Columns[2].Width = (width - type) * 0.52;
+    }
+
     private static Brush Brush(string hex) => ThemeBrush.From(hex);
 }
 
