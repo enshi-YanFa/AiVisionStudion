@@ -15,6 +15,11 @@ public static partial class Sszn3DService
         private ISsznContinuousSession _session;
         private bool _disposed;
 
+        internal bool IsConnected
+        {
+            get { lock (_gate) return _session != null && _session is not ISsznParameterSession { ConnectionFailure: not null }; }
+        }
+
         internal CaptureSeries(DeviceProfile profile, string directory, Func<ISsznContinuousSession> create = null)
         {
             _device = profile.Copy();

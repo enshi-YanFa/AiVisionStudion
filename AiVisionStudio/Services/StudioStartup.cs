@@ -3,9 +3,9 @@ using System.Text.Json;
 
 namespace AiVisionStudio.Services;
 
-internal sealed record LastRun(string ProjectPath, string HmiPath);
+internal sealed record LastSession(string ProjectPath, string HmiPath);
 
-/// <summary>当前用户的启动快捷方式与最近一次实际运行的工程。打开或保存其他工程不改变运行记录。</summary>
+/// <summary>当前用户的启动快捷方式和最后成功打开或保存的工程、HMI。</summary>
 internal sealed class StudioStartup
 {
     private readonly string _shortcut;
@@ -26,7 +26,7 @@ internal sealed class StudioStartup
         return shell.CreateShortcut(path);
     }
 
-    // 以当前用户的实际快捷方式为准，避免复制程序目录或取消勾选后仍自动恢复。
+    // 只管理指向本程序的快捷方式，启动恢复由独立的菜单选项控制。
     public bool Enabled => File.Exists(_shortcut) &&
         string.Equals((string)OpenShortcut(_shortcut).TargetPath, _executable, StringComparison.OrdinalIgnoreCase);
 
@@ -50,19 +50,31 @@ internal sealed class StudioStartup
         if (!Enabled) throw new IOException("未能创建开机自启动快捷方式。");
     }
 
-    public LastRun ReadLastRun() => File.Exists(_history)
-        ? JsonSerializer.Deserialize<LastRun>(File.ReadAllText(_history)) : null;
+    private LastSession ReadHistory() => File.Exists(_history)
+        ? JsonSerializer.Deserialize<LastSession>(File.ReadAllText(_history)) : null;
 
-    public void RememberRun(string projectPath, string hmiPath)
+    public LastSession ReadSession()
+    {
+        if (ReadHistory() is { } session) return session;
+        // 旧版只打开、未启动检测时只有最近工程列表。首项离线时不能误开较早的工程。
+        var recent = Path.Combine(Path.GetDirectoryName(_history)!, "recent-projects.json");
+        if (!File.Exists(recent)) return null;
+        var project = JsonSerializer.Deserialize<string[]>(File.ReadAllText(recent))?.FirstOrDefault();
+        return string.IsNullOrWhiteSpace(project) ? null : new LastSession(project, null);
+    }
+
+    public void RememberSession(string projectPath, string hmiPath, string savedFrom = null)
     {
         if (string.IsNullOrWhiteSpace(projectPath)) return;
         var project = Path.GetFullPath(projectPath);
-        LastRun previous = null;
-        try { previous = ReadLastRun(); }
-        catch (JsonException) { } // 下次运行时修复损坏的历史记录。
-        if (string.IsNullOrEmpty(hmiPath) && string.Equals(previous?.ProjectPath, project, StringComparison.OrdinalIgnoreCase))
+        LastSession previous = null;
+        try { previous = ReadHistory(); }
+        catch (JsonException) { } // 下次成功打开文件时修复损坏的历史记录。
+        if (string.IsNullOrWhiteSpace(hmiPath) && previous != null &&
+            (string.Equals(previous.ProjectPath, project, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(previous.ProjectPath, savedFrom, StringComparison.OrdinalIgnoreCase)))
             hmiPath = previous.HmiPath;
-        var current = new LastRun(project, hmiPath);
+        var current = new LastSession(project, hmiPath);
         if (current == previous) return;
         Directory.CreateDirectory(Path.GetDirectoryName(_history)!);
         var temp = _history + "." + Guid.NewGuid().ToString("N") + ".tmp";

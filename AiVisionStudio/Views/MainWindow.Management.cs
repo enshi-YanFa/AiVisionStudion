@@ -10,6 +10,9 @@ public partial class MainWindow
 {
     private void RefreshMenuSettings()
     {
+        RestoreLastProject.IsChecked = StudioSettings.Current.RestoreLastProject;
+        RestoreLastHmi.IsEnabled = RestoreLastProject.IsChecked;
+        RestoreLastHmi.IsChecked = RestoreLastProject.IsChecked && StudioSettings.Current.RestoreLastHmi;
         AutoBackupProject.IsChecked = StudioSettings.Current.AutoBackupProject;
         AutoResume.IsChecked = StudioSettings.Current.ResumeDetectionAfterReconnect;
         ManualResume.IsChecked = !AutoResume.IsChecked;
@@ -18,14 +21,23 @@ public partial class MainWindow
     private void OnSaveMenuSetting(object sender, RoutedEventArgs e)
     {
         var draft = StudioSettings.Current.Copy();
-        if (sender == AutoBackupProject) draft.AutoBackupProject = AutoBackupProject.IsChecked;
+        if (sender == RestoreLastProject || sender == RestoreLastHmi)
+        {
+            draft.RestoreLastProject = RestoreLastProject.IsChecked;
+            draft.RestoreLastHmi = RestoreLastProject.IsChecked && RestoreLastHmi.IsChecked;
+        }
+        else if (sender == AutoBackupProject) draft.AutoBackupProject = AutoBackupProject.IsChecked;
         else draft.ResumeDetectionAfterReconnect = sender == AutoResume;
         try
         {
             draft.SaveMenuSettings();
-            _vm.Status = sender == AutoBackupProject
-                ? draft.AutoBackupProject ? "已开启工程自动备份。覆盖保存时保留上一版本。" : "已关闭自动备份，已有备份保留。"
-                : draft.ResumeDetectionAfterReconnect ? "断线重连后自动继续先前的连续检测" : "断线重连后等待手动启动";
+            if (sender == RestoreLastProject || sender == RestoreLastHmi)
+                _vm.Status = !draft.RestoreLastProject ? "已关闭启动恢复。"
+                    : draft.RestoreLastHmi ? "启动时恢复工程和 HMI。" : "启动时只恢复工程。";
+            else if (sender == AutoBackupProject)
+                _vm.Status = draft.AutoBackupProject ? "已开启工程自动备份。覆盖保存时保留上一版本。" : "已关闭自动备份，已有备份保留。";
+            else
+                _vm.Status = draft.ResumeDetectionAfterReconnect ? "断线重连后自动继续先前的连续检测" : "断线重连后等待手动启动";
         }
         catch (Exception error)
         {
@@ -62,8 +74,21 @@ public partial class MainWindow
         }
     }
 
+    private bool _inspectionWarningOpen;
+    internal Action<Window, string> ShowInspectionWarning { get; set; } = (owner, error) =>
+        MessageBox.Show(owner, error, "一键启动检测", MessageBoxButton.OK, MessageBoxImage.Warning);
+
     private async void OnStartInspection(object sender, RoutedEventArgs e)
-        => await _vm.StartInspectionAsync();
+    {
+        if (_inspectionWarningOpen || !_vm.CanEdit || _closeWhenStopped || _isClosed) return;
+        var error = await _vm.StartInspectionAsync();
+        if (string.IsNullOrEmpty(error) || _closeWhenStopped || _isClosed) return;
+        // 模态提示仍会处理窗口消息。只拦截提示未关闭时的重复操作，每次手动重试都可再次提示。
+        Window owner = _hiddenByHmi && _hmiWindow != null ? _hmiWindow : this;
+        _inspectionWarningOpen = true;
+        try { ShowInspectionWarning(owner, error); }
+        finally { _inspectionWarningOpen = false; }
+    }
 
     private void OnManual(object sender,RoutedEventArgs e){try{ManualCatalog.Open(ManualCatalog.UrlFor(_vm.SelectedOperation?.Driver));}catch(Exception ex){_vm.Status=ex.Message;}}
     private void OnManualAudit(object sender,RoutedEventArgs e)=>new ManualAuditWindow{Owner=this}.Show();
@@ -82,13 +107,12 @@ public partial class MainWindow
     private void OnSystemSettings(object sender,RoutedEventArgs e)
     {
         var dialog = new StudioSettingsWindow { Owner = this };
-        if (StartWithWindows.IsChecked) dialog.StartupOverrideNotice.Visibility = Visibility.Visible;
+        if (StartWithWindows.IsChecked || RestoreLastProject.IsChecked)
+            dialog.StartupOverrideNotice.Visibility = Visibility.Visible;
         if (dialog.ShowDialog() != true) return;
         _vm.RefreshGlobalVars();
         RefreshImageViews();
-        _vm.Status = StartWithWindows.IsChecked
-            ? "系统参数已保存。开机自启动期间优先恢复上次运行的工程，不自动循环运行。"
-            : "系统参数已保存；自动启动选项在下次启动生效";
+        _vm.Status = "系统参数已保存。";
     }
     private DeviceConfigWindow _devicesWindow;
     private bool? _compactLayout;

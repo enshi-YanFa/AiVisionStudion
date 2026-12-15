@@ -51,7 +51,7 @@ public sealed partial class DeviceRuntime
                     _nativeIo.TryRemove(entry.Key, out _);
         }
     }
-    private RawSession Raw(DeviceProfile p)
+    private RawSession Raw(DeviceProfile p, bool checkingInspection = false)
     {
         p.Validate();if(!p.Enabled)throw new InvalidOperationException("设备已禁用："+p.Name);
         if(p.Protocol is not ("TCP 客户端" or "UDP" or "串口"))throw new NotSupportedException("设备不支持原始字符串通信："+p.Protocol);
@@ -64,8 +64,8 @@ public sealed partial class DeviceRuntime
             }
             return _nativeSessions.GetOrAdd(p.Id, _ =>
             {
-                var session = new RawSession(p.Copy(), CreateHeartbeat(p));
-                session.StartHeartbeatReceiver();
+                var session = new RawSession(p.Copy(), CreateHeartbeat(p)) { CheckingInspection = checkingInspection };
+                if (!checkingInspection) session.StartHeartbeatReceiver();
                 return session;
             });
         }
@@ -107,6 +107,7 @@ public sealed partial class DeviceRuntime
     }
     private sealed class RawSession(DeviceProfile profile, HeartbeatMonitor heartbeat):IDisposable
     {
+        public volatile bool CheckingInspection;
         public HeartbeatMonitor Heartbeat => heartbeat;
         public bool Matches(DeviceProfile other)
         {
@@ -202,6 +203,7 @@ public sealed partial class DeviceRuntime
                             _serial = null;
                         }
                     }
+                    if (CheckingInspection) return;
                     try { await Task.Delay(500, token); }
                     catch (OperationCanceledException) { return; }
                 }
@@ -215,6 +217,11 @@ public sealed partial class DeviceRuntime
             failed.Dispose();
         }
         private bool _standbyTcp;
+
+        public bool IsSerialOpen
+        {
+            get { lock (_transportGate) return !_disposed && _serial != null; }
+        }
 
         public bool IsTcpConnected()
         {

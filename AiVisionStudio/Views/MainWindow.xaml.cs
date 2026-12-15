@@ -49,7 +49,7 @@ public partial class MainWindow : Window
         SizeChanged+=(_,_)=>UpdateResponsiveLayout();
         DataContext = _vm;
         RefreshMenuSettings();
-        _vm.ProjectRunStarted += RememberRunningProject;
+        _vm.ProjectFileReady += OnProjectFileReady;
         _vm.ConfirmCaptureResume = ConfirmCaptureResumeAsync;
         ImageSlotSelector.ItemsSource = Enumerable.Range(0, 32).Select(index => "IM" + index);
         ImageSlotSelector.SelectedIndex = 0;
@@ -61,8 +61,6 @@ public partial class MainWindow : Window
         Closed += (_, _) => { _isClosed = true; _statusTimer?.Stop(); _searchTimer?.Stop(); _logWindow?.Close(); _hmiWindow?.Close(); _hmiRuntime?.Dispose(); foreach (var view in ImageWorkspace.Viewers.Values) view.Clear(); _vm.Dispose(); };
         _vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(MainViewModel.ProjectPath) && _vm.HasRunCurrentProject)
-                RememberRunningProject();
             if (e.PropertyName is nameof(MainViewModel.IsRunning) or nameof(MainViewModel.IsCycling))
             {
                 if (_resumeStudioDisplay) RestoreStudioDisplay();
@@ -99,9 +97,9 @@ public partial class MainWindow : Window
             var args = Environment.GetCommandLineArgs();
             bool startupKnown = ReadStartupSetting();
             if (args.Length > 1 && File.Exists(args[1])) _vm.OpenProject(args[1]);
-            else if (args.Length == 1 && StartWithWindows.IsChecked)
-                await RestoreLastRunAsync();
-            else if(args.Length==1 && startupKnown)
+            else if (args.Length == 1 && RestoreLastProject.IsChecked)
+                await RestoreSessionAsync();
+            else if(args.Length==1 && startupKnown && !StartWithWindows.IsChecked)
             {
                 var settings=StudioSettings.Current;
                 if(settings.LoadProjectOnStartup)
@@ -297,9 +295,11 @@ public partial class MainWindow : Window
             _hmiProjectPath = _vm.ProjectPath;
             _hmiWindow = window;
             window.RuntimeSurfaceVisibilityChanged += OnHmiSurfaceVisibilityChanged;
+            window.Editor.FileOpenedOrSaved += RememberHmi;
             window.Closed += (_, _) =>
             {
                 window.RuntimeSurfaceVisibilityChanged -= OnHmiSurfaceVisibilityChanged;
+                window.Editor.FileOpenedOrSaved -= RememberHmi;
                 runtime.Dispose();
                 if (ReferenceEquals(_hmiWindow, window))
                 {
@@ -310,6 +310,7 @@ public partial class MainWindow : Window
             };
             window.Show();
             _vm.Status = "已连接 HMI：" + Path.GetFileName(path);
+            RememberHmi();
         }
         catch (Exception ex)
         {
@@ -323,8 +324,6 @@ public partial class MainWindow : Window
 
     private void OnHmiSurfaceVisibilityChanged(object sender, EventArgs e)
     {
-        if (ReferenceEquals(sender, _hmiWindow) && _hmiWindow.HasVisibleRuntimeSurface && _vm.HasRunCurrentProject)
-            RememberRunningProject();
         if (ReferenceEquals(sender, _hmiWindow)) UpdateStudioPresentation();
     }
 

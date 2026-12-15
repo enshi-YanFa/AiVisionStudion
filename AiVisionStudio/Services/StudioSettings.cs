@@ -7,6 +7,8 @@ public sealed class StudioSettings
 {
     public bool AutoBackupProject {get;set;}
     public bool ResumeDetectionAfterReconnect {get;set;}
+    public bool RestoreLastProject {get;set;}
+    public bool RestoreLastHmi {get;set;}
     public bool LoadProjectOnStartup {get;set;}
     public string ProjectPath {get;set;}="";
     public string ProgramName {get;set;}="";

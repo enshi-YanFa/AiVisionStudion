@@ -200,14 +200,7 @@ public partial class MainViewModel : INotifyPropertyChanged
     }
 
     // ---------------- 运行 ----------------
-    internal event Action ProjectRunStarted;
     internal bool HasRunCurrentProject { get; private set; }
-
-    private void NotifyProjectRunStarted()
-    {
-        HasRunCurrentProject = true;
-        ProjectRunStarted?.Invoke();
-    }
 
     /// <summary>从界面启动一次运行或单步；后台计算结束后在 UI 线程统一刷新结果和释放运行状态。</summary>
     public Task RunInteractiveAsync(bool step = false) => RunInteractiveAsync(step, false);
@@ -229,7 +222,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         {
             if (!IsCycling && !IsExecutionPaused) await AwaitModelsAsync(cancellation.Token);
             PrepareRun(configurationReady, manualRun);
-            if (!IsCycling) NotifyProjectRunStarted();
+            if (!IsCycling) HasRunCurrentProject = true;
             Status = step ? "单步执行中" : "运行中";
             if (UseNativeKernel)
                 await ExecuteNativeAsync(step, Log, cancellation.Token);
@@ -753,6 +746,9 @@ public partial class MainViewModel : INotifyPropertyChanged
 
 
 
+    // 打开成功时传入 null，保存成功时传入原路径，以便另存为时保留当前 HMI。
+    internal event Action<string> ProjectFileReady;
+
     /// <summary>加载工程并重建程序、变量和设备配置；相机连接由实际采集时创建。</summary>
     public void OpenProject(string path) => LoadProject(path, null);
 
@@ -805,6 +801,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         Status = $"已打开：{ProjectName}";
         StartProjectWarmup();
         ImageChanged?.Invoke(this, EventArgs.Empty);
+        ProjectFileReady?.Invoke(null);
     }
 
     private static object ParseDefault(string type, string text)
@@ -909,6 +906,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             return false;
         try
         {
+            var oldPath = ProjectPath;
             var oldDirectory = string.IsNullOrEmpty(ProjectPath) ? null : ProjectDirectory;
             if (!ProjectFile.SaveWithInputPaths(path, Programs, oldDirectory))
                 throw new InvalidDataException("没有可写的工程结构");
@@ -920,6 +918,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             IsDirty = false;
             RememberProject(ProjectPath);
             Status = $"已保存：{ProjectName}    {DateTime.Now:HH:mm:ss}";
+            ProjectFileReady?.Invoke(oldPath);
             return true;
         }
         catch (Exception ex)

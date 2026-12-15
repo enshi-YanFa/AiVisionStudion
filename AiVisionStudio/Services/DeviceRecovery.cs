@@ -25,7 +25,9 @@ internal static class DeviceDiagnostics
         {
             "海康 MVS" => $"请检查相机供电、网线或 USB、序列号 {device.SerialNumber}，并关闭占用相机的软件",
             "深视3D" => $"请检查控制器 {device.Host} 的供电、网线和网卡地址",
-            "Modbus RTU 从站" => $"请检查 {device.ComPort} 和串口占用",
+            "USB / DirectShow" => $"请检查 USB 接口、相机索引 {device.CameraIndex} 和相机占用",
+            "SDK 适配器" => "请检查驱动路径和设备配置",
+            "串口" or "Modbus RTU 主站" or "Modbus RTU 从站" => $"请检查 {device.ComPort} 和串口占用",
             "TCP 服务器" or "Modbus TCP 服务器" => $"请检查本机地址和监听端口 {device.Host}:{device.Port}",
             _ => $"请检查设备供电、网线和地址 {device.Host}:{device.Port}"
         };

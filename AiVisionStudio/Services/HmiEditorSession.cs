@@ -52,6 +52,7 @@ public sealed class HmiEditorSession : INotifyPropertyChanged
     public bool IsInTransaction => _transactionStart != null;
     /// <summary>Only committed document changes; selecting elements never raises this event.</summary>
     public event EventHandler Changed;
+    internal event Action FileOpenedOrSaved;
     public event EventHandler SelectionChanged;
     public event PropertyChangedEventHandler PropertyChanged;
 
@@ -136,6 +137,7 @@ public sealed class HmiEditorSession : INotifyPropertyChanged
     {
         if (IsInTransaction) throw new InvalidOperationException("请先结束当前编辑操作再保存。");
         HmiDocumentService.Save(path ?? Document.SourcePath, Document); MarkSaved();
+        FileOpenedOrSaved?.Invoke();
     }
     public void Open(string path)
     {
@@ -143,6 +145,7 @@ public sealed class HmiEditorSession : INotifyPropertyChanged
         var document = HmiDocumentService.Load(path);
         ReplaceDocument(document); Document.SourcePath = document.SourcePath;
         _currentPageIndex = 0; _selected.Clear(); _undo.Clear(); _redo.Clear(); MarkSaved(); NotifyDocument();
+        FileOpenedOrSaved?.Invoke();
     }
 
     public bool IsEditable(HmiElement element)

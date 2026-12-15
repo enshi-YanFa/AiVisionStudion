@@ -10,6 +10,21 @@ public partial class MainViewModel
     private CancellationTokenSource _startupConnection;
     public bool IsConnectingDevices => _startupConnection != null;
 
+    // 仅一键启动使用。空值表示未检查，0 表示准备中，随后按实际完成的检查项更新。
+    public double? InspectionProgress
+    {
+        get;
+        private set
+        {
+            if (field == value) return;
+            bool visibilityChanged = field.HasValue != value.HasValue;
+            field = value;
+            OnPropertyChanged();
+            if (visibilityChanged) OnPropertyChanged(nameof(IsCheckingInspection));
+        }
+    }
+    public bool IsCheckingInspection => InspectionProgress.HasValue;
+
     internal void ReportStartupError(string message)
     {
         Status = message;
@@ -94,6 +109,7 @@ public partial class MainViewModel
     private async Task<bool> PrepareInspectionDevicesAsync(IReadOnlyList<DeviceProfile> devices, CancellationToken token)
     {
         // 只核验静态引用。绑定到运行结果的参数由对应算子在实际执行时解析。
+        var issues = new List<string>();
         foreach (var (program, op, scope) in StaticRunPaths())
         {
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
@@ -109,23 +125,58 @@ public partial class MainViewModel
                 if (target == null) issue = "找不到配置的设备：" + key;
                 else if (!target.Enabled) issue = target.Name + " 已禁用，请检查设备配置";
             }
-            if (issue == null) continue;
-            ReportStartupError($"未启动检测，{program.Name} / {op.Name}：{issue}");
+            if (issue != null) issues.Add($"{program.Name} / {op.Name}：{issue}");
+        }
+        if (issues.Count > 0)
+        {
+            ReportStartupError("未启动检测：" + string.Join(Environment.NewLine, issues.Distinct()));
             return false;
         }
-        foreach (var device in devices.Where(d => d.Enabled))
-        {
-            try { device.Validate(); }
-            catch (ArgumentException ex) { ReportStartupError($"{device.Name} 配置无效：{ex.Message}"); return false; }
-        }
-        var targets = devices.Where(CanPreconnect).ToArray();
+        var targets = devices.Where(d => d.Enabled).ToArray();
         var directory = ProjectDirectory;
-        Status = "正在检查设备和通信连接…";
-        var results = await Task.WhenAll(targets.Select(d => ConnectWithRetryAsync(d, directory, token, 1)));
+        Status = "正在检查相机和通信连接…";
+        // 工程和模型准备、每台启用的设备、启动前复查各计一项。
+        int completed = 1;
+        double total = targets.Length + 2;
+        InspectionProgress = completed / total;
+        // 参照内核自行持有硬件，检查结束即释放临时连接。自有内核直接复用已连接的设备。
+        using var temporary = UseNativeKernel ? new DeviceRuntime() : null;
+        var runtime = temporary ?? DeviceRuntime;
+        var results = await Task.WhenAll(targets.Select(CheckAsync));
         token.ThrowIfCancellationRequested();
-        var failed = targets.Where((_, i) => !results[i]).Select(d => d.Name).ToArray();
-        if (failed.Length == 0) return true;
-        ReportStartupError("未启动检测，设备未就绪：" + string.Join("、", failed) + "。请检查设备供电和连接，详情见日志。");
+        return CheckInspectionConnections(targets, runtime, results);
+
+        async Task<Exception> CheckAsync(DeviceProfile device)
+        {
+            Exception failure = null;
+            try
+            {
+                await Task.Run(() => runtime.CheckInspectionConnectionAsync(device, directory, token), token);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested) { failure = error; }
+            token.ThrowIfCancellationRequested();
+            InspectionProgress = Interlocked.Increment(ref completed) / total;
+            return failure;
+        }
+    }
+
+    private bool CheckInspectionConnections(IReadOnlyList<DeviceProfile> devices, DeviceRuntime runtime,
+        Exception[] errors = null)
+    {
+        var failed = new List<string>();
+        for (int i = 0; i < devices.Count; i++)
+        {
+            var device = devices[i];
+            if (!device.Enabled) continue;
+            // 较早接通的设备可能在等待其他设备时掉线。
+            var error = errors?[i];
+            if (error == null && runtime.IsReadyForInspection(device)) continue;
+            error ??= new IOException("连接已断开");
+            Log(DeviceDiagnostics.Describe(device, error), true);
+            failed.Add($"{device.Name}（{device.Protocol}）");
+        }
+        if (failed.Count == 0) return true;
+        ReportStartupError("未启动检测，以下设备未就绪：" + string.Join("、", failed) + "。请检查连接后重试。");
         return false;
     }
 
@@ -155,10 +206,96 @@ public partial class MainViewModel
 
 public sealed partial class DeviceRuntime
 {
-    internal async Task ConnectForStartupAsync(DeviceProfile device, string directory, CancellationToken token)
+    // 整轮通过后才交给断线监测。失败或取消时，撤销旧的重连登记和本轮临时心跳。
+    internal void FinishInspectionCheck(IReadOnlyList<DeviceProfile> devices, bool started)
+    {
+        foreach (var device in devices.Where(d => d.Enabled))
+        {
+            if (started) WatchConnection(device);
+            else ForgetConnection(device.Id);
+            if (!_nativeSessions.TryGetValue(device.Id, out var session) || !device.MonitorsHeartbeat) continue;
+            if (started) session.CheckingInspection = false;
+            else if ((session.CheckingInspection || !IsReadyForInspection(device)) &&
+                     _nativeSessions.TryRemove(new KeyValuePair<string, RawSession>(device.Id, session)))
+                session.Dispose();
+        }
+    }
+
+    internal bool IsReadyForInspection(DeviceProfile device)
+    {
+        if (device.MonitorsHeartbeat && GetHeartbeatStatus(device.Id)?.State != HeartbeatState.Receiving)
+            return false;
+        return device.Protocol switch
+        {
+            "深视3D" => IsConnected(device) || SsznSeries(device.Id)?.IsConnected == true,
+            "海康 MVS" or "Modbus TCP" or "TCP 客户端" => IsConnected(device),
+            "TCP 服务器" or "Modbus TCP 服务器" => GetListenerStatus(device.Id)?.ClientCount > 0,
+            _ => true
+        };
+    }
+
+    internal async Task CheckInspectionConnectionAsync(DeviceProfile device, string directory, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (IsConnected(device)) { WatchConnection(device); return; }
+        device.Validate();
+        switch (device.Protocol)
+        {
+            case "图像文件" or "点云 PCD" or "虚拟 I/O":
+                return;
+            case "USB / DirectShow":
+                using (var camera = new OpenCvSharp.VideoCapture(device.CameraIndex, OpenCvSharp.VideoCaptureAPIs.DSHOW))
+                    if (!camera.IsOpened()) throw new IOException("USB 相机打开失败");
+                return;
+            case "TCP 客户端" or "UDP" or "串口" when device.MonitorsHeartbeat:
+                // 先连接一次再接收心跳，避免接收线程和本次点击同时发起连接。
+                var raw = Raw(device, checkingInspection: true);
+                await raw.ConnectForStartupAsync(token);
+                if (raw.CheckingInspection) raw.StartHeartbeatReceiver();
+                break;
+            case "UDP":
+                // UDP 无握手，只打开本地通道。
+                await Raw(device).ConnectForStartupAsync(token);
+                break;
+            case "串口" when _nativeSessions.TryGetValue(device.Id, out var session) &&
+                            session.Matches(device) && session.IsSerialOpen:
+                return;
+            case "串口" or "SDK 适配器":
+                await DeviceService.TestAsync(device, directory, token, this);
+                return;
+            case "Modbus RTU 主站" when device.MonitorsHeartbeat:
+                break;
+            case "Modbus RTU 主站":
+            case var protocol when PlcSdkBridge.ProtocolTypes.ContainsKey(protocol):
+                await DeviceService.ReadRegistersAsync(device, token, this, directory);
+                return;
+            default:
+                await ConnectDeviceAsync(device, directory, token);
+                break;
+        }
+
+        if (device.MonitorsHeartbeat) StartHeartbeat(device, automatic: true);
+        if (!device.MonitorsHeartbeat && device.Protocol is not ("TCP 服务器" or "Modbus TCP 服务器")) return;
+        // 仅开始监听不能说明 PLC 已接入。等待对端或心跳的过程中允许用户停止。
+        int timeout = device.MonitorsHeartbeat ? device.HeartbeatTimeoutMs : device.TimeoutMs;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!IsReadyForInspection(device))
+        {
+            if (timer.ElapsedMilliseconds >= timeout)
+                throw new TimeoutException(device.MonitorsHeartbeat ? "未收到心跳" : "未连接客户端");
+            await Task.Delay(50, token);
+        }
+    }
+
+    internal async Task ConnectForStartupAsync(DeviceProfile device, string directory, CancellationToken token)
+    {
+        await ConnectDeviceAsync(device, directory, token);
+        WatchConnection(device);
+    }
+
+    private async Task ConnectDeviceAsync(DeviceProfile device, string directory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (IsConnected(device)) return;
         switch (device.Protocol)
         {
             case "海康 MVS":
@@ -179,6 +316,5 @@ public sealed partial class DeviceRuntime
             default:
                 throw new NotSupportedException("该协议不支持预连接");
         }
-        WatchConnection(device);
     }
 }

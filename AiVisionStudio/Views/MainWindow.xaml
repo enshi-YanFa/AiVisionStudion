@@ -96,7 +96,11 @@
             </MenuItem>
             <MenuItem Header="设置(_S)">
                 <MenuItem x:Name="StartWithWindows" Header="开机自启动" IsCheckable="True" Click="OnStartWithWindows"
-                          ToolTip="登录 Windows 后自动打开软件。每次启动恢复上次运行的工程和 HMI，连接设备。启用期间暂停固定工程和自动循环运行。"/>
+                          ToolTip="登录 Windows 后打开软件。恢复工程时自动连接设备。"/>
+                <MenuItem x:Name="RestoreLastProject" Header="恢复上次工程" IsCheckable="True" Click="OnSaveMenuSetting"
+                          ToolTip="启动时打开最后加载的工程，不启动检测。"/>
+                <MenuItem x:Name="RestoreLastHmi" Header="恢复 HMI" IsCheckable="True" Click="OnSaveMenuSetting"
+                          ToolTip="启动时打开上次工程对应的 HMI。需先勾选“恢复上次工程”。"/>
                 <MenuItem x:Name="AutoBackupProject" Header="工程自动备份" IsCheckable="True" Click="OnSaveMenuSetting"
                           ToolTip="覆盖保存时将上一版本保留在工程旁的“工程备份”文件夹，可从文件菜单恢复。"/>
                 <MenuItem Header="断线恢复方式" IsEnabled="{Binding CanEdit}">
@@ -186,10 +190,44 @@
                     <Button Style="{StaticResource ToolButton}" ToolTip="连续运行" Click="OnCycleRun" IsEnabled="{Binding CanEdit}">
                         <Path Data="M3,2 L9,8 L3,14 Z M8,2 L14,8 L8,14 Z" Fill="{StaticResource Ok}" />
                     </Button>
-                    <Button Style="{StaticResource ToolButton}" Width="88" Click="OnStartInspection" IsEnabled="{Binding CanEdit}"
-                            ToolTip="先检查工程、模型和设备连接，就绪后开始连续检测">
-                        <TextBlock Text="一键启动检测" Foreground="{StaticResource Ok}" FontWeight="SemiBold"/>
-                    </Button>
+                    <Grid Width="88" Height="26" Margin="1,0">
+                        <Button Style="{StaticResource ToolButton}" Width="88" Margin="0" Click="OnStartInspection"
+                                IsEnabled="{Binding CanEdit}" ToolTip="检查通过后开始连续检测">
+                            <TextBlock Text="一键启动检测" Foreground="{StaticResource Ok}" FontWeight="SemiBold"/>
+                        </Button>
+                        <Grid x:Name="InspectionProgressPanel" Background="{StaticResource Panel}"
+                              Visibility="{Binding IsCheckingInspection, Converter={StaticResource ToolBooleanVisibility}}">
+                            <StackPanel Margin="4,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="InspectionProgressLabel" HorizontalAlignment="Center" FontSize="11"
+                                           Foreground="{StaticResource Accent}" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="检测中"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsIndeterminate, ElementName=InspectionProgressBar}" Value="True">
+                                                    <Setter Property="Text" Value="检测中…"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <ProgressBar x:Name="InspectionProgressBar" Height="4" Margin="0,2,0,0" Maximum="1"
+                                             Value="{Binding InspectionProgress, Mode=OneWay, TargetNullValue=0}"
+                                             Background="{StaticResource Border}" Foreground="{StaticResource Accent}"
+                                             BorderThickness="0" AutomationProperties.Name="检测进度">
+                                    <ProgressBar.Style>
+                                        <Style TargetType="ProgressBar">
+                                            <Style.Triggers>
+                                                <Trigger Property="Value" Value="0">
+                                                    <Setter Property="IsIndeterminate" Value="True"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ProgressBar.Style>
+                                </ProgressBar>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
                     <Button Style="{StaticResource ToolButton}" ToolTip="删除所选算子" Click="OnCtxDelete" IsEnabled="{Binding CanEdit}">
                         <Path Data="M3,4 L13,4 M6,2 L10,2 M4,4 L5,14 L11,14 L12,4 M7,6 L7,12 M9,6 L9,12" Stroke="{StaticResource Fail}" StrokeThickness="1.1" />
                     </Button>
@@ -231,6 +269,9 @@
                             <Setter Property="Foreground" Value="{StaticResource TextDim}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsCheckingInspection}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding HasHeartbeatAlarm}" Value="True">

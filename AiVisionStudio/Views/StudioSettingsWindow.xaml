@@ -25,7 +25,7 @@
                 <TextBlock Text="启动与运行" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,16"/>
                 <TextBlock x:Name="StartupOverrideNotice" Visibility="Collapsed" Foreground="{DynamicResource Accent}"
                            TextWrapping="Wrap" Margin="0,0,0,8"
-                           Text="已开启“设置 → 开机自启动”。启动时恢复上次运行的工程和 HMI 并连接设备。关闭开机自启动后，下方的指定工程和自动运行设置才生效。"/>
+                           Text="已开启“开机自启动”或“恢复上次工程”，下方的指定工程和自动运行设置暂不生效。"/>
                 <CheckBox Content="启动时自动加载工程" Style="{StaticResource SettingCheck}"
                           IsChecked="{Binding LoadProjectOnStartup, Mode=TwoWay}"/>
                 <TextBlock Text="工程地址" Style="{StaticResource FieldLabel}"/>

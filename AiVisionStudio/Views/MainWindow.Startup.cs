@@ -53,9 +53,7 @@ public partial class MainWindow
         try
         {
             _startup.SetEnabled(enable);
-            _vm.Status = enable
-                ? "已开启开机自启动。下次启动将恢复上次运行的工程和 HMI，连接设备，等待手动启动检测。"
-                : "已关闭开机自启动。下次启动将使用系统参数中的启动设置。";
+            _vm.Status = enable ? "已开启开机自启动。" : "已关闭开机自启动。";
         }
         catch (Exception ex)
         {
@@ -64,46 +62,62 @@ public partial class MainWindow
         }
     }
 
-    private void RememberRunningProject()
+    private void OnProjectFileReady(string savedFrom)
+    {
+        // 另存为仍是同一份工程，打开其他工程时不能沿用之前的 HMI。
+        if (savedFrom != null && _hmiWindow != null && _hmiProjectPath == savedFrom)
+            _hmiProjectPath = _vm.ProjectPath;
+        RememberSession(savedFrom);
+    }
+
+    private void RememberHmi()
+    {
+        if (_hmiProjectPath == _vm.ProjectPath && !string.IsNullOrWhiteSpace(_hmiWindow?.Document.SourcePath))
+            RememberSession(null);
+    }
+
+    private void RememberSession(string savedFrom)
     {
         try
         {
             var hmi = _hmiProjectPath == _vm.ProjectPath ? _hmiWindow?.Document.SourcePath : null;
-            _startup.RememberRun(_vm.ProjectPath, hmi);
+            _startup.RememberSession(_vm.ProjectPath, hmi, savedFrom);
         }
-        catch (Exception ex) { _vm.ReportStartupError("未能记录上次运行的工程：" + ex.Message); }
+        catch (Exception ex) { _vm.ReportStartupError("未能记录上次工程和 HMI：" + ex.Message); }
     }
 
-    private async Task RestoreLastRunAsync()
+    private async Task RestoreSessionAsync()
     {
         try
         {
-            var last = _startup.ReadLastRun();
+            var last = _startup.ReadSession();
             if (last == null)
             {
-                _vm.Status = "暂无运行记录。请打开并运行一次已保存的工程，下次启动将自动恢复。";
+                _vm.Status = "暂无工程记录。打开或保存工程后，下次启动将自动恢复。";
                 return;
             }
             if (!File.Exists(last.ProjectPath))
-                throw new FileNotFoundException("找不到上次运行的工程：" + last.ProjectPath);
+                throw new FileNotFoundException("找不到上次打开的工程：" + last.ProjectPath);
             _vm.OpenProject(last.ProjectPath);
-            string warning = null;
-            try
-            {
-                var hmi = string.IsNullOrWhiteSpace(last.HmiPath)
-                    ? HmiDocumentService.FindForProject(last.ProjectPath) : last.HmiPath;
-                if (hmi == null || !File.Exists(hmi))
-                    warning = "未找到对应的 HMI：" + (hmi ?? Path.ChangeExtension(last.ProjectPath, ".aivh"));
-                else
-                {
-                    OpenHmi(hmi);
-                    if (_hmiWindow == null) warning = _vm.Status;
-                }
-            }
-            catch (Exception ex) { warning = "HMI 未恢复：" + ex.Message; }
-            await _vm.ConnectStartupDevicesAsync();
-            if (warning != null) _vm.ReportStartupError(warning + "；" + _vm.Status);
+            var warning = RestoreLastHmi.IsChecked ? RestoreHmi(last) : null;
+            if (StartWithWindows.IsChecked) await _vm.ConnectStartupDevicesAsync();
+            if (warning != null)
+                _vm.ReportStartupError(_vm.Status == warning ? warning : warning + "；" + _vm.Status);
         }
         catch (Exception ex) { _vm.ReportStartupError("启动恢复未完成：" + ex.Message); }
+    }
+
+    private string RestoreHmi(LastSession last)
+    {
+        try
+        {
+            var hmi = string.IsNullOrWhiteSpace(last.HmiPath)
+                ? HmiDocumentService.FindForProject(last.ProjectPath) : last.HmiPath;
+            if (!File.Exists(hmi))
+                return "未找到对应的 HMI：" + (hmi ?? Path.ChangeExtension(last.ProjectPath, ".aivh"));
+            OpenHmi(hmi);
+            return _hmiWindow == null ? _vm.Status : null;
+        }
+        catch (Exception ex) { return "HMI 未恢复：" + ex.Message; }
     }
 }
