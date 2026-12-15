@@ -125,7 +125,7 @@
                 <MenuItem Header="配方管理…" Click="OnManageRecipes" />
                 <Separator/>
                 <MenuItem Header="运行" Command="{Binding RunCommand}" InputGestureText="F5" />
-                <MenuItem Header="一键启动检测" Click="OnStartInspection" IsEnabled="{Binding CanEdit}"/>
+                <MenuItem Header="一键启动自检" Click="OnStartInspection" IsEnabled="{Binding CanEdit}"/>
                 <MenuItem Header="单步" Command="{Binding StepCommand}" InputGestureText="F10" />
             </MenuItem>
             <MenuItem Header="调试(_D)">
@@ -193,7 +193,7 @@
                     <Grid Width="88" Height="26" Margin="1,0">
                         <Button Style="{StaticResource ToolButton}" Width="88" Margin="0" Click="OnStartInspection"
                                 IsEnabled="{Binding CanEdit}" ToolTip="检查通过后开始连续检测">
-                            <TextBlock Text="一键启动检测" Foreground="{StaticResource Ok}" FontWeight="SemiBold"/>
+                            <TextBlock Text="一键启动自检" Foreground="{StaticResource Ok}" FontWeight="SemiBold"/>
                         </Button>
                         <Grid x:Name="InspectionProgressPanel" Background="{StaticResource Panel}"
                               Visibility="{Binding IsCheckingInspection, Converter={StaticResource ToolBooleanVisibility}}">

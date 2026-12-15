@@ -76,7 +76,7 @@ public partial class MainWindow
 
     private bool _inspectionWarningOpen;
     internal Action<Window, string> ShowInspectionWarning { get; set; } = (owner, error) =>
-        MessageBox.Show(owner, error, "一键启动检测", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(owner, error, "一键启动自检", MessageBoxButton.OK, MessageBoxImage.Warning);
 
     private async void OnStartInspection(object sender, RoutedEventArgs e)
     {
