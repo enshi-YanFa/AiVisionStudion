@@ -1,0 +1,79 @@
+project_version: 2
+layout:
+  - {IM: 0, title: 检测记录, zIndex: 1, left: 0, top: 0, width: 100, height: 100}
+programs:
+  default: main
+  es_devices: '[]'
+  recipe: []
+  variables:
+    - {creator: Custom, name: 模拟2D结果, type: string, default: 划痕, description: 生产时可直接绑定缺陷列表 Defects 或结果文本}
+    - {creator: Custom, name: 模拟2D判定, type: string, default: NG, description: 生产时绑定本件的 2D 判定 State}
+    - {creator: Custom, name: 模拟高度差, type: float, default: 0.083, description: 本示例使用毫米}
+  define:
+    main:
+      resultView: 0
+      resultFields:
+        - {operation: 6f22483a-ffe0-4c33-b763-3f2cdfc49003, output: Saved File, label: CSV 文件}
+      operations:
+        order:
+          - 6f22483a-ffe0-4c33-b763-3f2cdfc49001
+          - 6f22483a-ffe0-4c33-b763-3f2cdfc49002
+          - 6f22483a-ffe0-4c33-b763-3f2cdfc49003
+        define:
+          6f22483a-ffe0-4c33-b763-3f2cdfc49001:
+            driver: LiteralText
+            name: 模拟运控条码
+            version: 1
+            enabled: true
+            comment: 演示用。联机时将最后一步的条码改绑本件运控返回的字符串。
+            parameters:
+              value: {Text: '0001234567890123456789'}
+              bind: {}
+          6f22483a-ffe0-4c33-b763-3f2cdfc49002:
+            driver: Value Check
+            name: 模拟 3D 高度差判定
+            version: 1
+            enabled: true
+            comment: 上下限仅用于演示。生产时请绑定现场测量值与实际判定。
+            parameters:
+              value:
+                _input_list: [condition0]
+                Relationship of Conditions: And
+                Invert: false
+                condition0: {Enable: true, Mode: Inclusive, Lower Limit: -0.1, Upper Limit: 0.1, Reference: 0, Invert: false}
+              bind:
+                condition0:
+                  Value: {_global: true, _variable: 模拟高度差}
+          6f22483a-ffe0-4c33-b763-3f2cdfc49003:
+            driver: Write CSV
+            name: 写CSV · 条码和检测结果
+            version: 1
+            enabled: true
+            comment: 每按一次 F5 追加一行，时间自动生成。生产时放在同一件产品的 2D 和 3D 都完成的位置，OK 和 NG 都要执行。
+            parameters:
+              value:
+                _input_list: [条码, 2D结果, 2DOK/NG, 3D结果, 3DOK/NG]
+                条码: {Value: ''}
+                2D结果: {Value: ''}
+                2DOK/NG: {Value: ''}
+                3D结果: {Value: ''}
+                3DOK/NG: {Value: ''}
+                First Column: Barcode
+                TimeStamp Format: '%Y/%m/%d %H:%M:%S.%i'
+                Decimal Places: 3
+                Bool Escape: {'true': OK, 'false': NG}
+                Method: Continuous
+                Directory: ./检测记录
+                Prefix: 检测结果
+                Stamp: '%Y-%m-%d'
+              bind:
+                条码:
+                  Value: {_binded: true, _target: {_uuid: 6f22483a-ffe0-4c33-b763-3f2cdfc49001, _variable: [{_name: Text}]}}
+                2D结果:
+                  Value: {_global: true, _variable: 模拟2D结果}
+                2DOK/NG:
+                  Value: {_global: true, _variable: 模拟2D判定}
+                3D结果:
+                  Value: {_global: true, _variable: 模拟高度差}
+                3DOK/NG:
+                  Value: {_binded: true, _target: {_uuid: 6f22483a-ffe0-4c33-b763-3f2cdfc49002, _variable: [{_name: Result}]}}

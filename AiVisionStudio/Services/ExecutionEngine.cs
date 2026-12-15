@@ -148,7 +148,6 @@ public static partial class OperatorRegistry
         Register(new Angle3DOp());
         Register(new ValueSettingOp());
         Register(new Blob3DOp());
-        Register(new WriteCsvOp());
         Register(new StringConcatOp());
         Register(new LiteralTextOp());
         Register(new CreateRoiArrayOp());

@@ -171785,7 +171785,6 @@
       {
         "field": "basic",
         "type": "enum",
-        "translate": false,
         "items": [
           "Signed",
           "Unsigned",
@@ -171800,7 +171799,8 @@
           "Double AB CD EF GH",
           "Double GH EF CD AB",
           "Double BA DC FE HG",
-          "Double HG FE DC BA"
+          "Double HG FE DC BA",
+          "String"
         ],
         "name": "Format",
         "default": "Signed"
@@ -171811,9 +171811,35 @@
         "min": 1,
         "name": "Number",
         "default": 1
+      },
+      {
+        "field": "basic",
+        "type": "enum",
+        "name": "String Encoding",
+        "items": ["UTF-8", "ASCII", "GBK"],
+        "default": "UTF-8",
+        "depends": { "Format": "String" }
+      },
+      {
+        "field": "basic",
+        "type": "enum",
+        "name": "Byte Order",
+        "items": ["AB", "BA"],
+        "default": "AB",
+        "depends": { "Format": "String" }
+      },
+      {
+        "field": "basic",
+        "type": "int",
+        "name": "Expected Bytes",
+        "min": 0,
+        "max": 250,
+        "default": 0,
+        "depends": { "Format": "String" }
       }
     ],
     "outputs": [
+      { "name": "Text", "display_name": "条码文本", "type": "string" },
       { "name": "Values", "type": "array" },
       { "name": "Value", "type": "array" },
       { "name": "Data", "type": "array" }
@@ -171824,7 +171850,10 @@
       "Address": 0,
       "Type": "Holding Register",
       "Format": "Signed",
-      "Number": 1
+      "Number": 1,
+      "String Encoding": "UTF-8",
+      "Byte Order": "AB",
+      "Expected Bytes": 0
     },
     "parameter_bind": {
       "Slave Address": {
@@ -204488,33 +204517,33 @@
             "support_array": true
           }
         },
-        "value": null,
+        "value": { "Value": "" },
         "bind": [
           "Value"
         ],
         "name": "_input_list",
-        "default": [
-          "column0"
-        ]
+        "default": ["条码", "2D结果", "2DOK/NG", "3D结果", "3DOK/NG"]
       },
       {
         "field": "basic",
         "type": "enum",
         "items": [
           "None",
-          "TimeStamp"
+          "TimeStamp",
+          "TimeStampLast",
+          "Barcode"
         ],
         "name": "First Column",
-        "default": "TimeStamp"
+        "default": "Barcode"
       },
       {
         "depends": {
-          "First Column": "TimeStamp"
+          "First Column": ["TimeStamp", "TimeStampLast", "Barcode"]
         },
         "field": "basic",
         "type": "string",
         "name": "TimeStamp Format",
-        "default": "%Y_%m_%d %H:%M:%S.%i"
+        "default": "%Y/%m/%d %H:%M:%S.%i"
       },
       {
         "field": "basic",
@@ -204549,7 +204578,7 @@
           "Continuous"
         ],
         "name": "Method",
-        "default": "Fixed"
+        "default": "Continuous"
       },
       {
         "depends": {
@@ -204575,7 +204604,7 @@
         "field": "basic",
         "type": "opendirectory",
         "name": "Directory",
-        "default": ""
+        "default": "./检测记录"
       },
       {
         "depends": {
@@ -204584,7 +204613,7 @@
         "field": "basic",
         "type": "string",
         "name": "Prefix",
-        "default": "Data"
+        "default": "检测结果"
       },
       {
         "depends": {
@@ -204593,7 +204622,7 @@
         "field": "basic",
         "type": "string",
         "name": "Stamp",
-        "default": "%Y_%m_%d"
+        "default": "%Y-%m-%d"
       },
       {
         "depends": {
@@ -204645,24 +204674,32 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Saved File", "display_name": "实际写入的 CSV 文件", "type": "string" },
+      { "name": "Result", "display_name": "写入成功", "type": "bool" },
+      { "name": "Warning", "display_name": "使用备用文件", "type": "bool" },
+      { "name": "Message", "display_name": "消息", "type": "string" },
+      { "name": "Time", "display_name": "耗时", "type": "float" }
+    ],
     "parameter_values": {
-      "_input_list": [
-        "column0"
-      ],
-      "column0": null,
-      "First Column": "TimeStamp",
-      "TimeStamp Format": "%Y_%m_%d %H:%M:%S.%i",
+      "_input_list": ["条码", "2D结果", "2DOK/NG", "3D结果", "3DOK/NG"],
+      "条码": { "Value": "" },
+      "2D结果": { "Value": "" },
+      "2DOK/NG": { "Value": "" },
+      "3D结果": { "Value": "" },
+      "3DOK/NG": { "Value": "" },
+      "First Column": "Barcode",
+      "TimeStamp Format": "%Y/%m/%d %H:%M:%S.%i",
       "Decimal Places": 3,
       "Bool Escape": {
         "true": "OK",
         "false": "NG"
       },
-      "Method": "Fixed",
+      "Method": "Continuous",
       "File": "",
-      "Directory": "",
-      "Prefix": "Data",
-      "Stamp": "%Y_%m_%d",
+      "Directory": "./检测记录",
+      "Prefix": "检测结果",
+      "Stamp": "%Y-%m-%d",
       "Auto Organize": {
         "Enable": false,
         "Method": "By Date",
@@ -204680,11 +204717,11 @@
       "Prefix": {
         "_binded": false
       },
-      "column0": {
-        "Value": {
-          "_binded": false
-        }
-      },
+      "条码": { "Value": { "_binded": false } },
+      "2D结果": { "Value": { "_binded": false } },
+      "2DOK/NG": { "Value": { "_binded": false } },
+      "3D结果": { "Value": { "_binded": false } },
+      "3DOK/NG": { "Value": { "_binded": false } },
       "TimeStamp Format": {
         "_binded": false
       },
