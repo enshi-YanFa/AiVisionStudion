@@ -82,8 +82,9 @@ public partial class MainViewModel
             if (UseNativeKernel && (cameras.Length > 0 || timeFromSignal))
                 throw new InvalidOperationException("筛选机取图和回传时限需要使用自有源码内核");
             if (checkDevices && !await PrepareInspectionDevicesAsync(devices, cancellation.Token)) return Status;
+            cameras = cameras.Where(AvailableForInspection).ToArray();
             foreach (var camera in cameras)
-                await PrepareSoftwareCameraAsync(camera, cancellation.Token);
+                await PrepareCycleCameraAsync(camera, checkDevices, cancellation.Token);
             if (signalDevice != null)
             {
                 if (ConfirmCaptureResume == null) throw new InvalidOperationException("本机确认窗口未就绪");
@@ -92,21 +93,20 @@ public partial class MainViewModel
             else DeviceRuntime.BeginStandaloneCaptureSeries();
             var inspectionCameras = !UseNativeKernel && !IsExecutionPaused && signalDevice == null &&
                 InspectionCycle.IsTrigger(Operations.FirstOrDefault())
-                ? InspectionCameras(devices).ToArray() : Array.Empty<DeviceProfile>();
+                ? InspectionCameras(devices).Where(AvailableForInspection).ToArray() : Array.Empty<DeviceProfile>();
             bool needPrepare = false;
             if (inspectionCameras.Length > 0)
             {
                 new InspectionCycle().ValidateLayout(devices, Operations);
-                await PrepareInspectionCamerasAsync(inspectionCameras, cancellation.Token);
+                await PrepareInspectionCamerasAsync(inspectionCameras, cancellation.Token, checkDevices);
             }
-            StartConfiguredHeartbeats(devices, signalDevice);
             if (!UseNativeKernel && !IsExecutionPaused && cameras.Length == 0)
             {
                 try
                 {
-                    foreach (var camera in InitialSoftwareCameras(devices))
+                    foreach (var camera in InitialSoftwareCameras(devices).Where(AvailableForInspection))
                         if (signalDevice != null || camera.TimesCaptureRequest)
-                            await PrepareSoftwareCameraAsync(camera, cancellation.Token);
+                            await PrepareCycleCameraAsync(camera, checkDevices, cancellation.Token);
                 }
                 catch (Exception error) when (!checkDevices && !cancellation.IsCancellationRequested)
                 {
@@ -119,10 +119,20 @@ public partial class MainViewModel
             {
                 // 准备相机取流也需要时间，进入循环前再确认已有连接。
                 if (!UseNativeKernel && !CheckInspectionConnections(devices, DeviceRuntime)) return Status;
+                if (HasInspectionWarning)
+                {
+                    if (!UseNativeKernel)
+                        DeviceRuntime.FinishInspectionCheck(devices.Where(d => _inspectionOffline.ContainsKey(d.Id)).ToArray(), started: false);
+                    devices = devices.Where(AvailableForInspection).ToArray();
+                    cameras = cameras.Where(AvailableForInspection).ToArray();
+                    inspectionCameras = inspectionCameras.Where(AvailableForInspection).ToArray();
+                    Log(InspectionWarning + "。继续运行可用设备，依赖离线设备的步骤不会生成有效结果。", true);
+                }
                 if (!UseNativeKernel) DeviceRuntime.FinishInspectionCheck(devices, started: true);
                 InspectionProgress = 1;
                 SetCycleState(cancellation);
             }
+            StartConfiguredHeartbeats(devices, signalDevice);
             HasRunCurrentProject = true;
             while (!cancellation.IsCancellationRequested)
             {
@@ -209,6 +219,7 @@ public partial class MainViewModel
                     await OnUiAsync(() =>
                     {
                         SetCycleState(null);
+                        ClearInspectionWarning();
                         if (_disposeRequested) DisposeIdleResources();
                     });
                 }
@@ -227,32 +238,38 @@ public partial class MainViewModel
         foreach (var program in paths)
         {
             var op = program.Operations.FirstOrDefault(o => o.Enabled);
-            if (op?.Driver != "ES Device Acquire" || op.Breakpoint) continue;
+            if (op?.Driver is not ("ES Device Acquire" or SerialLightOp.DriverName) || op.Breakpoint) continue;
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
             if (p.Bindings.Count != 0 || p.Globals.Count != 0) continue;
-            var camera = DeviceAcquireOp.CaptureProfile(devices, p);
+            var camera = CaptureInputs(op, devices, p).SingleOrDefault();
+            if (camera == null) continue;
             if (camera.Enabled && camera.TriggerMode == "软触发" && !camera.SorterSoftTrigger &&
                 camera.Protocol is "海康 MVS" or "深视3D" && seen.Add(camera.Id))
                 yield return camera;
         }
     }
 
-    private async Task PrepareInspectionCamerasAsync(DeviceProfile[] cameras, CancellationToken token)
+    private async Task PrepareCycleCameraAsync(DeviceProfile camera, bool checking, CancellationToken token)
     {
-        var directory = string.IsNullOrEmpty(ProjectPath) ? AppContext.BaseDirectory : Path.GetDirectoryName(ProjectPath)!;
-        Status = "正在准备软触发相机";
-        await Task.WhenAll(cameras.Select(async camera =>
+        try
         {
-            if (camera.Protocol != "深视3D") await PrepareSoftwareCameraAsync(camera, token);
-            else
-            {
-                try { await DeviceRuntime.PrepareSsznAsync(camera, directory, token); }
-                catch (Exception ex) when (!token.IsCancellationRequested)
-                { throw new IOException(camera.Name + "：" + ex.Message, ex); }
-            }
-        }));
+            if (camera.Protocol == "深视3D")
+                await DeviceRuntime.PrepareSsznAsync(camera, ProjectDirectory, token);
+            else await PrepareSoftwareCameraAsync(camera, token);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            if (!checking) throw new IOException(camera.Name + "：" + error.Message, error);
+            MarkInspectionOffline(camera, error);
+        }
+    }
+
+    private async Task PrepareInspectionCamerasAsync(DeviceProfile[] cameras, CancellationToken token, bool checking = false)
+    {
+        Status = "正在准备软触发相机";
+        await Task.WhenAll(cameras.Select(camera => PrepareCycleCameraAsync(camera, checking, token)));
         token.ThrowIfCancellationRequested();
-        Log("相机准备完成，等待检测触发");
+        if (cameras.Any(AvailableForInspection)) Log("相机准备完成，等待检测触发");
     }
 
     private async Task PrepareSoftwareCameraAsync(DeviceProfile camera, CancellationToken token)
@@ -276,7 +293,7 @@ public partial class MainViewModel
         var cameras = new Dictionary<string, DeviceProfile>(StringComparer.Ordinal);
         foreach (var op in failed)
         {
-            if (op.Driver is "ES Device Acquire" or "Capture" &&
+            if (op.Driver is "ES Device Acquire" or "Capture" or SerialLightOp.DriverName &&
                 op.ErrorMessage?.StartsWith(nameof(TimeoutException) + ":", StringComparison.Ordinal) == true)
             {
                 var parameters = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
@@ -303,6 +320,7 @@ public partial class MainViewModel
         => op.Driver switch
         {
             "ES Device Acquire" => [DeviceAcquireOp.CaptureProfile(devices, p)],
+            SerialLightOp.DriverName when p.Str("Light Mode") == SerialLightOp.Linked => [SerialLightOp.Camera(devices, p)],
             "Capture" => NativeCaptureOp.CaptureProfiles(devices, p),
             _ => []
         };

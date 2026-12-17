@@ -1,0 +1,56 @@
+<Window x:Class="EnshiVision.Account.IssuerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ES-Vision-Studio · 签发与恢复" Width="630" SizeToContent="Height"
+        ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="#F1F5F9"
+        FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#162E46">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="15,8"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#B6C8D6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  </Window.Resources>
+  <StackPanel Margin="24">
+    <DockPanel Margin="0,0,0,16">
+      <TextBlock DockPanel.Dock="Right" Text="ES-Vision-Studio  1.1.1" VerticalAlignment="Center" Foreground="#4A627B"/>
+      <TextBlock FontSize="22" FontWeight="SemiBold" Text="签发与恢复"/>
+    </DockPanel>
+    <TextBlock x:Name="Account" Margin="0,0,0,10" Foreground="#15576B"/>
+    <StackPanel x:Name="Enrollment">
+      <TextBlock x:Name="Hint" Text="将以下绑定请求交给授权管理员。收到本机专用的绑定文件后，请将其放到程序旁边。" Margin="0,0,0,10"/>
+      <TextBox x:Name="Request" FontFamily="Consolas" FontSize="21" IsReadOnly="True" Padding="8" HorizontalContentAlignment="Center"/>
+      <DockPanel Margin="0,12,0,0">
+        <Button x:Name="Back" DockPanel.Dock="Left" Click="ReturnToIssue" Content="返回签发" Visibility="Collapsed"/>
+        <Button x:Name="Bind" Click="Enroll" Content="绑定当前 Windows 账户" HorizontalAlignment="Right"/>
+      </DockPanel>
+      <StackPanel x:Name="Recovery" Margin="0,10,0,0">
+        <TextBlock Text="已有备份时，将签发私钥.p8放在程序旁，输入原版备份口令即可恢复。"/>
+        <PasswordBox x:Name="Pass" Margin="0,8" Padding="6" MaxLength="256"/>
+        <Button Click="Restore" Content="从私钥与口令恢复" HorizontalAlignment="Right"/>
+      </StackPanel>
+    </StackPanel>
+    <Border x:Name="Form" Visibility="Collapsed" Background="White" CornerRadius="8" Padding="20">
+      <StackPanel>
+        <TextBlock FontWeight="SemiBold" Text="客户机器码"/>
+        <TextBox x:Name="Code" Padding="8" Margin="0,7,0,4" FontFamily="Consolas" FontSize="17" MaxLength="128"/>
+        <TextBlock Text="粘贴客户软件提供的 32 位机器码，保留横线也可以。" Foreground="#53687E" FontSize="13"/>
+        <TextBlock FontWeight="SemiBold" Text="授权有效期" Margin="0,20,0,8"/>
+        <WrapPanel VerticalAlignment="Center">
+          <RadioButton x:Name="Forever" Content="永久" IsChecked="True" Margin="0,5,22,0"/>
+          <RadioButton x:Name="Limited" Content="截至指定日期" Margin="0,5,12,0"/>
+          <DatePicker x:Name="Until" Width="160" IsEnabled="{Binding IsChecked, ElementName=Limited}"/>
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+    <TextBlock x:Name="Status" Margin="2,15" MinHeight="44" Foreground="#125C64"/>
+    <DockPanel x:Name="Actions" Visibility="Collapsed">
+      <Button x:Name="Backup" DockPanel.Dock="Left" Content="查看备份口令" Click="ShowBackup" Margin="0,0,10,0"/>
+      <Button DockPanel.Dock="Left" Content="校验已有授权…" Click="CheckFile"/>
+      <Button Content="签发授权文件…" Click="Issue" IsDefault="True" HorizontalAlignment="Right" Background="#D0F1EB" BorderBrush="#75BFB3" FontWeight="SemiBold"/>
+    </DockPanel>
+  </StackPanel>
+</Window>
+

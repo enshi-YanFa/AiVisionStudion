@@ -61,7 +61,12 @@ public partial class ScriptToolEditor : UserControl
     }
     private void OnCodeScroll(object sender, ScrollChangedEventArgs e)
     {
-        LineScroller?.ScrollToVerticalOffset(e.VerticalOffset);
+        // 行号和代码使用相同的可视高度，否则横向滚动条出现后行号会提前滚到底。
+        if (LineScroller != null)
+        {
+            LineScroller.Height = e.ViewportHeight;
+            LineScroller.ScrollToVerticalOffset(e.VerticalOffset);
+        }
         if (CompletionPopup?.IsOpen == true && (e.VerticalChange != 0 || e.HorizontalChange != 0)) DismissCompletion();
     }
     private void OnInputBinding(object sender, RoutedEventArgs e)

@@ -21,6 +21,7 @@ public static partial class OperatorRegistry
         Register(new DeviceAcquireOp());
         Register(new NativeCaptureOp());
         Register(new DeviceExchangeOp());
+        Register(new SerialLightOp());
         Register(new SsznParameterOp());
         Register(new SaveImageOp());
         Register(new SaveRenderImage2DOp());

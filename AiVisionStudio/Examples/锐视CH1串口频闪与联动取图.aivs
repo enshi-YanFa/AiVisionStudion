@@ -1,0 +1,107 @@
+project_version: 2
+created: '2026-12-17'
+created_version: v4.5.1
+layout:
+  - {IM: 0, title: CH1 频闪与取图, zIndex: 9, width: 100, height: 100, left: 0, top: 0}
+programs:
+  default: 01 定时试闪
+  variables: []
+  recipe: []
+  es_devices: >-
+    [
+      {
+        "Id":"f8fa34a24d0b44b5a2ef343a8bb4c201","Name":"锐视 PM-D-24W120-4T","Category":"通信","Protocol":"串口","Enabled":true,
+        "ComPort":"COM3","BaudRate":19200,"DataBits":8,"Parity":"n","StopBits":1,"Terminator":"","TimeoutMs":500,"HeartbeatEnabled":false,
+        "Light":{
+          "Channels":"A,B,C,D","UsePulse":true,
+          "Brightness":{"Query":"S{ch}#","Reply":"{lo}{v}","Write":"S{ch}{v}#","Ack":"{ch}","Digits":4,"Minimum":0,"Maximum":255},
+          "Pulse":{"Query":"SP{ch}#","Reply":"p{lo}{v}","Write":"SP{ch}{v}#","Ack":"P{ch}","Digits":4,"Minimum":1,"Maximum":999}
+        }
+      },
+      {
+        "Id":"767cc274323b42e2981507a6cce9e401","Name":"海康 MV-CS200-10GM","Category":"相机","Protocol":"海康 MVS","Enabled":true,
+        "SerialNumber":"DB0686634","TriggerMode":"软触发","TriggerSelector":"FrameBurstStart","ExposureUs":0,
+        "TimeoutMs":3000,"ImageSlot":0,"Strobe":{"Mode":"保持相机设置"}
+      }
+    ]
+  define:
+    01 定时试闪:
+      resultView: 0
+      resultFields:
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed11, output: OffConfirmed, label: 亮度回读, trueText: 已归零, falseText: 未确认}
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed11, output: Brightness, label: 设定亮度}
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed11, output: HoldMs, label: 软件保持时间, digits: 1, unit: ms}
+      operations:
+        order: [27ccb190-cedd-4f23-9896-67915375ed11, 27ccb190-cedd-4f23-9896-67915375ed12]
+        define:
+          27ccb190-cedd-4f23-9896-67915375ed11:
+            driver: ES Serial Light
+            version: 1
+            enabled: true
+            name: CH1 定时亮灯并核验关灯
+            comment: 首次试闪前用程序 03 把 CH1 亮度归零，确认面板为 BRT、H=1。F5 试闪一次。双击本步可修改通道、亮度和亮灯时长。按串口应答计时，不代表实测发光时长。
+            parameters:
+              value: {Device: f8fa34a24d0b44b5a2ef343a8bb4c201, Light Mode: 定时亮灯, Channel: 1, Brightness: 30, DurationMs: 100, Camera: 767cc274323b42e2981507a6cce9e401, SettleMs: 10, IM Out: 0}
+              bind: {}
+          27ccb190-cedd-4f23-9896-67915375ed12:
+            driver: Delay
+            version: 1
+            enabled: true
+            name: 关灯后等待下一次试闪
+            comment: 连续运行时每轮额外等待 900 毫秒，实际周期还包括通信和程序调度时间。
+            parameters:
+              value: {Time: 900}
+              bind: {}
+    02 联动取图:
+      resultView: 0
+      resultFields:
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed21, output: OffConfirmed, label: 亮度回读, trueText: 已归零, falseText: 未确认}
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed21, output: Brightness, label: 设定亮度}
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed21, output: HoldMs, label: 软件保持时间, digits: 1, unit: ms}
+      operations:
+        order: [27ccb190-cedd-4f23-9896-67915375ed21, 27ccb190-cedd-4f23-9896-67915375ed22]
+        define:
+          27ccb190-cedd-4f23-9896-67915375ed21:
+            driver: ES Serial Light
+            version: 1
+            enabled: true
+            name: CH1 亮灯、软触发取图、关灯回读
+            comment: 选用 DB0686634。先确认相机 FrameBurstStart 的每次触发帧数为 1。收到开灯应答后等待 10 毫秒，再取图至 IM0。取图结束时关灯，等待时间不是亮灯总时长。曝光沿用相机设置。
+            parameters:
+              value: {Device: f8fa34a24d0b44b5a2ef343a8bb4c201, Light Mode: 联动取图, Channel: 1, Brightness: 30, DurationMs: 100, Camera: 767cc274323b42e2981507a6cce9e401, SettleMs: 10, IM Out: 0}
+              bind: {}
+          27ccb190-cedd-4f23-9896-67915375ed22:
+            driver: Delay
+            version: 1
+            enabled: true
+            name: 关灯后等待下一次拍照
+            comment: 连续运行时给每张图像留出查看时间，双击调整间隔。
+            parameters:
+              value: {Time: 900}
+              bind: {}
+    03 关灯回读:
+      resultView: 0
+      resultFields:
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed31, output: Response, label: 写入应答（应为 A）}
+        - {operation: 27ccb190-cedd-4f23-9896-67915375ed32, output: Response, label: 亮度回读（应为 a0000）}
+      operations:
+        order: [27ccb190-cedd-4f23-9896-67915375ed31, 27ccb190-cedd-4f23-9896-67915375ed32]
+        define:
+          27ccb190-cedd-4f23-9896-67915375ed31:
+            driver: ES Device Exchange
+            version: 1
+            enabled: true
+            name: CH1 亮度写零
+            comment: 只修改锐视控制器的第一通道亮度。请先核对 COM3 对应本控制器。不要在本程序使用连续运行。
+            parameters:
+              value: {Device: f8fa34a24d0b44b5a2ef343a8bb4c201, Action: Send / Receive, Request: 'SA0000#', Value: 0}
+              bind: {}
+          27ccb190-cedd-4f23-9896-67915375ed32:
+            driver: ES Device Exchange
+            version: 1
+            enabled: true
+            name: 读取 CH1 亮度，确认返回 a0000
+            comment: 请核对回读文字，只有 a0000 表示 CH1 亮度已归零。若返回其他值，先停止并检查现场。回读不能代替观察灯是否熄灭。
+            parameters:
+              value: {Device: f8fa34a24d0b44b5a2ef343a8bb4c201, Action: Send / Receive, Request: 'SA#', Value: 0}
+              bind: {}

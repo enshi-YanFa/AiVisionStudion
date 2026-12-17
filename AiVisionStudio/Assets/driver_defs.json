@@ -205585,6 +205585,36 @@
     "source": { "kind": "local-source", "implementation": "Algorithm/Impl/SsznParameterOp.cs" }
   },
   {
+    "driver": "ES Serial Light",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [
+      { "field": "input", "type": "string", "name": "Device", "display_name": "串口光源", "default": "" },
+      { "field": "input", "type": "enum", "name": "Light Mode", "display_name": "触发方式", "items": ["定时亮灯", "联动取图"], "translate": false, "default": "定时亮灯" },
+      { "field": "input", "type": "string", "name": "Camera", "display_name": "联动相机", "depends": { "Light Mode": "联动取图" }, "default": "" },
+      { "field": "basic", "type": "int", "name": "Channel", "display_name": "通道序号（从 1 开始）", "min": 1, "default": 1 },
+      { "field": "basic", "type": "int", "name": "Brightness", "display_name": "点亮亮度", "min": 1, "default": 80 },
+      { "field": "basic", "type": "int", "name": "DurationMs", "display_name": "亮灯时长 (ms)", "min": 1, "max": 65535, "depends": { "Light Mode": "定时亮灯" }, "default": 100 },
+      { "field": "basic", "type": "int", "name": "SettleMs", "display_name": "取图前等待 (ms)", "min": 0, "max": 65535, "depends": { "Light Mode": "联动取图" }, "default": 0 },
+      { "field": "basic", "type": "im", "name": "IM Out", "display_name": "输出图像槽位", "min": 0, "max": 31, "depends": { "Light Mode": "联动取图" }, "default": 0 }
+    ],
+    "outputs": [
+      { "type": "string", "name": "Light", "display_name": "串口光源" },
+      { "type": "int", "name": "Channel", "display_name": "通道序号" },
+      { "type": "int", "name": "Brightness", "display_name": "点亮亮度" },
+      { "type": "double", "name": "HoldMs", "display_name": "开灯应答至发出关灯指令 (ms)" },
+      { "type": "bool", "name": "OffConfirmed", "display_name": "亮度已归零" },
+      { "type": "string", "name": "Device", "display_name": "联动相机" },
+      { "type": "int", "name": "Width" },
+      { "type": "int", "name": "Height" },
+      { "type": "im", "name": "IM Out" }
+    ],
+    "parameter_values": { "Device": "", "Light Mode": "定时亮灯", "Channel": 1, "Brightness": 80, "DurationMs": 100, "Camera": "", "SettleMs": 0, "IM Out": 0 },
+    "parameter_bind": {},
+    "source": { "kind": "local-source", "implementation": "Algorithm/Impl/SerialLightOp.cs" }
+  },
+  {
     "driver": "ES Device Exchange",
     "version": 1,
     "group": "ES|Device",

@@ -392,10 +392,15 @@ public static partial class HikMvsService
                     var warning = ConfigureCamera(_device, profile);
                     if (warning != null)
                         return new DeviceFrame { FailureMessage = warning };
+                    _settings = profile;
                     if (token.IsCancellationRequested) return DeviceFrame.Canceled();
                     _reuseStream = hardware || (profile.TriggerMode == "软触发" && SingleFrameTrigger(_device, profile.TriggerSelector));
                     _manualHardwareCanRestart = hardware && (batch.ManualRun || batch.ExplicitConnection) && SingleFrameTrigger(_device, profile.TriggerSelector);
-                    _settings = profile;
+                }
+                else if (request == CameraRequest.Connect && profile.Strobe.Mode != HikStrobeSettings.Keep)
+                {
+                    // 再次点击连接核验时读取现有节点，正常复用取流不增加逐帧 SDK 调用。
+                    VerifyStrobe(_device.Parameters, profile);
                 }
                 if (token.IsCancellationRequested) return DeviceFrame.Canceled();
                 if (request == CameraRequest.Connect)
@@ -521,7 +526,8 @@ public static partial class HikMvsService
         private bool SameTriggerSettings(DeviceProfile profile) => _settings != null
             && _settings.TriggerMode == profile.TriggerMode && _settings.TriggerSelector == profile.TriggerSelector
             && _settings.TriggerSource == profile.TriggerSource && _settings.TriggerActivation == profile.TriggerActivation
-            && _settings.ExposureUs == profile.ExposureUs && _settings.Gain == profile.Gain;
+            && _settings.ExposureUs == profile.ExposureUs && _settings.Gain == profile.Gain
+            && _settings.Strobe == profile.Strobe;
 
         private static bool SingleFrameTrigger(IDevice device, string selector)
         {
@@ -553,7 +559,7 @@ public static partial class HikMvsService
 
         private void Close()
         {
-            ReleaseDevice(_device, _opened, _grabbing);
+            ReleaseDevice(_device, _opened, _grabbing, _settings?.Strobe);
             _device = null;
             _settings = null;
             _opened = _grabbing = _reuseStream = _manualHardwareCanRestart = _clearOnRestart = _reopenBeforeFrame = false;
@@ -592,6 +598,7 @@ public static partial class HikMvsService
     /// <summary>在开始取流前设置真实 GenICam 节点；不以默认值代替相机不支持的选择。</summary>
     private static string ConfigureCamera(IDevice device, DeviceProfile profile)
     {
+        profile.Strobe.Validate(profile);
         if (device is IGigEDevice gige &&
             gige.GetOptimalPacketSize(out var packetSize) == MvError.MV_OK && packetSize > 0)
             Check(device.Parameters.SetIntValue("GevSCPSPacketSize", packetSize), "设置 GigE 包大小");
@@ -633,6 +640,7 @@ public static partial class HikMvsService
             DisableAutoIfActive(device, "GainAuto");
             Check(device.Parameters.SetFloatValue("Gain", (float)gain), "设置增益");
         }
+        ConfigureStrobe(device.Parameters, profile);
         return null;
     }
 
@@ -731,7 +739,7 @@ public static partial class HikMvsService
     }
 
     /// <summary>即使某一步清理失败也继续关闭其他资源；清理诊断不会覆盖原始采集异常或正常停止。</summary>
-    private static void ReleaseDevice(IDevice device, bool opened, bool grabbing)
+    private static void ReleaseDevice(IDevice device, bool opened, bool grabbing, HikStrobeSettings strobe = null)
     {
         if (device == null)
             return;
@@ -742,6 +750,8 @@ public static partial class HikMvsService
         }
         if (grabbing)
             Cleanup(() => Check(device.StreamGrabber.StopGrabbing(), "停止取流"));
+        if (opened && strobe?.Mode == HikStrobeSettings.On)
+            Cleanup(() => DisableStrobe(device.Parameters, strobe.Line));
         if (opened)
             Cleanup(() => Check(device.Close(), "关闭相机"));
         Cleanup(device.Dispose);

@@ -74,7 +74,7 @@ public sealed partial class DeviceRuntime : IDisposable
         second.Enabled && second.Protocol == "海康 MVS" && SameHikCamera(first, second) &&
         first.TriggerMode == second.TriggerMode && first.TriggerSelector == second.TriggerSelector &&
         first.TriggerSource == second.TriggerSource && first.TriggerActivation == second.TriggerActivation &&
-        first.ExposureUs == second.ExposureUs && first.Gain == second.Gain;
+        first.ExposureUs == second.ExposureUs && first.Gain == second.Gain && first.Strobe == second.Strobe;
 
     internal bool IsHikCameraConnected(string deviceId) => !string.IsNullOrWhiteSpace(deviceId) &&
         _hikConnections.TryGetValue(deviceId, out var connection) && connection.Batch.IsCameraConnected;

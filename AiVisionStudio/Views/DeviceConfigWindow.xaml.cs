@@ -20,8 +20,12 @@ public sealed partial class DeviceConfigWindow : Window
     public sealed record CatalogEntry(string Category, string Protocol)
     {
         public bool IsExpanded => false;
+        public int Depth => 1;
     }
-    public sealed record CatalogGroup(string Name, bool IsExpanded, IReadOnlyList<CatalogEntry> Entries);
+    public sealed record CatalogGroup(string Name, bool IsExpanded, IReadOnlyList<CatalogEntry> Entries)
+    {
+        public int Depth => 0;
+    }
 
     public ObservableCollection<DeviceProfile> Devices { get; } = new();
     public IReadOnlyList<CatalogGroup> CatalogGroups { get; }
@@ -37,6 +41,7 @@ public sealed partial class DeviceConfigWindow : Window
     private IReadOnlyList<HikCameraInfo> _discoveredCameras = Array.Empty<HikCameraInfo>();
     private Task<IReadOnlyList<HikCameraInfo>> _cameraSearch;
     private bool _updatingCameraChoices;
+    private bool _updatingOutputLines;
     private CancellationTokenSource _cancel;
     private bool _busy;
     internal bool IsBusy => _busy;
@@ -54,6 +59,8 @@ public sealed partial class DeviceConfigWindow : Window
             Devices.Add(device.Copy());
 
         InitializeComponent();
+        HikSection.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(OnStrobeEdited));
+        HikSection.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(OnStrobeEdited));
         WindowScreenBehavior.Attach(this);
         DataContext = this;
         _listenerTimer.Tick += (_, _) => RefreshListenerStatus();
@@ -209,6 +216,7 @@ public sealed partial class DeviceConfigWindow : Window
         Show(CaptureBudgetSection, (_list.SelectedItem as DeviceProfile)?.SupportsCaptureBudget == true);
         Show(UsbSection, protocol == "USB / DirectShow");
         Show(HikSection, protocol == "海康 MVS");
+        RefreshStrobe();
         Show(SsznSection, sszn);
         RefreshSsznParameterRows();
         _connect.Content = sszn ? "测试连接" : "连接 / 启动";
@@ -231,6 +239,8 @@ public sealed partial class DeviceConfigWindow : Window
         Show(HeartbeatUdpPortRow, protocol == "UDP" && device.NativeDriver != "Udp");
         Show(RegistersSection, plc || protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站" or "虚拟 I/O");
         Show(SerialSection, protocol is "串口" or "Modbus RTU 主站" or "Modbus RTU 从站");
+        Show(LightSection, protocol == "串口");
+        RefreshLightPanel(protocol == "串口" ? device.Light : null);
         Show(PlcSdkSection, plc);
         Show(AdapterSection, protocol == "SDK 适配器");
         Show(ModbusExchangeSection, protocol == "Modbus TCP");
@@ -322,6 +332,66 @@ public sealed partial class DeviceConfigWindow : Window
         RefreshSsznParameterRows();
     }
 
+    // 等同一轮绑定回写后再计算，切换设备时始终读取当前草稿。
+    private void OnStrobeEdited(object sender, RoutedEventArgs e) =>
+        Dispatcher.InvokeAsync(RefreshStrobe, DispatcherPriority.DataBind);
+
+    private void OnStrobeLineSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_updatingOutputLines && _strobeLine.SelectedItem is string line &&
+            _editor.DataContext is DeviceProfile { Protocol: "海康 MVS" } camera)
+            camera.Strobe.Line = line;
+    }
+
+    private string KnownCameraModel(DeviceProfile camera) =>
+        string.IsNullOrWhiteSpace(camera.SerialNumber) ? _discoveredCameras.ElementAtOrDefault(camera.CameraIndex)?.Model :
+        _discoveredCameras.FirstOrDefault(c => c.Serial == camera.SerialNumber)?.Model;
+
+    private static string OutputLineError(DeviceProfile camera, string model)
+    {
+        var lines = HikStrobeSettings.OutputLines(model);
+        return camera.Strobe.Mode != HikStrobeSettings.Keep && !lines.Contains(camera.Strobe.Line)
+            ? $"{model} 不能从 {camera.Strobe.Line} 输出频闪，请按实际接线选择 {string.Join(" 或 ", lines)}。"
+            : null;
+    }
+
+    private void RefreshStrobe()
+    {
+        if (_closed || _editor.DataContext is not DeviceProfile { Protocol: "海康 MVS" } camera) return;
+        var s = camera.Strobe;
+        var model = KnownCameraModel(camera);
+        var lines = HikStrobeSettings.OutputLines(model);
+        // 枚举结果异步到达时不代用户改线。旧工程中的无效线路留在提示中，必须明确选线。
+        _updatingOutputLines = true;
+        try
+        {
+            if (!ReferenceEquals(_strobeLine.ItemsSource, lines)) _strobeLine.ItemsSource = lines;
+            _strobeLine.SelectedItem = lines.Contains(s.Line) ? s.Line : null;
+        }
+        finally { _updatingOutputLines = false; }
+        _strobeLineRow.Visibility = s.Mode == HikStrobeSettings.Keep ? Visibility.Collapsed : Visibility.Visible;
+        _strobeFields.Visibility = s.Mode == HikStrobeSettings.On ? Visibility.Visible : Visibility.Collapsed;
+        _strobeTest.Visibility = _strobeLineRow.Visibility;
+        if (OutputLineError(camera, model) is { } errorText)
+        {
+            _strobeHint.Text = errorText;
+            return;
+        }
+        if (Validation.GetHasError(_hikExposure) || s.Mode == HikStrobeSettings.On &&
+            (Validation.GetHasError(_strobePre) || Validation.GetHasError(_strobeDelay) || Validation.GetHasError(_strobeWidth)))
+        {
+            _strobeHint.Text = "请修正曝光或频闪时间输入，频闪时间以整数微秒计。";
+            return;
+        }
+        try
+        {
+            _strobeHint.Text = s.TimingHint(camera);
+            if (s.Mode != HikStrobeSettings.Keep && !ReferenceEquals(lines, HikStrobeSettings.Lines))
+                _strobeHint.Text += "  Line0 只支持输入，Line1 为隔离输出，Line2 为双向 I/O。";
+        }
+        catch (ArgumentException error) { _strobeHint.Text = error.Message; }
+    }
+
     /// <summary>海康保持连接，深视执行连接测试；采集按钮负责取图。</summary>
     private void OnConnect(object sender, RoutedEventArgs e)
     {
@@ -331,6 +401,7 @@ public sealed partial class DeviceConfigWindow : Window
             string status;
             if (profile.Protocol == "海康 MVS")
             {
+                if (OutputLineError(profile, KnownCameraModel(profile)) is { } error) throw new ArgumentException(error);
                 await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning, testConnection: true);
                 status = _vm.Status;
             }
@@ -365,6 +436,8 @@ public sealed partial class DeviceConfigWindow : Window
     private void OnAcquire(object sender, RoutedEventArgs e) =>
         Start(async (profile, token) =>
         {
+            if (profile.Protocol == "海康 MVS" && OutputLineError(profile, KnownCameraModel(profile)) is { } error)
+                throw new ArgumentException(error);
             await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning);
             if (!token.IsCancellationRequested)
                 _status.Text = _vm.Status;
@@ -420,6 +493,7 @@ public sealed partial class DeviceConfigWindow : Window
             _cameras.SelectedItem = selected;
         }
         finally { _updatingCameraChoices = false; }
+        RefreshStrobe();
     }
 
     /// <summary>将枚举结果的稳定序列号填入当前设备草稿。</summary>

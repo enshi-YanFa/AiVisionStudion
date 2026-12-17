@@ -125,7 +125,9 @@ public partial class MainViewModel
     /// <summary>递归创建一个带提交回调的参数节点；路径用于精确写回原配方位置。</summary>
     private ParameterNode BuildParameterNode(string name, string[] path, YamlNode value, ParamSpec spec, ParameterNode parent)
     {
-        var deviceSelector = parent == null && name == "Device" && SelectedOperation.Driver is "ES Device Acquire" or "ES Device Exchange" or "ES Sszn Parameter";
+        var deviceSelector = parent == null &&
+            (name == "Device" && SelectedOperation.Driver is "ES Device Acquire" or "ES Device Exchange" or "ES Sszn Parameter"
+             || SelectedOperation.Driver == SerialLightOp.DriverName && name is "Device" or "Camera");
         var ssznEditor = parent == null && SelectedOperation.Driver == "ES Sszn Parameter";
         if (ssznEditor && name == "Value")
             spec = SsznValueSpec(spec);
@@ -150,7 +152,16 @@ public partial class MainViewModel
             Kind = kind,
             DisplayName = string.IsNullOrEmpty(spec?.DisplayName) ? DriverCatalog.Translate(name, SelectedOperation.Driver) : spec.DisplayName,
             Specification = spec,
-            ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description : null,
+            ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
+                driver == SerialLightOp.DriverName ? name switch
+                {
+                    "Light Mode" => "定时亮灯会等到关灯后继续。联动取图在亮灯期间采集并发布图像，取图后关灯。",
+                    "Device" => "串口亮度控制，控制器须允许调光，亮度 0 表示灭灯。锐视请使用 BRT、H=1，先设待机亮度为 0。",
+                    "Camera" => "海康请选软触发并停用硬件频闪。联动取图已包含采集步骤。",
+                    "Channel" => "按串口光源模板中的通道代码顺序选择，1 表示第一个通道。",
+                    "DurationMs" or "SettleMs" => "从收到开灯应答开始计时。串口和系统调度存在延迟，单位为毫秒。",
+                    _ => null
+                } : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
             IsExpanded = path.Length == 1 && name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),

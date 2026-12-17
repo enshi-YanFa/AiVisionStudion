@@ -31,8 +31,11 @@ internal sealed class SerialDevice : IDisposable
         if(count!=request.Length)throw new IOException("串口发送超时");
     }
     public byte[] Receive(CancellationToken token)
+        => Receive(token, 65536);
+    /// <summary>已知应答长度时读满即返回，避免把串口帧间等待计入亮灯时间。</summary>
+    internal byte[] Receive(CancellationToken token, int length)
     {
-        var buffer=new byte[65536];Check(ReadFile(_handle,buffer,buffer.Length,out var count,IntPtr.Zero));token.ThrowIfCancellationRequested();return buffer[..count];
+        var buffer=new byte[length];Check(ReadFile(_handle,buffer,buffer.Length,out var count,IntPtr.Zero));token.ThrowIfCancellationRequested();return buffer[..count];
     }
     private static void Check(bool result){if(!result)throw new Win32Exception(Marshal.GetLastWin32Error());}
     public void Dispose()=>_handle.Dispose();

@@ -1,7 +1,10 @@
 namespace AiVisionStudio.Services;
 
 /// <summary>海康枚举结果；序列号用于稳定选机，地址用于界面诊断。</summary>
-public sealed record HikCameraInfo(string Serial, string Model, string Address);
+public sealed record HikCameraInfo(string Serial, string Model, string Address)
+{
+    public string DisplayName => string.IsNullOrEmpty(Address) ? Model : $"{Model}  ·  {Serial}  ·  {Address}";
+}
 
 /// <summary>
 /// 调用本机安装的海康 MVS SDK。停止采集作为正常结果返回，SDK 图像缓存不向调用方泄漏。

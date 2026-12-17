@@ -67,11 +67,13 @@ public partial class MainViewModel
         if (rows.Count(d => d.IsCaptureSignalSource) > 1)
             throw new ArgumentException("请只启用一个连续运行拍照指令源");
         foreach (var removed in old.Where(d => !rows.Any(r => r.Id == d.Id)))
-            foreach (var operation in Programs.SelectMany(p => p.Operations).Where(o => o.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or "SendString" or "ReciveString" or "Read I/O" or "Write I/O" or "Wait I/O" || o.Driver.StartsWith("Modbus")))
+            foreach (var operation in Programs.SelectMany(p => p.Operations).Where(o => o.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or SerialLightOp.DriverName or "SendString" or "ReciveString" or "Read I/O" or "Write I/O" or "Wait I/O" || o.Driver.StartsWith("Modbus")))
             {
                 var parameters = Algorithm.ParamBag.FromYaml(operation.ParametersRaw as YamlNode);
                 var selected = parameters.Str("Device", parameters.Str("Target"));
-                if (selected == removed.Id || selected == removed.Name)
+                var linkedCamera = operation.Driver == SerialLightOp.DriverName && parameters.Str("Light Mode") == SerialLightOp.Linked
+                    ? parameters.Str("Camera") : null;
+                if (selected == removed.Id || selected == removed.Name || linkedCamera == removed.Id || linkedCamera == removed.Name)
                     throw new InvalidOperationException("设备仍被算子引用，请先移除调用：" + operation.Name);
             }
         if (!ApplyParameters())
@@ -86,7 +88,7 @@ public partial class MainViewModel
         BeforeEdit();
         Put(ManagementPrograms(), "es_devices", json);
         AfterEdit();
-        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName)
+        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or SerialLightOp.DriverName)
             LoadParams();
         Status = stopped ? "设备配置已应用，已停止变更或移除的监听。需要使用新配置时请连接 / 启动。"
             : "设备配置已应用，保存工程后持久化";
@@ -125,7 +127,12 @@ public partial class MainViewModel
                 if (testConnection)
                 {
                     bool opened = await DeviceRuntime.ConnectHikCameraAsync(snapshot, cancellation.Token);
-                    Status = opened ? $"{snapshot.Name} 已连接" : "连接已停止";
+                    Status = !opened ? "连接已停止" : $"{snapshot.Name} 已连接" + (snapshot.Strobe.Mode switch
+                    {
+                        HikStrobeSettings.On => $"，{snapshot.Strobe.Line} 频闪参数已核验",
+                        HikStrobeSettings.Off => $"，{snapshot.Strobe.Line} 频闪已关闭",
+                        _ => ""
+                    });
                     return;
                 }
                 DeviceRuntime.BeginCameraBatch();
@@ -218,6 +225,15 @@ public partial class MainViewModel
         }
         InsertDeviceOperation(device, capture ? "ES Device Acquire" : "ES Device Exchange",
             device.Name + (capture ? "采集" : "通信"), values);
+    }
+
+    internal void AddLightOperation(DeviceProfile device)
+    {
+        if (device is not { Protocol: "串口", Enabled: true, Light: not null })
+            throw new ArgumentException("请选择启用的串口光源。");
+        var values = (YamlMappingNode)DefaultParameters(SerialLightOp.DriverName)["value"];
+        values.Children[new YamlScalarNode("Device")] = new YamlScalarNode(device.Id);
+        InsertDeviceOperation(device, SerialLightOp.DriverName, device.Name + " · 串口光源触发", values);
     }
 
     /// <summary>把选定的写入值加入流程，实际写入发生在该步骤执行时。</summary>

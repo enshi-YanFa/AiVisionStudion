@@ -1,5 +1,6 @@
 using System.Globalization;
 using AiVisionStudio.Models;
+using AiVisionStudio.Algorithm.Impl;
 using YamlDotNet.RepresentationModel;
 
 namespace AiVisionStudio.Services;
@@ -16,6 +17,10 @@ public partial class MainViewModel
     {
         foreach (var device in ReadDevices().Where(d => d.Enabled))
         {
+            if (SelectedOperation.Driver == SerialLightOp.DriverName &&
+                (node.Name == "Camera" ? device.Protocol is not ("海康 MVS" or "USB / DirectShow")
+                    : device.Protocol != "串口" || device.Light == null))
+                continue;
             if (SelectedOperation.Driver == "ES Sszn Parameter" && device.Protocol != "深视3D")
                 continue;
             if (SelectedOperation.Driver == "ES Device Acquire" && device.Protocol is not

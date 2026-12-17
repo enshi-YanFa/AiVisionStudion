@@ -106,10 +106,6 @@ public sealed class HalconDlOp : IInspectionOperator
 #endif
     }
 
-    
-    
-
-
 
     internal static HalconModelSession.Key WarmupKey(OpContext context, ParamBag p)
     {

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Input;
 using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
 using YamlDotNet.RepresentationModel;
 
 namespace AiVisionStudio.Services;
@@ -24,6 +25,31 @@ public partial class MainViewModel
         }
     }
     public bool IsCheckingInspection => InspectionProgress.HasValue;
+
+    // 仅对本次一键启动生效。下一次启动重新探测，不改变工程中的启用状态。
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _inspectionOffline = new();
+    public bool HasInspectionWarning => !_inspectionOffline.IsEmpty;
+    public string InspectionWarning => HasInspectionWarning
+        ? "未连接：" + string.Join("、", _inspectionOffline.Values) : "";
+
+    private void ClearInspectionWarning()
+    {
+        if (!HasInspectionWarning) return;
+        _inspectionOffline.Clear();
+        OnPropertyChanged(nameof(InspectionWarning));
+        OnPropertyChanged(nameof(HasInspectionWarning));
+    }
+
+    private bool AvailableForInspection(DeviceProfile device) =>
+        device.Enabled && !_inspectionOffline.ContainsKey(device.Id);
+
+    private void MarkInspectionOffline(DeviceProfile device, Exception error)
+    {
+        if (!_inspectionOffline.TryAdd(device.Id, device.Name)) return;
+        Log(DeviceDiagnostics.Describe(device, error), true);
+        OnPropertyChanged(nameof(InspectionWarning));
+        OnPropertyChanged(nameof(HasInspectionWarning));
+    }
 
     internal void ReportStartupError(string message)
     {
@@ -118,12 +144,20 @@ public partial class MainViewModel
             if (op.Driver is "ONNX Segmentation" or "Seal 2D Inference" or "Seal 2D Inspection" or "Seal Joint Inspection"
                 && Fixed("Model File") && !File.Exists(scope.ResolvePath(p.Str("Model File"))))
                 issue = "找不到模型，请检查模型文件路径：" + p.Str("Model File");
-            if (op.Driver is "ES Device Acquire" or "ES Device Exchange" && Fixed("Device"))
+            if (op.Driver is "ES Device Acquire" or "ES Device Exchange" or SerialLightOp.DriverName && Fixed("Device"))
             {
                 var key = p.Str("Device");
                 var target = devices.FirstOrDefault(d => d.Id == key || d.Name == key);
                 if (target == null) issue = "找不到配置的设备：" + key;
                 else if (!target.Enabled) issue = target.Name + " 已禁用，请检查设备配置";
+                else if (op.Driver == SerialLightOp.DriverName && (target.Protocol != "串口" || target.Light == null))
+                    issue = target.Name + " 未配置串口光源模板";
+            }
+            if (issue == null && op.Driver == SerialLightOp.DriverName && Fixed("Light Mode") &&
+                p.Str("Light Mode") == SerialLightOp.Linked && Fixed("Camera"))
+            {
+                try { SerialLightOp.Camera(devices, p); }
+                catch (ArgumentException ex) { issue = ex.Message; }
             }
             if (issue != null) issues.Add($"{program.Name} / {op.Name}：{issue}");
         }
@@ -163,21 +197,27 @@ public partial class MainViewModel
     private bool CheckInspectionConnections(IReadOnlyList<DeviceProfile> devices, DeviceRuntime runtime,
         Exception[] errors = null)
     {
-        var failed = new List<string>();
         for (int i = 0; i < devices.Count; i++)
         {
             var device = devices[i];
-            if (!device.Enabled) continue;
+            if (!AvailableForInspection(device)) continue;
             // 较早接通的设备可能在等待其他设备时掉线。
             var error = errors?[i];
             if (error == null && runtime.IsReadyForInspection(device)) continue;
-            error ??= new IOException("连接已断开");
-            Log(DeviceDiagnostics.Describe(device, error), true);
-            failed.Add($"{device.Name}（{device.Protocol}）");
+            MarkInspectionOffline(device, error ?? new IOException("连接已断开"));
         }
-        if (failed.Count == 0) return true;
-        ReportStartupError("未启动检测，以下设备未就绪：" + string.Join("、", failed) + "。请检查连接后重试。");
-        return false;
+        if (!HasInspectionWarning) return true;
+        // 不能把失联的拍照指令源当成没有配置触发源，否则循环会自行拍照。
+        var first = Operations.FirstOrDefault();
+        var trigger = InspectionCycle.IsTrigger(first)
+            ? ParamBag.FromYaml(first.ParametersRaw as YamlNode).Str("Device") : null;
+        if (devices.Any(d => _inspectionOffline.ContainsKey(d.Id) &&
+            (d.IsCaptureSignalSource || d.Id == trigger || d.Name == trigger)))
+        {
+            ReportStartupError(InspectionWarning + "。检测触发源未就绪，无法接收拍照指令。");
+            return false;
+        }
+        return true;
     }
 
     private async Task<bool> RecoverDetectionAsync(DeviceProfile[] lost, CancellationToken token)

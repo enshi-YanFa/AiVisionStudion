@@ -9,7 +9,8 @@ internal static class CaptureBudget
     private static readonly ConcurrentDictionary<string, TaskCompletionSource> Active = new();
 
     private static string CameraKey(DeviceProfile profile)
-        => string.IsNullOrWhiteSpace(profile.SerialNumber) ? "#" + profile.CameraIndex : profile.SerialNumber;
+        => profile.Protocol == "USB / DirectShow" ? "USB:" + profile.CameraIndex :
+            string.IsNullOrWhiteSpace(profile.SerialNumber) ? "#" + profile.CameraIndex : profile.SerialNumber;
 
     internal static Task WaitForIdleAsync(DeviceProfile profile, CancellationToken token)
         => Active.TryGetValue(CameraKey(profile), out var idle) ? idle.Task.WaitAsync(token) : Task.CompletedTask;

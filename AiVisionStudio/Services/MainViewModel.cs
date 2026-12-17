@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Tasks.Dataflow;
 using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Models;
 using YamlDotNet.RepresentationModel;
 
@@ -118,10 +119,10 @@ public partial class MainViewModel : INotifyPropertyChanged
                 int result = operation.Driver == "LoadPointCloud" ? parameters.Int("Clear Result IM", -1) : -1;
                 slots = result >= 0 && result != source ? [source, result] : [source];
             }
-            else if (operation.State == OpState.Ok && operation.Driver is ("ES Device Acquire" or "Capture")
+            else if (operation.State == OpState.Ok && operation.Driver is ("ES Device Acquire" or "Capture" or SerialLightOp.DriverName)
                 && LastOpOutputs.TryGetValue(operation.Uuid, out var output))
             {
-                if (operation.Driver == "ES Device Acquire" && output.Get("IM Out") is int slot)
+                if (operation.Driver is "ES Device Acquire" or SerialLightOp.DriverName && output.Get("IM Out") is int slot)
                     slots = [slot];
                 else
                     slots = output.All.Values.OfType<Dictionary<string, object>>()
@@ -269,6 +270,10 @@ public partial class MainViewModel : INotifyPropertyChanged
         // ConfigurePrograms already reads a fresh device snapshot from the shared project root.
         if (SelectedProgram?.Root is { } selectedRoot && !ReferenceEquals(selectedRoot, Programs.FirstOrDefault()?.Root))
             _engine.Context.Devices = NativeDeviceConfiguration.Read(selectedRoot);
+        // ConfigurePrograms 每轮都重新读取工程。仅隔离本次自检未通过的设备，保留正常的步骤失败与结果校验。
+        if (IsCycling && HasInspectionWarning)
+            foreach (var device in _engine.Context.Devices)
+                if (_inspectionOffline.ContainsKey(device.Id)) device.Enabled = false;
         if (!IsCycling) StartConfiguredHeartbeats(_engine.Context.Devices);
         if (!UseNativeKernel && _engine.Context.Devices.Any(d => d.Enabled && d.Protocol == "海康 MVS"))
         {

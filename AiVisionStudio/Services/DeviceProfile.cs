@@ -81,6 +81,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         }
     }
     public string TriggerSource { get; set; } = "Line0";
+    public HikStrobeSettings Strobe { get; set => field = value ?? new(); } = new();
     public double ExposureUs
     {
         get; set;
@@ -140,6 +141,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     }
     public int RegisterCount { get; set; } = 1;
     public string ComPort { get; set; } = "COM1";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SerialLightProfile Light { get; set; }
     public int BaudRate { get; set; } = 115200;
     public int DataBits { get; set; } = 8;
     public string Parity { get; set; } = "n";
@@ -171,10 +174,12 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public string NativeParametersJson { get; set; } = "{}";
     public event PropertyChangedEventHandler PropertyChanged;
     private void Changed([CallerMemberName] string property = null) => PropertyChanged?.Invoke(this, new(property));
-    /// <summary>配置字段均为值类型或不可变字符串；拍摄快照保留原值，并与界面的变更订阅分离。</summary>
+    /// <summary>拍摄快照与界面的可编辑参数和变更订阅分离。</summary>
     public DeviceProfile Copy()
     {
         var snapshot = (DeviceProfile)MemberwiseClone();
+        snapshot.Strobe = Strobe with { };
+        snapshot.Light = Light?.Copy();
         snapshot.PropertyChanged = null;
         return snapshot;
     }
@@ -199,6 +204,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         ValidateCamera();
         ValidateSszn();
         ValidateTransport();
+        if (Protocol == "串口") Light?.Validate();
         ValidateHeartbeat();
         ValidateAdapter();
     }
@@ -296,6 +302,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             throw new ArgumentException("请选择触发选择器（面阵通常使用 FrameStart 或 FrameBurstStart）");
         if (TriggerMode == "硬触发" && (string.IsNullOrWhiteSpace(TriggerSource) || string.IsNullOrWhiteSpace(TriggerActivation)))
             throw new ArgumentException("硬触发须指定输入源和有效边沿");
+        Strobe.Validate(this);
     }
 
     /// <summary>检查网络、寄存器和串口范围，不在配置验证阶段连接外部设备。</summary>

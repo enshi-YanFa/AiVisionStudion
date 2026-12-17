@@ -27,6 +27,7 @@ public sealed class LuaCodeEditor : TextBox
         grid.SetBinding(Panel.BackgroundProperty, new Binding(nameof(Background)) { RelativeSource = RelativeSource.TemplatedParent });
         var scroller = new FrameworkElementFactory(typeof(ScrollViewer), "PART_ContentHost");
         scroller.SetValue(Control.BackgroundProperty, Brushes.Transparent);
+        scroller.SetResourceReference(TemplateProperty, "EditorScrollViewerTemplate");
         grid.AppendChild(scroller);
         var syntax = new FrameworkElementFactory(typeof(LuaSyntaxViewport), "Syntax");
         syntax.SetValue(IsHitTestVisibleProperty, false);
@@ -50,6 +51,9 @@ public sealed class LuaCodeEditor : TextBox
             var position = SelectionStart;
             SelectedText = Environment.NewLine + indent;
             CaretIndex = position + Environment.NewLine.Length + indent.Length;
+            // 自定义换行绕过了 TextBox 的默认按键处理，需让新行完整进入可视区。
+            var caretLine = GetLineIndexFromCharacterIndex(CaretIndex);
+            if (caretLine >= 0) ScrollToLine(caretLine);
             e.Handled = true;
         };
     }

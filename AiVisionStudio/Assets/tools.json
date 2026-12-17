@@ -2263,6 +2263,11 @@
         "children": []
       },
       {
+        "driver": "ES Serial Light",
+        "cn": "串口光源触发",
+        "children": []
+      },
+      {
         "driver": "ES Device Exchange",
         "cn": "设备通信",
         "children": []

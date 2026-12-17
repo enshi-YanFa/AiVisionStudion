@@ -47,6 +47,11 @@ public sealed class DeviceAcquireOp : IOperator
         // and the editor keep the asynchronous path.
         using var frame = DeviceService.AcquireAsync(device, ctx.ProjectDir, ctx.CancellationToken, ctx.DeviceRuntime,
             requestedAt, onCaptureWorker: Thread.CurrentThread.IsThreadPoolThread).GetAwaiter().GetResult();
+        return Publish(ctx, device, slot, requestedAt, frame);
+    }
+
+    internal static bool Publish(OpContext ctx, DeviceProfile device, int slot, long requestedAt, DeviceFrame frame)
+    {
         if (frame.IsCanceled || ctx.CancellationToken.IsCancellationRequested)
             return false;
         if (frame.FailureMessage is { } failure)

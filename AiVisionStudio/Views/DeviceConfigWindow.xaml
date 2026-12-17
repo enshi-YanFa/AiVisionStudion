@@ -38,6 +38,24 @@
       <Setter Property="Margin" Value="0,8,0,0" />
       <Setter Property="Padding" Value="8" />
     </Style>
+    <DataTemplate x:Key="LightCommandFields">
+      <StackPanel Margin="8,4">
+        <UniformGrid Columns="2">
+          <StackPanel Margin="3"><TextBlock Text="查询指令" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+          <StackPanel Margin="3"><TextBlock Text="查询返回" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Reply, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+          <StackPanel Margin="3"><TextBlock Text="写入指令" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Write, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+          <StackPanel Margin="3"><TextBlock Text="写入应答" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Ack, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+        </UniformGrid>
+        <UniformGrid Columns="3">
+          <StackPanel Margin="3"><TextBlock Text="数值位数" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Digits, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" /></StackPanel>
+          <StackPanel Margin="3"><TextBlock Text="写入最小值" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Minimum, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" /></StackPanel>
+          <StackPanel Margin="3"><TextBlock Text="写入最大值" /><TextBox Style="{StaticResource FieldInput}" Text="{Binding Maximum, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" /></StackPanel>
+        </UniformGrid>
+      </StackPanel>
+    </DataTemplate>
+    <Style x:Key="DeviceCatalogItem" TargetType="TreeViewItem" BasedOn="{StaticResource ToolTreeItem}">
+      <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=OneWay}" />
+    </Style>
     <Style x:Key="ConfiguredDeviceList" TargetType="ListBox" BasedOn="{StaticResource FlatListBox}">
       <Setter Property="Background" Value="{StaticResource Bg}" />
       <Setter Property="BorderBrush" Value="{StaticResource Border}" />
@@ -107,20 +125,16 @@
           <RowDefinition Height="2*" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TreeView x:Name="_catalog" x:FieldModifier="private" Style="{StaticResource SidebarTree}" ItemsSource="{Binding CatalogGroups}">
-          <TreeView.ItemContainerStyle>
-            <Style TargetType="TreeViewItem">
-              <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=OneWay}" />
-            </Style>
-          </TreeView.ItemContainerStyle>
+        <TreeView x:Name="_catalog" x:FieldModifier="private" Style="{StaticResource SidebarTree}" ItemsSource="{Binding CatalogGroups}"
+                  ItemContainerStyle="{StaticResource DeviceCatalogItem}">
           <TreeView.ItemTemplate>
-            <HierarchicalDataTemplate ItemsSource="{Binding Entries}">
+            <HierarchicalDataTemplate ItemsSource="{Binding Entries}" ItemContainerStyle="{StaticResource DeviceCatalogItem}">
               <TextBlock Text="{Binding Name}" Foreground="{StaticResource Text}" FontWeight="SemiBold" Margin="0,4" />
               <HierarchicalDataTemplate.ItemTemplate>
                 <DataTemplate>
-                  <DockPanel Margin="0,4">
+                  <DockPanel Margin="0,1">
                     <Button DockPanel.Dock="Right" Content="＋" Padding="4,0" Margin="8,0,0,0" ToolTip="新增此协议设备" Click="OnAddProtocolDevice" />
-                    <TextBlock Text="{Binding Protocol}" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Protocol}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Protocol}" />
                   </DockPanel>
                 </DataTemplate>
               </HierarchicalDataTemplate.ItemTemplate>
@@ -257,11 +271,73 @@
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="曝光 (μs，0保持)" Style="{StaticResource FieldLabel}" />
-                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding ExposureUs, Mode=TwoWay, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
+                  <TextBox x:Name="_hikExposure" Style="{StaticResource FieldInput}" Text="{Binding ExposureUs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
                 </DockPanel>
                 <TextBlock Text="面阵相机硬触发持续等待外部信号，可随时点击“停止”。输入源、边沿、FrameStart 或 FrameBurstStart 应与接线及相机节点一致。" TextWrapping="Wrap" Margin="0,4,0,8" Opacity="0.8" />
-                <ComboBox x:Name="_cameras" x:FieldModifier="private" Style="{StaticResource FieldChoice}" DisplayMemberPath="Model" SelectionChanged="OnCameraSelected" />
+                <ComboBox x:Name="_cameras" x:FieldModifier="private" Style="{StaticResource FieldChoice}" SelectionChanged="OnCameraSelected">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
                 <Button Content="搜索海康相机" HorizontalAlignment="Right" Margin="0,4" Click="OnEnumerateCameras" />
+                <GroupBox Header="光源频闪 · 相机输出" Style="{StaticResource DeviceSection}">
+                  <StackPanel>
+                    <TextBlock Text="相机同步频闪需要连接控制器的外触发输入。串口光源的亮度和脉宽可在“通信 → 串口”中设置。"
+                               TextWrapping="Wrap" Foreground="{DynamicResource TextDim}" Margin="0,0,0,4" />
+                    <DockPanel Style="{StaticResource FieldRow}">
+                      <TextBlock Text="控制模式" Style="{StaticResource FieldLabel}" />
+                      <ComboBox x:Name="_strobeMode" Style="{StaticResource FieldChoice}"
+                                ItemsSource="{x:Static services:HikStrobeSettings.Modes}" SelectedItem="{Binding Strobe.Mode, Mode=TwoWay}" />
+                    </DockPanel>
+                    <DockPanel x:Name="_strobeLineRow" Style="{StaticResource FieldRow}" Visibility="Collapsed">
+                      <TextBlock Text="输出线路" Style="{StaticResource FieldLabel}" />
+                      <ComboBox x:Name="_strobeLine" Style="{StaticResource FieldChoice}" SelectionChanged="OnStrobeLineSelected"
+                                ToolTip="选择接到光源控制器的输出线，不能和硬触发输入共用" />
+                    </DockPanel>
+                    <StackPanel x:Name="_strobeFields" Visibility="Collapsed">
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="信号源" Style="{StaticResource FieldLabel}" />
+                        <ComboBox Style="{StaticResource FieldChoice}" ItemsSource="{x:Static services:HikStrobeSettings.Sources}"
+                                  SelectedItem="{Binding Strobe.Source, Mode=TwoWay}" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="输出极性" Style="{StaticResource FieldLabel}" />
+                        <CheckBox Content="反相输出（LineInverter）" IsChecked="{Binding Strobe.Inverted, Mode=TwoWay}" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="提前输出 (μs)" Style="{StaticResource FieldLabel}" />
+                        <TextBox x:Name="_strobePre" Style="{StaticResource FieldInput}" ToolTip="StrobeLinePreDelay · 先输出信号，再开始曝光。可能改变运动工件的拍照位置。"
+                                 Text="{Binding Strobe.PreDelayUs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="延迟输出 (μs)" Style="{StaticResource FieldLabel}" />
+                        <TextBox x:Name="_strobeDelay" Style="{StaticResource FieldInput}" ToolTip="StrobeLineDelay · 信号源事件发生后再延迟输出。与提前输出二选一。"
+                                 Text="{Binding Strobe.DelayUs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="脉宽 (μs)" Style="{StaticResource FieldLabel}" />
+                        <TextBox x:Name="_strobeWidth" Style="{StaticResource FieldInput}" ToolTip="StrobeLineDuration · 曝光开始模式下填 0 跟随曝光时长"
+                                 Text="{Binding Strobe.DurationUs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                      </DockPanel>
+                      <TextBlock Text="曝光开始模式下，脉宽填 0 跟随曝光时长。提前输出会推迟曝光，提前和延迟只能选一项。"
+                                 TextWrapping="Wrap" Margin="0,4" Foreground="{DynamicResource TextDim}" />
+                    </StackPanel>
+                    <Border Background="{DynamicResource RowBg}" CornerRadius="4" Padding="8" Margin="0,4">
+                      <TextBlock x:Name="_strobeHint" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    </Border>
+                    <StackPanel x:Name="_strobeTest" Visibility="Collapsed">
+                      <TextBlock Text="连接并核验只设置相机参数。启用频闪后，请核对极性、脉宽和占空比，再试拍观察光源。连续模式可能多次闪光。"
+                                 TextWrapping="Wrap" Margin="0,4" Foreground="{DynamicResource TextDim}" />
+                      <WrapPanel HorizontalAlignment="Right">
+                        <Button Content="连接并核验" Click="OnConnect" Style="{StaticResource ActionButton}" />
+                        <Button Content="试拍到 IM" Click="OnAcquire" Style="{StaticResource ActionButton}"
+                                ToolTip="按当前触发模式采集一帧。硬触发等待外部信号，连续模式取流期间可能多次闪光。" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </GroupBox>
               </StackPanel>
             </GroupBox>
             <GroupBox x:Name="CaptureSignalSection" Header="连续运行 · TCP 拍照触发" Style="{StaticResource DeviceSection}">
@@ -352,6 +428,71 @@
                   <TextBlock Text="停止位" Style="{StaticResource FieldLabel}" />
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding StopBits, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
                 </DockPanel>
+              </StackPanel>
+            </GroupBox>
+            <GroupBox x:Name="LightSection" Header="串口光源控制器 · ASCII" Style="{StaticResource DeviceSection}">
+              <StackPanel>
+                <WrapPanel>
+                  <Button Content="锐视 PM-D-24W120-4T" Style="{StaticResource ActionButton}" Click="OnLightPreset"
+                          ToolTip="载入模板并设置 19200、8 位、无校验、1 停止位。保留当前 COM 端口。" />
+                  <Button Content="自定义协议" Style="{StaticResource ActionButton}" Click="OnLightPreset" Tag="Custom" />
+                  <Button Content="移除光源模板" Style="{StaticResource ActionButton}" Click="OnLightPreset" Tag="Remove" />
+                </WrapPanel>
+                <TextBlock Text="预设只修改当前草稿。串口调参和相机触发分开配置，写入亮度可能立即改变光照。"
+                           Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,3" />
+                <StackPanel x:Name="_lightPanel" Visibility="Collapsed">
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="通道代码（逗号分隔）" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding Channels, UpdateSourceTrigger=PropertyChanged}" />
+                  </DockPanel>
+                  <CheckBox x:Name="_usePulse" Content="支持脉宽（μs）" IsChecked="{Binding UsePulse, Mode=TwoWay}" Margin="0,4" />
+                  <Expander x:Name="_lightTemplates" Header="编辑指令模板与写入范围" Style="{StaticResource ToolSection}" Margin="0,4">
+                    <StackPanel Margin="8,4">
+                      <TextBlock Text="完整 ASCII 帧，支持 \r 和 \n。{ch} 为通道代码，{lo} 为小写代码，{v} 为十进制数值。位数填 0 不补零。"
+                                 Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" />
+                      <TextBlock Text="亮度" FontWeight="SemiBold" Margin="0,8,0,0" />
+                      <ContentControl Content="{Binding Brightness}" ContentTemplate="{StaticResource LightCommandFields}" HorizontalContentAlignment="Stretch" />
+                      <StackPanel>
+                        <StackPanel.Style>
+                          <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsChecked, ElementName=_usePulse}" Value="False"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="脉宽（μs）" FontWeight="SemiBold" Margin="0,8,0,0" />
+                        <ContentControl Content="{Binding Pulse}" ContentTemplate="{StaticResource LightCommandFields}" HorizontalContentAlignment="Stretch" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Expander>
+                  <WrapPanel Margin="0,6,0,0">
+                    <Button Content="读取全部通道" Click="OnLightRead" Style="{StaticResource ActionButton}" />
+                    <Button Content="加入串口光源触发" Click="OnAddLightOperation" Style="{StaticResource ActionButton}"
+                            ToolTip="应用设备草稿并新增流程步骤。可在工具中选择定时亮灯或联动取图。" />
+                  </WrapPanel>
+                  <TextBlock Text="通信触发用亮度开关灯，结束时写入 0。锐视请先将亮度调至 0，再确认 BRT 模式和 H=1。使用联动取图时无需另加采集步骤。"
+                             Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,2,0,6" />
+                  <ItemsControl x:Name="_lightRows">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Border Background="{DynamicResource RowBg}" CornerRadius="4" Padding="7,4" Margin="0,2">
+                          <WrapPanel>
+                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" MinWidth="82" FontWeight="SemiBold" />
+                            <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                              <TextBox Text="{Binding Brightness, UpdateSourceTrigger=PropertyChanged}" Width="72" Style="{StaticResource FieldInput}" />
+                              <Button Content="写入亮度" Click="OnLightWrite" Margin="5,0,0,0" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,2" Visibility="{Binding PulseVisibility}">
+                              <TextBox Text="{Binding Pulse, UpdateSourceTrigger=PropertyChanged}" Width="72" Style="{StaticResource FieldInput}" />
+                              <Button Content="写入脉宽 (μs)" Click="OnLightWrite" Tag="Pulse" Margin="5,0,0,0" />
+                            </StackPanel>
+                          </WrapPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock x:Name="_lightNote" TextWrapping="Wrap" Foreground="{DynamicResource TextDim}" Margin="0,4" />
+                </StackPanel>
               </StackPanel>
             </GroupBox>
             <GroupBox x:Name="PlcSdkSection" Header="PLC 驱动" Style="{StaticResource DeviceSection}">

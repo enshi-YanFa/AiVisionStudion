@@ -378,6 +378,7 @@
   "Variable": "变量",
   "ES Device Acquire": "设备图像/点云采集",
   "ES Sszn Parameter": "深视控制器参数读写",
+  "ES Serial Light": "串口光源触发",
   "ES Device Exchange": "设备通信",
   "AIDI Engine": "AIDI引擎",
   "AIDI3 Engine": "AIDI3引擎",
