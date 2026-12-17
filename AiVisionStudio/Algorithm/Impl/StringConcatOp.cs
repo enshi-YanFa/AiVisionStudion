@@ -6,7 +6,10 @@ public sealed class StringConcatOp : IOperator
 
     public bool Run(OpContext ctx, ParamBag p)
     {
-        var text = string.Concat(p.Str("First String"), p.Str("Separator"), p.Str("Second String"));
+        var segments = new List<string> { p.Str("First String"), p.Str("Second String") };
+        foreach (var row in p.StringList("_input_list"))
+            segments.Add(p.GroupMember(row, "Value", preserveText: true)?.ToString() ?? "");
+        var text = string.Join(p.Str("Separator"), segments);
         ctx.Vars.Set("Text", text);
         return true;
     }

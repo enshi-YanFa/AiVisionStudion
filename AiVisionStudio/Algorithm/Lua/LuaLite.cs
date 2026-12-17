@@ -89,7 +89,7 @@ public static class LuaLite
     public static object Run(string code, LuaEnv env)
     {
         var tokens = Lex(code);
-        var p = new Parser(tokens);
+        var p = new Parser(tokens, code);
         var block = p.ParseBlock();
         p.ExpectEnd();
         env.ResetBudget();
@@ -106,11 +106,24 @@ public static class LuaLite
 
     private enum T { Name, Number, String, Op, Eof }
 
-    private readonly struct Tok
+    private readonly record struct Tok(T Kind, string Text, int Offset);
+
+    private sealed class LuaDiagnostic(string message, Exception inner = null) : Exception(message, inner) { }
+
+    private static LuaDiagnostic Diagnostic(string code, int offset, string stage, string reason, Exception inner = null)
     {
-        public readonly T Kind;
-        public readonly string Text;
-        public Tok(T k, string t) { Kind = k; Text = t; }
+        int line = 1, column = 1;
+        for (int i = 0; i < offset; i++)
+        {
+            if (code[i] == '\r' || code[i] == '\n')
+            {
+                if (code[i] == '\n' && i > 0 && code[i - 1] == '\r') continue;
+                line++;
+                column = 1;
+            }
+            else column++;
+        }
+        return new LuaDiagnostic($"Lua {stage}错误 · 第 {line} 行，第 {column} 列：{reason}", inner);
     }
 
     private static List<Tok> Lex(string s)
@@ -128,7 +141,7 @@ public static class LuaLite
                 if (i + 3 < s.Length && s.Substring(i + 2, 2) == "[[")
                 {
                     var end = s.IndexOf("]]", i + 4, StringComparison.Ordinal);
-                    if (end < 0) throw new FormatException("Lua 块注释未闭合");
+                    if (end < 0) throw Diagnostic(s, i, "语法", "块注释未闭合");
                     i = end + 2;
                     continue;
                 }
@@ -140,7 +153,7 @@ public static class LuaLite
             {
                 int st = i;
                 while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
-                list.Add(new Tok(T.Name, s.Substring(st, i - st)));
+                list.Add(new Tok(T.Name, s.Substring(st, i - st), st));
                 continue;
             }
 
@@ -159,12 +172,13 @@ public static class LuaLite
                     if (i < s.Length && (s[i] == '+' || s[i] == '-')) i++;
                     while (i < s.Length && char.IsDigit(s[i])) i++;
                 }
-                list.Add(new Tok(T.Number, s.Substring(st, i - st)));
+                list.Add(new Tok(T.Number, s.Substring(st, i - st), st));
                 continue;
             }
 
             if (c == '"' || c == '\'')
             {
+                int start = i;
                 var q = c;
                 i++;
                 var sb = new StringBuilder();
@@ -182,9 +196,9 @@ public static class LuaLite
                     else sb.Append(s[i]);
                     i++;
                 }
-                if (i >= s.Length) throw new FormatException("Lua 字符串未闭合");
+                if (i >= s.Length) throw Diagnostic(s, start, "语法", "字符串未闭合");
                 i++; // 收尾引号
-                list.Add(new Tok(T.String, sb.ToString()));
+                list.Add(new Tok(T.String, sb.ToString(), start));
                 continue;
             }
 
@@ -192,14 +206,14 @@ public static class LuaLite
             string[] ops3 = { "..." };
             string[] ops2 = { "==", "~=", "<=", ">=", "..", "//", "::" };
             var three = i + 3 <= s.Length ? s.Substring(i, 3) : null;
-            if (three != null && ops3.Contains(three)) { list.Add(new Tok(T.Op, three)); i += 3; continue; }
+            if (three != null && ops3.Contains(three)) { list.Add(new Tok(T.Op, three, i)); i += 3; continue; }
             var two = i + 2 <= s.Length ? s.Substring(i, 2) : null;
-            if (two != null && ops2.Contains(two)) { list.Add(new Tok(T.Op, two)); i += 2; continue; }
+            if (two != null && ops2.Contains(two)) { list.Add(new Tok(T.Op, two, i)); i += 2; continue; }
 
-            list.Add(new Tok(T.Op, c.ToString()));
+            list.Add(new Tok(T.Op, c.ToString(), i));
             i++;
         }
-        list.Add(new Tok(T.Eof, ""));
+        list.Add(new Tok(T.Eof, "", s.Length));
         return list;
     }
 
@@ -213,10 +227,21 @@ public static class LuaLite
         private readonly List<Tok> _t;
         private int _i;
 
-        public Parser(List<Tok> t) => _t = t;
+        private readonly string _code;
+
+        public Parser(List<Tok> tokens, string code)
+        {
+            _t = tokens;
+            _code = code;
+        }
+
+        private LuaDiagnostic Syntax(string reason) => Diagnostic(_code, Cur.Offset, "语法", reason);
+
+        private LuaDiagnostic Runtime(Tok token, Exception error) =>
+            Diagnostic(_code, token.Offset, "运行时", error.Message, error);
         public void ExpectEnd()
         {
-            if (Cur.Kind != T.Eof) throw new FormatException($"Lua 语法错误：多余的 '{Cur.Text}'");
+            if (Cur.Kind != T.Eof) throw Syntax($"多余的 '{Cur.Text}'");
         }
 
         private Tok Cur => _t[_i];
@@ -226,7 +251,7 @@ public static class LuaLite
         private bool Accept(string text) { if (Is(text)) { Next(); return true; } return false; }
         private void Expect(string text)
         {
-            if (!Accept(text)) throw new Exception($"Lua 语法错误：期望 '{text}'，实际 '{Cur.Text}'");
+            if (!Accept(text)) throw Syntax($"期望 '{text}'，实际为 {(Cur.Kind == T.Eof ? "脚本结尾" : $"'{Cur.Text}'")}");
         }
 
         private static readonly HashSet<string> BlockEnd = new() { "end", "else", "elseif", "until" };
@@ -236,12 +261,27 @@ public static class LuaLite
             var stmts = new List<Action<LuaEnv>>();
             while (Cur.Kind != T.Eof && !(Cur.Kind == T.Name && BlockEnd.Contains(Cur.Text)))
             {
-                var st = ParseStatement();
-                if (st != null) stmts.Add(st);
+                var token = Cur;
+                Action<LuaEnv> statement;
+                try { statement = ParseStatement(); }
+                catch (FormatException ex) { throw Diagnostic(_code, token.Offset, "语法", ex.Message, ex); }
+                if (statement == null) continue;
+                stmts.Add(env =>
+                {
+                    try
+                    {
+                        env.Tick();
+                        statement(env);
+                    }
+                    catch (Exception ex) when (ex is not (LuaDiagnostic or BreakSignal or ReturnSignal or OperationCanceledException))
+                    {
+                        throw Runtime(token, ex);
+                    }
+                });
             }
             return env =>
             {
-                foreach (var s in stmts) { env.Tick(); s(env); }
+                foreach (var statement in stmts) statement(env);
             };
         }
 
@@ -427,11 +467,11 @@ public static class LuaLite
             if (Is("=") || Is(","))
             {
                 var targets = new List<Func<LuaEnv, Action<object>>>();
-                targets.Add(first.setter ?? throw new Exception("Lua 语法错误：赋值左侧不是变量"));
+                targets.Add(first.setter ?? throw Syntax("赋值左侧不是变量"));
                 while (Accept(","))
                 {
                     var more = ParseSuffixed();
-                    targets.Add(more.setter ?? throw new Exception("Lua 语法错误：赋值左侧不是变量"));
+                    targets.Add(more.setter ?? throw Syntax("赋值左侧不是变量"));
                 }
                 Expect("=");
                 var vals = ParseExprList();
@@ -601,7 +641,7 @@ public static class LuaLite
             else if (Is("false")) { Next(); cur = _ => false; }
             else
             {
-                throw new Exception($"Lua 语法错误：意外的 '{Cur.Text}'");
+                throw Syntax($"意外的 '{Cur.Text}'");
             }
 
             while (true)
@@ -626,6 +666,7 @@ public static class LuaLite
                 }
                 else if (Is("(") || Cur.Kind == T.String || Is("{"))
                 {
+                    var call = Cur;
                     Func<LuaEnv, object[]> args;
                     if (Accept("("))
                     {
@@ -655,8 +696,13 @@ public static class LuaLite
                     {
                         var f = fn(env);
                         var a = args(env);
-                        if (f is LuaFunc lf) return lf.Invoke(a);
-                        throw new Exception("Lua 运行时：尝试调用非函数");
+                        if (f is not LuaFunc function)
+                            throw Diagnostic(_code, call.Offset, "运行时", "尝试调用非函数");
+                        try { return function.Invoke(a); }
+                        catch (Exception ex) when (ex is not (LuaDiagnostic or BreakSignal or ReturnSignal or OperationCanceledException))
+                        {
+                            throw Runtime(call, ex);
+                        }
                     };
                     setter = null;
                 }
@@ -763,6 +809,11 @@ public static class LuaLite
             ? ((long)d).ToString(CultureInfo.InvariantCulture)
             : d.ToString("0.######", CultureInfo.InvariantCulture),
         _ => v.ToString()
+    };
+
+    private static int Hei(object v) => v switch
+    {
+        _ => 0
     };
 
     private static int Len(object v) => v switch
