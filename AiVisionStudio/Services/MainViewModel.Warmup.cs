@@ -43,7 +43,7 @@ public partial class MainViewModel
                 bool dynamic = p.Bindings.Count != 0 || p.Globals.Count != 0;
                 if (dynamic) continue;
                 bool parallel = op.Driver == "Parallel Call";
-                int count = parallel ? Math.Clamp(p.Int("Target Count", 2), 0, 8) : 1;
+                int count = parallel ? Math.Clamp(p.Int("Target Count", 2), 0, ParallelCallSettings.MaxTargets) : 1;
                 for (int i = 1; i <= count; i++)
                 {
                     var name = parallel ? Convert.ToString(p.Group("Target" + i)?.GetValueOrDefault("Program")) : p.Str("Target");

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AiVisionStudio.Algorithm;
@@ -12,7 +13,7 @@ internal static class ResultImageWriter2D
     internal static void Warmup()
     {
         using var sample = new Mat(360, 480, MatType.CV_8UC3, Scalar.All(100));
-        using var marked = WithCaption(sample, new ProductionImageCaption(false, "缺陷类型：预热"), default);
+        using var marked = Annotate(sample, [], new ProductionImageCaption(false, "缺陷类型：预热"), default);
         Cv2.ImEncode(".jpg", marked, out _);
     }
 
@@ -21,13 +22,18 @@ internal static class ResultImageWriter2D
     {
         token.ThrowIfCancellationRequested();
         var extension = Path.GetExtension(path).ToLowerInvariant();
-        // ONNX already paints all detections into a full-resolution 8-bit Mat. Encode that buffer
-        // directly instead of cloning it into a WPF viewer and marshalling a bitmap back.
-        if (overlays.Count == 0 && extension is (".jpg" or ".jpeg") &&
+        // Archive images have a caption. Keep the original JPEG encoder for each
+        // path, but never pass the camera frame through the WPF renderer.
+        if ((overlays.Count == 0 || caption != null) && extension is (".jpg" or ".jpeg") &&
             image.Depth() == MatType.CV_8U && image.Channels() is 1 or 3)
         {
-            using var annotated = caption == null ? null : WithCaption(image, caption, token);
+            using var annotated = caption == null ? null : Annotate(image, overlays, caption, token);
             token.ThrowIfCancellationRequested();
+            if (overlays.Count > 0)
+            {
+                SaveBitmap(ImageView.ToBitmap(annotated, out _, out _), path, extension, jpegQuality);
+                return;
+            }
             if (!Cv2.ImWrite(path, annotated ?? image, new ImageEncodingParam(ImwriteFlags.JpegQuality, jpegQuality)))
                 throw new IOException("JPEG 写入失败：" + path);
             return;
@@ -46,6 +52,11 @@ internal static class ResultImageWriter2D
         }
 
         token.ThrowIfCancellationRequested();
+        SaveBitmap(bitmap, path, extension, jpegQuality);
+    }
+
+    private static void SaveBitmap(BitmapSource bitmap, string path, string extension, int jpegQuality)
+    {
         BitmapEncoder encoder = extension switch
         {
             ".bmp" => new BmpBitmapEncoder(),
@@ -59,9 +70,7 @@ internal static class ResultImageWriter2D
         encoder.Save(stream);
     }
 
-    // Only the caption needs WPF text shaping. Composite its small corner on an
-    // owned copy and let the JPEG codec read that full-resolution BGR buffer.
-    private static Mat WithCaption(Mat source, ProductionImageCaption caption, CancellationToken token)
+    private static Mat Annotate(Mat source, IReadOnlyList<NativeOverlay3D> overlays, ProductionImageCaption caption, CancellationToken token)
     {
         var result = new Mat();
         try
@@ -70,29 +79,67 @@ internal static class ResultImageWriter2D
             else source.CopyTo(result);
             ArchiveRenderThread.ImageDispatcher.Invoke(() =>
             {
-                var label = new System.Windows.Media.DrawingGroup();
-                using (var dc = label.Open())
-                    caption.Draw(dc, new System.Windows.Size(result.Width, result.Height));
-                var w = Math.Min(result.Width, (int)Math.Ceiling(label.Bounds.Right) + 2);
-                var h = Math.Min(result.Height, (int)Math.Ceiling(label.Bounds.Bottom) + 2);
-                using var corner = result.SubMat(new Rect(0, 0, w, h));
-                using var packed = corner.Clone();
-                var background = ImageView.ToBitmap(packed, out _, out _);
-                var visual = new System.Windows.Media.DrawingVisual();
-                using (var dc = visual.RenderOpen())
+                // Keep overlay and caption bounds separate. A single point far from
+                // the caption should not force a full-resolution WPF render.
+                var size = new System.Windows.Size(result.Width, result.Height);
+                if (overlays.Count > 0)
                 {
-                    dc.DrawImage(background, new System.Windows.Rect(0, 0, w, h));
-                    dc.DrawDrawing(label);
+                    var overlay = new NativeOverlay2D();
+                    overlay.SetOverlays(overlays, result.Width, result.Height);
+                    overlay.Measure(size);
+                    overlay.Arrange(new System.Windows.Rect(size));
+                    Composite(result, VisualTreeHelper.GetDrawing(overlay));
+                    token.ThrowIfCancellationRequested();
                 }
-                var tile = new RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                tile.Render(visual);
-                var bgr = new FormatConvertedBitmap(tile, System.Windows.Media.PixelFormats.Bgr24, null, 0);
-                var stride = checked(w * 3);
-                bgr.CopyPixels(System.Windows.Int32Rect.Empty, packed.Data, checked(stride * h), stride);
-                packed.CopyTo(corner);
+                var label = new DrawingGroup();
+                using (var dc = label.Open()) caption.Draw(dc, size);
+                Composite(result, label);
             }, DispatcherPriority.Normal, token);
             return result;
         }
         catch { result.Dispose(); throw; }
+    }
+
+    private static void Composite(Mat image, DrawingGroup drawing)
+    {
+        if (drawing == null) return;
+        var bounds = drawing.Bounds;
+        if (bounds.IsEmpty) return;
+        bounds.Inflate(2, 2); // Include antialiased edge pixels.
+        bounds.Intersect(new System.Windows.Rect(0, 0, image.Width, image.Height));
+        if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) return;
+        int x = (int)bounds.Left, y = (int)bounds.Top;
+        int w = (int)Math.Ceiling(bounds.Right) - x, h = (int)Math.Ceiling(bounds.Bottom) - y;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new TranslateTransform(-x, -y));
+            dc.DrawDrawing(drawing);
+            dc.Pop();
+        }
+        var tile = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        tile.Render(visual);
+        using var pixels = new Mat(h, w, MatType.CV_8UC4);
+        int stride = checked(w * 4), bytes = checked(stride * h);
+        tile.CopyPixels(System.Windows.Int32Rect.Empty, pixels.Data, bytes, stride);
+        // Pbgra32 already contains the foreground multiplied by alpha.
+        var src = pixels.AsRows<Vec4b>();
+        var dst = image.AsRows<Vec3b>();
+        for (int row = 0; row < h; row++)
+        {
+            var input = src[row];
+            var output = dst[y + row].Slice(x, w);
+            for (int i = 0; i < w; i++)
+            {
+                var p = input[i];
+                if (p.Item3 == 0) continue;
+                int remaining = 255 - p.Item3;
+                ref var target = ref output[i];
+                target.Item0 = (byte)(p.Item0 + (target.Item0 * remaining + 127) / 255);
+                target.Item1 = (byte)(p.Item1 + (target.Item1 * remaining + 127) / 255);
+                target.Item2 = (byte)(p.Item2 + (target.Item2 * remaining + 127) / 255);
+            }
+        }
+        GC.KeepAlive(image);
     }
 }

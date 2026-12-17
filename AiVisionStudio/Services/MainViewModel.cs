@@ -1240,6 +1240,8 @@ public partial class MainViewModel : INotifyPropertyChanged
         var values = GetChild(_selectedOp.ParametersRaw as YamlMappingNode, "value") as YamlMappingNode;
         var seen = new HashSet<string>();
         var def = DriverCatalog.Get(_selectedOp.Driver);
+        bool parallel = _selectedOp.Driver == "Parallel Call";
+        if (parallel) seen.Add(ParallelCallSettings.LegacyConcurrency);
         var acquire = _selectedOp.Driver == "ES Device Acquire";
         var deviceKey = GetChild(values, "Device")?.ToString();
         var camera = acquire ? ReadDevices().FirstOrDefault(d => d.Id == deviceKey || d.Name == deviceKey) : null;
@@ -1250,6 +1252,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             foreach (var spec in def.Params)
             {
                 seen.Add(spec.Name);
+                if (parallel && ParallelCallSettings.IsTarget(spec.Name)) continue;
                 var node = GetChild(values, spec.Name);
                 if (acquire && spec.Field == "basic")
                 {
@@ -1275,10 +1278,24 @@ public partial class MainViewModel : INotifyPropertyChanged
                 node ??= DefaultNode(spec);
                 AddParameter(spec.Name, spec.Type, node);
             }
+            if (parallel)
+            {
+                // The exported schema has eight identical groups. Materialize only active
+                // rows and leave any inactive targets untouched in the saved parameters.
+                int count = int.TryParse(GetChild(values, "Target Count")?.ToString(), out var n)
+                    ? Math.Clamp(n, 1, ParallelCallSettings.MaxTargets) : 2;
+                var template = def.Params.First(p => p.Name == "Target1");
+                for (int i = 1; i <= count; i++)
+                {
+                    string key = "Target" + i;
+                    AddParameter(key, "group", GetChild(values, key) ?? DefaultNode(template));
+                }
+            }
         }
         if (values != null)
             foreach (var kv in values.Children)
-                if (seen.Add(kv.Key.ToString()) && !IsUnusedDeviceField(_selectedOp.Driver, kv.Key.ToString()))
+                if (!(parallel && ParallelCallSettings.IsTarget(kv.Key.ToString())) &&
+                    seen.Add(kv.Key.ToString()) && !IsUnusedDeviceField(_selectedOp.Driver, kv.Key.ToString()))
                     AddParameter(kv.Key.ToString(), kv.Value is YamlScalarNode sc ? GuessKind(kv.Key.ToString(), sc.Value ?? "") : "complex", kv.Value);
         foreach (var list in def?.Params.Where(p => p.Type == "list") ?? [])
         {
@@ -1450,10 +1467,11 @@ public partial class MainViewModel : INotifyPropertyChanged
             Status = $"参数已更新：{item.Name}";
             if (SelectedOperation.Driver == "Production Archive" && item.Name is ("Mode" or "Save Rendered" or "Result IM" or "Raw IM"))
                 OnPropertyChanged(nameof(SelectedArchiveImage));
-            if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device")
+            if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device"
+                || SelectedOperation.Driver == "Parallel Call" && item.Name == "Target Count")
                 LoadParams();
             else
-                SynchronizeParameterTree();
+                SynchronizeParameterTree(SelectedOperation.Driver == "Parallel Call" ? item : null);
         }
         catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException)
         {

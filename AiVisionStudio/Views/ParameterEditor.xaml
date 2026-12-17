@@ -31,23 +31,18 @@
                 <ToggleButton x:Name="TargetButton" HorizontalContentAlignment="Left" Padding="7,3" Visibility="Collapsed" ToolTip="搜索并选择目标">
                     <TextBlock Text="{Binding TargetLabel}" TextWrapping="Wrap" />
                 </ToggleButton>
-                <Popup x:Name="TargetPopup" IsOpen="{Binding IsChecked, ElementName=TargetButton, Mode=TwoWay}" PlacementTarget="{Binding ElementName=TargetButton}"
-                       Placement="Bottom" StaysOpen="False" Opened="OnTargetsOpened">
-                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="1" Padding="5" MinWidth="175" Width="{Binding ActualWidth, ElementName=TargetButton}">
-                        <StackPanel>
-                            <TextBox x:Name="TargetSearch" ToolTip="输入名称搜索" Style="{StaticResource ToolTextBox}" TextChanged="OnTargetSearch" PreviewKeyDown="OnTargetKey" />
-                            <ListBox x:Name="TargetList" MaxHeight="220" Style="{StaticResource ToolOutputList}" PreviewMouseLeftButtonUp="OnChooseTarget" PreviewKeyDown="OnTargetKey">
-                                <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ListBox.ItemTemplate>
-                            </ListBox>
-                            <Button x:Name="UseTypedTarget" Content="使用输入的标记名" Visibility="Collapsed" Click="OnUseTypedTarget" />
-                            <TextBlock x:Name="NoTargets" Text="没有匹配的目标" Margin="5" Foreground="{StaticResource TextDim}" />
-                        </StackPanel>
-                    </Border>
-                </Popup>
-                <WrapPanel x:Name="ParallelCount" Visibility="Collapsed">
-                    <Button Content="添加目标" Command="{Binding IncrementCommand}" Padding="5,2" />
-                    <Button Content="移除末项" Command="{Binding DecrementCommand}" Padding="5,2" />
-                </WrapPanel>
+                <DockPanel x:Name="ParallelCount" Visibility="Collapsed" IsEnabled="{Binding CanEditValue}">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource ToolActionButton}" Width="26" Height="27" Margin="3,0,0,0"
+                            Command="{Binding IncrementCommand}" ToolTip="添加目标" AutomationProperties.Name="添加目标">
+                        <Path Data="M1,7 H13 M7,1 V13" Width="14" Height="14" Stroke="{StaticResource Accent}" StrokeThickness="2" />
+                    </Button>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource ToolActionButton}" Width="26" Height="27" Margin="3,0,0,0"
+                            Command="{Binding DecrementCommand}" ToolTip="移除末项" AutomationProperties.Name="移除末项">
+                        <Path Data="M1,7 H13" Width="14" Height="14" Stroke="{StaticResource Accent}" StrokeThickness="2" />
+                    </Button>
+                    <TextBox Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" KeyDown="OnCountKeyDown"
+                             Style="{StaticResource ToolTextBox}" ToolTip="输入目标数量，按 Enter 确认" />
+                </DockPanel>
                 <CheckBox x:Name="BooleanValue" Visibility="Collapsed" IsChecked="{Binding BoolValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource ToolSwitch}" IsEnabled="{Binding CanEditValue}" />
                 <local:ColorParameterEditor x:Name="ColorValue" Visibility="Collapsed" IsEnabled="{Binding CanEditValue}" />
                 <local:StructuredParameterEditor x:Name="RangeValue" Visibility="Collapsed" IsEnabled="{Binding CanEditValue}" />
@@ -92,6 +87,12 @@
             <Grid IsHitTestVisible="True">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="49*" /><ColumnDefinition Width="51*" /><ColumnDefinition Width="23" /></Grid.ColumnDefinitions>
                 <Button x:Name="DrawGeometryButton" Grid.Column="1" Content="✎" Style="{StaticResource ToolIconButton}" Width="26" Margin="29,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" Click="OnDrawGeometry" ToolTip="在预览图中绘制此参数" />
+                <ToggleButton x:Name="ParallelTarget" Grid.Column="1" Visibility="Collapsed" Margin="0,4,3,4"
+                              IsChecked="{Binding IsChecked, ElementName=TargetButton, Mode=TwoWay}"
+                              IsEnabled="{Binding ParallelProgram.CanEditValue, FallbackValue=False}"
+                              HorizontalContentAlignment="Stretch" Padding="7,3" ToolTip="搜索并选择子程序">
+                    <TextBlock Text="{Binding ParallelProgram.TargetLabel}" TextTrimming="CharacterEllipsis" />
+                </ToggleButton>
                 <Button Grid.Column="1" Style="{StaticResource ToolIconButton}" Width="23" HorizontalAlignment="Left" VerticalAlignment="Center" Click="OnBindingClick" ToolTip="{Binding BindingLabel}" Visibility="{Binding CanBind, Converter={StaticResource ToolBooleanVisibility}}">
                     <Path Data="M8,13 L13,8 M5,11 L3,13 C0,16 5,21 8,18 L12,14 C14,12 13,9 11,8 M9,11 C7,10 7,7 9,5 L13,1 C16,-2 21,3 18,6 L16,8" Stroke="{StaticResource Accent}" StrokeThickness="1.7" Width="17" Height="19" Stretch="Uniform" />
                 </Button>
@@ -108,6 +109,19 @@
                 <TextBlock Text="{Binding Error}" Foreground="{StaticResource Fail}" TextWrapping="Wrap" FontSize="11" Margin="15,0,0,5" Visibility="{Binding HasError, Converter={StaticResource ToolBooleanVisibility}}" />
             </StackPanel>
         </Grid>
+        <Popup x:Name="TargetPopup" IsOpen="{Binding IsChecked, ElementName=TargetButton, Mode=TwoWay}"
+               Placement="Bottom" StaysOpen="False" Opened="OnTargetsOpened">
+            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="1" Padding="5" MinWidth="175" Width="{Binding PlacementTarget.ActualWidth, ElementName=TargetPopup}">
+                <StackPanel>
+                    <TextBox x:Name="TargetSearch" ToolTip="输入名称搜索" Style="{StaticResource ToolTextBox}" TextChanged="OnTargetSearch" PreviewKeyDown="OnTargetKey" />
+                    <ListBox x:Name="TargetList" MaxHeight="220" Style="{StaticResource ToolOutputList}" PreviewMouseLeftButtonUp="OnChooseTarget" PreviewKeyDown="OnTargetKey">
+                        <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ListBox.ItemTemplate>
+                    </ListBox>
+                    <Button x:Name="UseTypedTarget" Content="使用输入的标记名" Visibility="Collapsed" Click="OnUseTypedTarget" />
+                    <TextBlock x:Name="NoTargets" Text="没有匹配的目标" Margin="5" Foreground="{StaticResource TextDim}" />
+                </StackPanel>
+            </Border>
+        </Popup>
         <StackPanel x:Name="MatrixPanel" Visibility="Collapsed">
             <DockPanel Height="39">
                 <Button DockPanel.Dock="Right" Content="↗" Style="{StaticResource ToolIconButton}" Click="OnBindingClick" ToolTip="{Binding BindingLabel}" Visibility="{Binding CanBind, Converter={StaticResource ToolBooleanVisibility}}" />

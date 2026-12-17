@@ -64,7 +64,8 @@ internal static class CloudArchiveImages
         var visual = new DrawingVisual();
         using (var drawing = visual.RenderOpen())
         {
-            drawing.DrawRectangle(new VisualBrush(view), null, new Rect(ImageSize));
+            // Arrange has already drawn this frame. Replay it without rasterizing a VisualBrush.
+            drawing.DrawDrawing(VisualTreeHelper.GetDrawing(view));
             caption.Draw(drawing, ImageSize);
         }
         bitmap.Render(visual);

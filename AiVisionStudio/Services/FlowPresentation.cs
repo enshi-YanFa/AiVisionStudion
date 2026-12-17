@@ -153,12 +153,20 @@ public partial class MainViewModel
                 string Input(string key) => Bound(name, key) ? DescribeBinding((YamlMappingNode)AtPath(binds, [name, key])) : AtPath(values, [name, key])?.ToString() ?? "—";
                 return $"下限 {Input("Lower Limit")}，上限 {Input("Upper Limit")}";
             }
+            string ParallelSummary()
+            {
+                if (Bound("Target Count")) return "目标数量取绑定值";
+                var count = int.TryParse(Field("Target Count"), out var n) ? Math.Clamp(n, 0, ParallelCallSettings.MaxTargets) : 2;
+                // Validate every selection even when the row preview is truncated.
+                var targets = Enumerable.Range(1, count).Select(i => Target("Target" + i, "Program")).ToArray();
+                var names = string.Join("、", targets.Take(4));
+                return $"{count} 路 · {names}{(count > 4 ? "…" : "")}";
+            }
             var summary = op.Driver switch
             {
                 "Call" or "Jump" => Target("Target"),
                 "SwitchRecipe" => Target("Recipe"),
-                "Parallel Call" => string.Join("、", Enumerable.Range(1, int.TryParse(Field("Target Count"), out var n) ? Math.Clamp(n, 0, 8) : 2)
-                    .Select(i => Target("Target" + i, "Program"))),
+                "Parallel Call" => ParallelSummary(),
                 "Mark" => FlowLabels.IsBound(op) ? "绑定标记名" : FlowLabels.Name(op),
                 "Delay" => Bound("Time") ? "延时取绑定值" : $"延时 {Field("Time", "1000")} ms",
                 "Value Check" => ConditionSummary(),

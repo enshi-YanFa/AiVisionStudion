@@ -8,6 +8,7 @@ namespace AiVisionStudio.Services;
 
 public partial class ExecutionEngine
 {
+    private sealed record ParallelTarget(string Name, List<Operation> Program, HashSet<int> Reads, HashSet<int> Writes, bool Overlays);
     private sealed record ParallelBranch(ExecutionEngine Engine,List<Operation> Program,HashSet<int> Writes,bool Overlays,BranchLogBuffer Logs,Dictionary<string,Operation> Originals,ExecutionValueSnapshot Inputs,string CursorPrefix)
     {
         public Stopwatch Watch { get; }=new();
@@ -68,14 +69,16 @@ public partial class ExecutionEngine
 
     private bool RunParallel(ParamBag p,Action<string,bool> log,string traceParent=null)
     {
-        var count=p.Int("Target Count",2);
-        if(count<1||count>8)throw new ArgumentException("并行调用目标数量必须在 1..8 范围内");
+        int count = ParallelCallSettings.ReadCount(p.Raw("Target Count"));
+        int workers = ParallelCallSettings.WorkerCount(count);
         if(_parallelDepth+_frames.Count>=128)throw new InvalidOperationException("子程序调用超过 128 层");
         var initialGlobals=Context.Globals;string callId=Context.OperationUuid;
         if(_callOutputs.Remove(callId,out var previous))foreach(var entry in previous)
             if(_outputVersions.TryGetValue(entry.Key,out var version)&&version==entry.Value)
             {Context.OpOutputs.Remove(entry.Key);_outputVersions.Remove(entry.Key);}
-        var branches=new List<ParallelBranch>();var owners=new Dictionary<int,int>();
+        var targets = new ParallelTarget[count];
+        var branches = new ParallelBranch[count];
+        var owners = new Dictionary<int,int>();
         var transferredImages=new HashSet<Mat>(ReferenceEqualityComparer.Instance);
         try
         {
@@ -84,7 +87,7 @@ public partial class ExecutionEngine
                 Context.CancellationToken.ThrowIfCancellationRequested();
                 var target=p.Group("Target"+i)??throw new ArgumentException("并行目标配置不存在：Target"+i);
                 var name=Convert.ToString(target.GetValueOrDefault("Program"));
-                if(name==null||!_programs.TryGetValue(name,out var targetProgram))throw new InvalidOperationException("子程序不存在："+name);
+                if(name==null||!_programs.TryGetValue(name,out var targetProgram))throw new InvalidOperationException($"并行目标 {i} 未选择有效的子程序：{name}");
                 HashSet<int> Permission(string key)
                     => (target.GetValueOrDefault(key) as IReadOnlyDictionary<string,object>??new Dictionary<string,object>())
                         .Where(kv=>kv.Value is true).Select(kv=>kv.Key.StartsWith("IM")&&int.TryParse(kv.Key[2..],out var slot)&&slot>=0&&slot<32?slot:throw new ArgumentException("并行 IM 权限编号无效")).ToHashSet();
@@ -94,6 +97,17 @@ public partial class ExecutionEngine
                     if(!owners.TryAdd(slot,i))throw new InvalidOperationException($"并行目标 Target{owners[slot]} 和 Target{i} 同时请求 IM{slot} 写权限");
                     Context.Images.CheckWrite?.Invoke(slot);Context.Clouds.CheckWrite?.Invoke(slot);
                 }
+                targets[i-1] = new(name, targetProgram, reads, writes, target.GetValueOrDefault("Show Overlays") is not false);
+            }
+
+            int active = 0, peak = 0;
+            var progressGate = new object();
+            // Validate the entire group before any device command. Each worker prepares
+            // only its current target. The parent remains read-only until all workers join.
+            void RunTarget(int index)
+            {
+                int i = index + 1;
+                var (name, targetProgram, reads, writes, overlays) = targets[index];
                 var engine=new ExecutionEngine{MaxOperations=Math.Max(1,MaxOperations-_executed),_preserveOutputsOnStart=true,_parallelDepth=_parallelDepth+_frames.Count};
                 engine.Trace=Trace;engine._traceScope=(traceParent??_traceScope)+"/target"+i;
                 var originals=new Dictionary<string,Operation>();
@@ -111,9 +125,9 @@ public partial class ExecutionEngine
                 }
                 var snapshot=new ExecutionValueSnapshot(Context.CancellationToken);
                 var prefix="@parallel:"+callId+"/Target"+i+"/";
-                var branch=new ParallelBranch(engine,engine._programs[name],writes,target.GetValueOrDefault("Show Overlays") is not false,new(),originals,snapshot,prefix);
+                var branch=new ParallelBranch(engine,engine._programs[name],writes,overlays,new(),originals,snapshot,prefix);
                 // Register before allocating native data so failed setup is cleaned up.
-                branches.Add(branch);
+                branches[index] = branch;
                 var child=engine.Context;
                 child.UseParallelModelScope(Context, callId, i);
                 child.ProjectDir=Context.ProjectDir;child.WriteRoot=Context.WriteRoot;child.RecipePath=Context.RecipePath;
@@ -151,17 +165,51 @@ public partial class ExecutionEngine
                     if(kv.Key.StartsWith(prefix,StringComparison.Ordinal))child.InputFiles[kv.Key[prefix.Length..]]=kv.Value;
                 child.Images.CheckWrite=slot=>CheckWrite(slot,writes);
                 child.Clouds.CheckWrite=slot=>CheckWrite(slot,writes);
-            }
-            //并向限制
-            var tasks=branches.Select(branch=>Task.Run(()=>{
+                Context.CancellationToken.ThrowIfCancellationRequested();
+                lock (progressGate) peak = Math.Max(peak, ++active);
                 branch.Watch.Start();
-                try{return branch.Engine.Run(branch.Program,branch.Logs.Add,Context.CancellationToken);}
-                finally{branch.Watch.Stop();}
-            },Context.CancellationToken)).ToArray();
-            Task.WhenAll(tasks).GetAwaiter().GetResult();
-            Context.CancellationToken.ThrowIfCancellationRequested();
-            foreach(var branch in branches)
+                try{engine.Run(branch.Program,branch.Logs.Add,Context.CancellationToken);}
+                finally
+                {
+                    branch.Watch.Stop();
+                    lock (progressGate) active--;
+                }
+                Context.CancellationToken.ThrowIfCancellationRequested();
                 branch.Executed=branch.Engine._programs.Values.SelectMany(v=>v).Where(op=>op.State is OpState.Ok or OpState.Fail).ToArray();
+                ReleaseBranchInputs(branch, initialGlobals);
+
+                // Each worker owns its branch. Copy large result images here so the
+                // ordered parent commit doesn't serialize every branch's Mat.Clone().
+                bool ok = engine.LastFailCount == 0 && engine.IsCompleted;
+                branch.Output = BuildProgramOutputs(branch.Program, child, ok, out var outputSnapshot);
+                branch.OutputSnapshot = outputSnapshot;
+                branch.Output.Set("Time", branch.Watch.Elapsed.TotalMilliseconds);
+                branch.Output.Set("_driver", "Parallel Call");
+                branch.Output.Set("Message", ok ? "" : "子程序执行失败");
+            }
+
+            int next = -1;
+            void Work()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        int index = Interlocked.Increment(ref next);
+                        if (index >= count) return;
+                        Context.CancellationToken.ThrowIfCancellationRequested();
+                        RunTarget(index);
+                    }
+                }
+                catch
+                {
+                    Interlocked.Exchange(ref next, count);
+                    throw;
+                }
+            }
+            if (workers == 1) Work();
+            else Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Task.Run(Work))).GetAwaiter().GetResult();
+            Context.CancellationToken.ThrowIfCancellationRequested();
             long operations=branches.Sum(branch=>(long)branch.Engine._executed);
             if(_executed+operations>MaxOperations)throw new InvalidOperationException("并行调用超过操作次数限制；分支结果未提交");
             var recipeChanges=branches.Select(b=>b.Engine.Context.RecipePath).Where(path=>path!=Context.RecipePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -169,20 +217,11 @@ public partial class ExecutionEngine
             var changes=new Dictionary<string,object>(StringComparer.Ordinal);
             foreach(var branch in branches)foreach(var kv in branch.Engine.Context.Globals.All)
             {
-                if(initialGlobals.TryGet(kv.Key,out var old)&&ExecutionValueSnapshot.Equivalent(old,kv.Value))continue;
                 if(changes.TryGetValue(kv.Key,out var other)&&!ExecutionValueSnapshot.Equivalent(other,kv.Value))throw new InvalidOperationException("并行子程序写入冲突的全局变量："+kv.Key);
                 changes[kv.Key]=kv.Value;
             }
             var producers=branches.SelectMany(branch=>branch.Executed.Select(op=>(branch,op))).GroupBy(x=>x.op.Uuid).ToArray();
             var ambiguous=producers.Where(group=>group.Count()>1).Select(group=>group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            // Materialize all snapshots before touching parent data.
-            foreach(var branch in branches)
-            {
-                bool ok=branch.Engine.LastFailCount==0&&branch.Engine.IsCompleted;
-                branch.Output=BuildProgramOutputs(branch.Program,branch.Engine.Context,ok,out var snapshot);
-                branch.OutputSnapshot=snapshot;
-                branch.Output.Set("Time",branch.Watch.Elapsed.TotalMilliseconds);branch.Output.Set("_driver","Parallel Call");branch.Output.Set("Message",ok?"":"子程序执行失败");
-            }
             Context.CancellationToken.ThrowIfCancellationRequested();
             // All validation completed. Commit data before notifying UI subscribers.
             if (Context.Inspection == null || branches.All(b => b.Engine.LastFailCount == 0 && b.Engine.IsCompleted))
@@ -196,7 +235,7 @@ public partial class ExecutionEngine
             foreach(var label in overlayState.Labels)Context.DrawTexts.Remove(label);
             overlayState.Dispose();
             var allSuccess=true;
-            for(int i=0;i<branches.Count;i++)
+            for(int i=0;i<branches.Length;i++)
             {
                 var branch=branches[i];var child=branch.Engine.Context;
                 foreach(var slot in branch.Writes)
@@ -229,8 +268,12 @@ public partial class ExecutionEngine
                 LastOkCount+=branch.Engine.LastOkCount;LastFailCount+=branch.Engine.LastFailCount;
                 bool ok=branch.Engine.LastFailCount==0&&branch.Engine.IsCompleted;allSuccess&=ok;
                 Context.Vars.Set("Target"+(i+1),branch.Output.All);
-                OutputImages(Context).Replace("parallel-summary:"+callId+"/"+i,branch.OutputSnapshot.TakeImages(),Context.Images.All.Values);
             }
+            // Replace the entire batch so reducing the target count also releases
+            // the previous frame's summaries for targets no longer scheduled.
+            var summaryImages = new HashSet<Mat>(ReferenceEqualityComparer.Instance);
+            foreach (var branch in branches) summaryImages.UnionWith(branch.OutputSnapshot.TakeImages());
+            OutputImages(Context).Replace("parallel-summary:" + callId + "/all", summaryImages, Context.Images.All.Values);
             _executed+=(int)operations;
             foreach(var group in producers)
             {
@@ -252,11 +295,14 @@ public partial class ExecutionEngine
                 OutputImages(branch.Engine.Context).Release(transferredImages);
             }
             OutputImages(Context).Replace("parallel-values:"+callId,retained,Context.Images.All.Values);
+            Context.OperationSummary = $"{count} 路 · 自动并发上限 {workers} · 峰值 {peak}";
+            Context.Vars.Set("Concurrency Limit", workers);
+            Context.Vars.Set("Peak Concurrency", peak);
             Context.Vars.Set("Result",allSuccess&&branches.All(b=>b.Output.Get("Result") is not false));
             Context.Vars.Set("Warning",ambiguous.Count>0||branches.Any(b=>b.Output.Get("Warning") is true));
             if(ambiguous.Count>0)Context.Vars.Set("Message","同一子程序由多个分支执行；请绑定 Parallel Call 的 TargetN 输出，公共算子 UUID 不提供歧义结果。");
             foreach(var group in producers)OperationCompleted?.Invoke(group.First().branch.Originals[group.Key]);
-            for(int i=0;i<branches.Count;i++)
+            for(int i=0;i<branches.Length;i++)
             {
                 if(branches[i].Logs.Dropped>0)log($"Target{i+1}：省略 {branches[i].Logs.Dropped} 条较早日志（分支日志缓冲上限）",false);
                 foreach(var entry in branches[i].Logs.Entries)log($"Target{i+1}：{entry.Text}",entry.Error);
@@ -267,6 +313,7 @@ public partial class ExecutionEngine
         {
             foreach(var branch in branches)
             {
+                if (branch == null) continue;
                 var child=branch.Engine.Context;
                 var remaining=ExecutionValueSnapshot.FindImages(child.OpOutputs.Values.Cast<object>().Append(child.Globals).Append(child.Vars));
                 remaining.ExceptWith(transferredImages);foreach(var image in remaining)image.Dispose();
@@ -277,6 +324,35 @@ public partial class ExecutionEngine
             }
         }
     }
+    private static void ReleaseBranchInputs(ParallelBranch branch, VarPool initialGlobals)
+    {
+        // Keep only the values needed for the ordered merge. In particular an IM
+        // clone can also be referenced by an output or a changed global.
+        var child = branch.Engine.Context;
+        var produced = branch.Executed.Select(op => op.Uuid).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in child.OpOutputs.Keys.Where(key => !produced.Contains(key)).ToArray())
+            child.OpOutputs.Remove(key);
+        var changes = new VarPool(caseSensitive: true);
+        foreach (var pair in child.Globals.All)
+            if (!initialGlobals.TryGet(pair.Key, out var old) || !ExecutionValueSnapshot.Equivalent(old, pair.Value))
+                changes.Set(pair.Key, pair.Value);
+        child.Globals = changes;
+
+        // Execution is over. Pool cleanup must also be able to detach read-only slots.
+        child.Images.CheckWrite = null;
+        child.Clouds.CheckWrite = null;
+        foreach (int slot in child.Images.All.Keys.Where(slot => !branch.Writes.Contains(slot)).ToArray())
+            child.Images.Detach(slot);
+        foreach (int slot in child.Clouds.All.Select(pair => pair.Key).Where(slot => !branch.Writes.Contains(slot)).ToArray())
+            child.Clouds.Remove(slot);
+        foreach (int slot in child.Profiles.Keys.Where(slot => !branch.Writes.Contains(slot)).ToArray())
+            child.Profiles.Remove(slot);
+        var retained = ExecutionValueSnapshot.FindImages(child.OpOutputs.Values.Cast<object>().Append(changes).Append(child.Vars));
+        retained.UnionWith(child.Images.All.Values);
+        branch.Inputs.ReleaseImages(retained);
+        branch.Inputs.Dispose();
+    }
+
     private static void CheckWrite(int slot,HashSet<int> writes)
     {if(!writes.Contains(slot))throw new InvalidOperationException($"并行子程序没有 IM{slot} 写权限");}
 
