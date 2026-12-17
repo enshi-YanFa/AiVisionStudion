@@ -659,6 +659,7 @@ public partial class ExecutionEngine
                     break;
                 case "Parallel Call":
                     success = RunParallel(p, Context.Inspection == null ? log : Context.Log, traceTicket?.Key);
+                    op.RuntimeSummary = Context.OperationSummary;
                     break;
                 default:
                     implementation = OperatorRegistry.Resolve(op.Driver, Context, op.Uuid) ?? throw new NotSupportedException($"未实现：{op.Driver}");

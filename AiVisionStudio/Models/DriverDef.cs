@@ -104,6 +104,12 @@ public static class DriverCatalog
                 foreach (var output in outputs.EnumerateArray())
                     definition.Outputs.Add(ReadSpec(output, Text(output, "name"), "output", null, definition.Driver));
 
+            if (definition.Driver == "Parallel Call")
+            {
+                var count = definition.Params.Single(p => p.Name == "Target Count");
+                count.Minimum = 1;
+                count.Maximum = ParallelCallSettings.MaxTargets;
+            }
             if (definition.Driver == "LoadPointCloud")
             {
                 definition.Params.Add(new ParamSpec

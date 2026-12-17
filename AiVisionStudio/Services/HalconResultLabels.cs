@@ -1,6 +1,7 @@
 #if HALCON_DL
 using AiVisionStudio.Algorithm.Impl;
 using OpenCvSharp;
+using System.Security.Cryptography.Pkcs;
 
 namespace AiVisionStudio.Services;
 

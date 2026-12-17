@@ -49000,6 +49000,8 @@
     "message_100007": "未知异常。",
     "message_100008": "内存不足。",
     "Target Count": "目标程序数量",
+    "Concurrency Limit": "并发上限",
+    "Peak Concurrency": "并发峰值",
     "Target1": "目标程序1",
     "Target2": "目标程序2",
     "Target3": "目标程序3",

@@ -72,6 +72,13 @@ public partial class MainViewModel
                 if (listMembers.Contains(item.Name))
                     continue;
                 var spec = schema?.Params.FirstOrDefault(p => p.Name == item.Name);
+                if (schema?.Driver == "Parallel Call" && ParallelCallSettings.IsTarget(item.Name))
+                {
+                    // The original visibility rules enumerate only counts up to eight.
+                    var template = schema.Params.First(p => p.Name == "Target1");
+                    spec = new ParamSpec { Name = item.Name, DisplayName = "目标程序 " + item.Name[6..],
+                        Type = "group", Children = template.Children };
+                }
                 var actualField = spec?.Field ?? (item.Name.StartsWith("IM ", StringComparison.Ordinal) ? "input" : "basic");
                 if (actualField is not ("input" or "basic" or "advance" or "render"))
                     actualField = "basic";
@@ -164,7 +171,7 @@ public partial class MainViewModel
                 } : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
-            IsExpanded = path.Length == 1 && name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),
+            IsExpanded = driver != "Parallel Call" && path.Length == 1 && name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),
             Commit = CommitParameterNode,
             CommitObject = CommitParameterObject
         };
@@ -202,6 +209,8 @@ public partial class MainViewModel
                 node.Children.Add(BuildParameterNode(child.Name, [.. path, child.Name], childValue, child, node));
                 seen.Add(child.Name);
             }
+            if (driver == "Parallel Call" && path.Length == 1 && ParallelCallSettings.IsTarget(name))
+                node.ParallelProgram = node.Children.FirstOrDefault(c => c.Name == "Program");
             foreach (var pair in mapping.Children)
                 if (seen.Add(pair.Key.ToString()))
                     node.Children.Add(BuildParameterNode(pair.Key.ToString(), [.. path, pair.Key.ToString()], pair.Value,
@@ -302,7 +311,8 @@ public partial class MainViewModel
             }
             if (item.HasError)
                 throw new FormatException(item.Error);
-            SynchronizeParameterTree();
+            // OnParameterChanged has already refreshed this independent target.
+            if (SelectedOperation.Driver != "Parallel Call") SynchronizeParameterTree();
         }
         catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException or InvalidOperationException)
         {
@@ -455,16 +465,19 @@ public partial class MainViewModel
     }
 
     /// <summary>重新计算条件可见性和绑定只读状态，避免切换类型后仍编辑隐藏字段。</summary>
-    private void SynchronizeParameterTree()
+    private void SynchronizeParameterTree(ParamItem parallelItem = null)
     {
         if (SelectedOperation == null)
             return;
-        var values = new YamlMappingNode(Params.Select(p => new KeyValuePair<YamlNode, YamlNode>(new YamlScalarNode(p.Name), ReadItem(p))));
+        IEnumerable<ParamItem> items = parallelItem == null ? Params : [parallelItem];
+        var values = new YamlMappingNode(items.Select(p => new KeyValuePair<YamlNode, YamlNode>(new YamlScalarNode(p.Name), ReadItem(p))));
         var defaults = DriverCatalog.Get(SelectedOperation.Driver)?.ParameterBind is { } template ? JsonToYaml(template) : null;
         var hikSensors = SelectedOperation.Driver == "Capture"
             ? ReadDevices().Where(d => d.Protocol == "海康 MVS").SelectMany(d => new[] { d.Name, d.Id }).ToHashSet()
             : null;
-        foreach (var node in AllParameterNodes)
+        var nodes = parallelItem == null ? AllParameterNodes :
+            Walk(ParameterGroups.SelectMany(g => g.Items).Where(n => n.Name == parallelItem.Name));
+        foreach (var node in nodes)
         {
             var data = AtPath(values, node.Path);
             if (_nodeDrafts.TryGetValue((node.OperationId, NodePathKey(node)), out var draft))

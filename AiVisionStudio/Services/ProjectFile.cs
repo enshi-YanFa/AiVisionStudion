@@ -167,6 +167,12 @@ public static partial class ProjectFile
         if (string.IsNullOrWhiteSpace(op.Name)) op.Name = op.Driver;
         if (op.Driver == "Capture" && op.ParametersRaw is YamlMappingNode parameters)
             UpgradeCaptureChannels(parameters);
+        if (op.Driver == "Parallel Call" && op.ParametersRaw is YamlMappingNode parallel)
+        {
+            // Retire manual limits together with any bindings to old project variables.
+            (Get(parallel, "value") as YamlMappingNode ?? parallel).Children.Remove(ParallelCallSettings.LegacyConcurrency);
+            (Get(parallel, "bind") as YamlMappingNode)?.Children.Remove(ParallelCallSettings.LegacyConcurrency);
+        }
         if (op.Driver == "Production Archive" && op.ParametersRaw is YamlMappingNode archive)
         {
             // Remove the retired setting on load so the generic editor cannot reintroduce it as an extra field.

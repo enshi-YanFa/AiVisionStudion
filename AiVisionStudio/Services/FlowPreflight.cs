@@ -65,8 +65,7 @@ public partial class ExecutionEngine
             }
 
             if (Bound("Target Count")) return;
-            int count = p.Int("Target Count", 2);
-            if (count is < 1 or > 8) throw new FlowConfigurationError(op, "并行目标数量必须在 1 到 8 之间");
+            int count = ParallelCallSettings.ReadCount(p.Raw("Target Count"));
             var writers = new Dictionary<int, int>();
             for (int i = 1; i <= count; i++)
             {
@@ -74,7 +73,13 @@ public partial class ExecutionEngine
                 if (Bound(key)) continue;
                 var group = p.LiteralValues.GetValueOrDefault(key) as IReadOnlyDictionary<string, object>
                     ?? throw new FlowConfigurationError(op, $"未配置并行目标 {i}");
-                if (!Bound(key + ".Program")) CheckCall(Convert.ToString(group.GetValueOrDefault("Program")));
+                if (!Bound(key + ".Program"))
+                {
+                    var name = Convert.ToString(group.GetValueOrDefault("Program"));
+                    if (!byName.ContainsKey(name ?? ""))
+                        throw new FlowConfigurationError(op, $"并行目标 {i} 未选择有效的子程序：{name}");
+                    CheckCall(name);
+                }
                 var permission = key + ".IM Write Permission";
                 if (Bound(permission) || group.GetValueOrDefault("IM Write Permission") is not IReadOnlyDictionary<string, object> slots) continue;
                 foreach (var (keyName, enabled) in slots)

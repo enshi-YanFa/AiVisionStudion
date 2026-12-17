@@ -101,19 +101,19 @@ public partial class ExecutionEngine
         }
     }
 
-    private void ClearSkipped(Frame frame,int start,int end)
+    private void ClearSkipped(Frame frame, int start, int end)
     {
-        for(int i=start;i<Math.Min(end,frame.Operations.Count);i++)
+        for (int i = start; i < Math.Min(end, frame.Operations.Count); i++)
         {
-            var op=frame.Operations[i];
-            Context.OpOutputs.Remove(op.Uuid);_outputVersions.Remove(op.Uuid);
-            op.State=op.Enabled?OpState.None:OpState.Disabled;op.ElapsedMs=0;op.ErrorMessage=null;
-            if(op.Driver is "Call" or "Parallel Call")
+            var op = frame.Operations[i];
+            Context.OpOutputs.Remove(op.Uuid); _outputVersions.Remove(op.Uuid);
+            op.State = op.Enabled ? OpState.None : OpState.Disabled; op.ElapsedMs = 0; op.ErrorMessage = null;
+            if (op.Driver is "Call" or "Parallel Call")
             {
-                if(_callOutputs.Remove(op.Uuid,out var prior))
-                    foreach(var entry in prior)
-                        if(_outputVersions.TryGetValue(entry.Key,out long version)&&version==entry.Value)
-                        {Context.OpOutputs.Remove(entry.Key);_outputVersions.Remove(entry.Key);}
+                if (_callOutputs.Remove(op.Uuid, out var prior))
+                    foreach (var entry in prior)
+                        if (_outputVersions.TryGetValue(entry.Key, out long version) && version == entry.Value)
+                        { Context.OpOutputs.Remove(entry.Key); _outputVersions.Remove(entry.Key); }
             }
         }
     }

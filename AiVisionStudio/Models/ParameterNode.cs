@@ -68,6 +68,7 @@ public sealed class ParameterNode : INotifyPropertyChanged
     public Func<IEnumerable<string>> AvailableTargets { get; init; }
     public bool AllowTypedTarget { get; init; }
     public bool IsParallelCount { get; init; }
+    public ParameterNode ParallelProgram { get; set; }
     public string TargetLabel => string.IsNullOrEmpty(Value) ? "选择目标…" : Value;
     public bool IsNumeric => !IsGroup && Kind is "float" or "double" or "int" or "integer" or "number";
     public bool IsFile => Kind is "openfile" or "savefile" or "file" or "opendirectory" or "savedirectory";
@@ -83,8 +84,8 @@ public sealed class ParameterNode : INotifyPropertyChanged
 
     public ParameterNode()
     {
-        IncrementCommand = new RelayCommand(_ => Step(1), _ => CanEditValue && IsNumeric && (!IsParallelCount || Value != "8"));
-        DecrementCommand = new RelayCommand(_ => Step(-1), _ => CanEditValue && IsNumeric && (!IsParallelCount || Value != "2" && Value != "1"));
+        IncrementCommand = new RelayCommand(_ => Step(1), _ => CanEditValue && IsNumeric && (!IsParallelCount || Value != ParallelCallSettings.MaxTargets.ToString()));
+        DecrementCommand = new RelayCommand(_ => Step(-1), _ => CanEditValue && IsNumeric && (!IsParallelCount || Value != "1"));
         BrowseCommand = new RelayCommand(_ => Browse(), _ => CanEditValue);
     }
 

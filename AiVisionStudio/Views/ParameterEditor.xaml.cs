@@ -81,7 +81,12 @@ public partial class ParameterEditor : UserControl
     {
         if (_node == null || Leaf == null) return;
         var structured = _node.Kind is "matrix" or "range";
-        GroupChildren.ItemsSource = _node.IsGroup && !structured && _node.IsExpanded && _node.IsVisible ? _node.Children : null;
+        var program = _node.ParallelProgram;
+        ParallelTarget.Visibility = program == null ? Visibility.Collapsed : Visibility.Visible;
+        TargetPopup.PlacementTarget = program == null ? TargetButton : ParallelTarget;
+        GroupChildren.ItemsSource = _node.IsGroup && !structured && _node.IsExpanded && _node.IsVisible
+            ? program == null ? _node.Children : _node.Children.Where(child => child != program)
+            : null;
         Leaf.Visibility = _node.IsGroup && _node.Kind != "range" ? Visibility.Collapsed : Visibility.Visible;
         Group.Visibility = _node.IsGroup && !structured ? Visibility.Visible : Visibility.Collapsed;
         MatrixPanel.Visibility = _node.Kind == "matrix" ? Visibility.Visible : Visibility.Collapsed;
@@ -118,6 +123,13 @@ public partial class ParameterEditor : UserControl
         editor.Visibility = Visibility.Visible;
     }
 
+    private void OnCountKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        ((TextBox)sender).GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+    }
+
     private void OnTargetsOpened(object sender, EventArgs e)
     {
         TargetSearch.Clear();
@@ -129,11 +141,12 @@ public partial class ParameterEditor : UserControl
 
     private void FilterTargets()
     {
-        if (TargetList == null || _node?.AvailableTargets == null) return;
-        var items = _node.AvailableTargets().Where(name => name.Contains(TargetSearch.Text, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var target = _node?.ParallelProgram ?? _node;
+        if (TargetList == null || target?.AvailableTargets == null) return;
+        var items = target.AvailableTargets().Where(name => name.Contains(TargetSearch.Text, StringComparison.OrdinalIgnoreCase)).ToArray();
         TargetList.ItemsSource = items;
-        TargetList.SelectedItem = items.Contains(_node.Value) ? _node.Value : items.FirstOrDefault();
-        bool canEnterName = _node.AllowTypedTarget && !string.IsNullOrWhiteSpace(TargetSearch.Text)
+        TargetList.SelectedItem = items.Contains(target.Value) ? target.Value : items.FirstOrDefault();
+        bool canEnterName = target.AllowTypedTarget && !string.IsNullOrWhiteSpace(TargetSearch.Text)
             && !items.Contains(TargetSearch.Text, StringComparer.Ordinal);
         UseTypedTarget.Visibility = canEnterName ? Visibility.Visible : Visibility.Collapsed;
         NoTargets.Visibility = items.Length == 0 && !canEnterName ? Visibility.Visible : Visibility.Collapsed;
@@ -161,7 +174,8 @@ public partial class ParameterEditor : UserControl
     private void SelectTarget(string value)
     {
         TargetButton.IsChecked = false;
-        if (_node?.CanEditValue == true) _node.Value = value;
+        var target = _node?.ParallelProgram ?? _node;
+        if (target?.CanEditValue == true) target.Value = value;
     }
 
     private void OnBindingClick(object sender, RoutedEventArgs e)

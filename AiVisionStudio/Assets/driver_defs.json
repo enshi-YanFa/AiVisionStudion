@@ -201459,12 +201459,24 @@
     "params": [
       { "field": "basic", "type": "string", "name": "First String", "default": "", "support": ["string"] },
       { "field": "basic", "type": "string", "name": "Second String", "default": "", "support": ["string"] },
-      { "field": "basic", "type": "string", "name": "Separator", "default": "", "support": ["string"] }
+      { "field": "basic", "type": "string", "name": "Separator", "default": "", "support": ["string"] },
+      {
+        "field": "input",
+        "type": "list",
+        "name": "_input_list",
+        "display_name": "追加字符串",
+        "prefix": "string",
+        "children": { "Value": { "type": "string", "display_name": "字符串", "default": "", "support": ["string"] } },
+        "value": { "Value": "" },
+        "bind": ["Value"],
+        "default": []
+      }
     ],
     "outputs": [
       { "name": "Text", "type": "string" }
     ],
     "parameter_values": {
+      "_input_list": [],
       "First String": "",
       "Second String": "",
       "Separator": ""
