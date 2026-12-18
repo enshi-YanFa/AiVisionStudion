@@ -18,6 +18,7 @@ public sealed class ToolListEditor : UserControl
     private ParameterNode _list;
     private readonly DataGrid _table;
     private readonly Button _add;
+    private readonly TextBlock _title;
     private readonly List<ParameterNode> _observed = new();
     private bool _pending;
     public ToolListEditor()
@@ -26,7 +27,8 @@ public sealed class ToolListEditor : UserControl
         var header = new DockPanel { Height = 36, Background = Brush("#323233"), LastChildFill = true };
         _add = new Button { Content = "+ 添加", Width = 65, Height = 26, Margin = new Thickness(5), Background = Brush("#2D3943"), Foreground = Brush("#4D98BD"), BorderThickness = new Thickness(0) };
         DockPanel.SetDock(_add, Dock.Right); header.Children.Add(_add);
-        header.Children.Add(new TextBlock { Text = "表单设计", Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center });
+        _title = new TextBlock { Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        header.Children.Add(_title);
         DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         _table = new DataGrid { AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false, CanUserResizeRows = false,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -42,6 +44,11 @@ public sealed class ToolListEditor : UserControl
         cellStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
         cellStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(5,0,5,0)));
         cellStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+        // Keep the selected row readable when a modal editor takes keyboard focus.
+        var selectedCell = new Trigger { Property = DataGridCell.IsSelectedProperty, Value = true };
+        selectedCell.Setters.Add(new Setter(Control.BackgroundProperty, ThemeBrush.Resource("Selected")));
+        selectedCell.Setters.Add(new Setter(Control.ForegroundProperty, ThemeBrush.Resource("Text")));
+        cellStyle.Triggers.Add(selectedCell);
         _table.CellStyle = cellStyle;
         _table.LoadingRow += (_, e) => e.Row.Header = e.Row.GetIndex();
         _table.SelectionChanged += (_, _) =>
@@ -67,7 +74,11 @@ public sealed class ToolListEditor : UserControl
         Build();
     }
     private void GroupsChanged(object sender, NotifyCollectionChangedEventArgs e) => Schedule();
-    private void NodeChanged(object sender, PropertyChangedEventArgs e) { if (e.PropertyName == nameof(ParameterNode.IsVisible)) Schedule(); }
+    private void NodeChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ParameterNode.IsVisible) ||
+            (e.PropertyName == nameof(ParameterNode.Value) && sender is ParameterNode { Path: ["Mode"] })) Schedule();
+    }
     private void Schedule()
     {
         if (_pending) return; _pending = true;
@@ -82,17 +93,32 @@ public sealed class ToolListEditor : UserControl
         _table.ItemsSource = _list?.Children;
         _add.Command = _list?.AddItemCommand;
         if (_list == null) return;
-        _table.Columns.Add(new DataGridTextColumn { Header = "序号", Binding = new Binding { Converter = new RowNumberConverter() }, IsReadOnly = true, Width = 55 });
+        bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
+        var mode = archive ? _vm.AllParameterNodes.FirstOrDefault(node => node.Path is ["Mode"]) : null;
+        if (mode != null) { _observed.Add(mode); mode.PropertyChanged += NodeChanged; }
+        _title.Text = archive ? _list.DisplayName : "表单设计";
+        _title.ToolTip = _title.Text;
+        _table.FrozenColumnCount = 0;
+        if (!archive) _table.Columns.Add(new DataGridTextColumn { Header = "序号", Binding = new Binding { Converter = new RowNumberConverter() }, IsReadOnly = true, Width = 55 });
         var nameCell = new FrameworkElementFactory(typeof(Button));
         nameCell.SetBinding(ContentControl.ContentProperty, new Binding(nameof(ParameterNode.Name)));
         nameCell.SetValue(Control.ForegroundProperty, Brush("#C0C0C5"));
         nameCell.SetValue(Control.BackgroundProperty, Brushes.Transparent);
         nameCell.SetValue(Control.BorderThicknessProperty, new Thickness(0));
         nameCell.AddHandler(Button.ClickEvent, new RoutedEventHandler(Rename));
-        _table.Columns.Add(new DataGridTemplateColumn { Header = "名称", CellTemplate = new DataTemplate { VisualTree = nameCell }, Width = 110 });
+        if (archive)
+        {
+            nameCell.SetBinding(ToolTipProperty, new Binding(nameof(ParameterNode.Name)) { StringFormat = "点击修改名称 · {0}" });
+            nameCell.SetValue(Control.PaddingProperty, new Thickness(2));
+        }
+        _table.Columns.Add(new DataGridTemplateColumn { Header = "名称", CellTemplate = new DataTemplate { VisualTree = nameCell }, Width = archive ? 90 : 110 });
+        if (archive) _table.FrozenColumnCount = 1;
         var fields = _list.Specification?.Children ?? [];
         foreach (var fieldGroup in fields.GroupBy(field => field.DisplayName))
         {
+            // An empty table has no row nodes to evaluate the mode dependency.
+            if (_list.Children.Count == 0 && fieldGroup.All(field => field.Type == "archive_coordinate" &&
+                field.Depends?.GetProperty("Mode").GetString() != mode?.Value)) continue;
             var names = fieldGroup.Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
             var members = _list.Children.SelectMany(row => row.Children.Where(node => names.Contains(node.Name))).ToArray();
             foreach (var member in members) { _observed.Add(member); member.PropertyChanged += NodeChanged; }
@@ -101,14 +127,17 @@ public sealed class ToolListEditor : UserControl
             factory.SetValue(ParameterEditor.CompactProperty, true);
             factory.SetBinding(DataContextProperty, new Binding { Converter = new ActiveFieldConverter(names) });
             var width = fieldGroup.Any(field => field.Type == "string" || field.Name == "Expression") ? 220 : fieldGroup.All(field => field.Type == "bool") ? 90 : 200;
+            if (archive) width = fieldGroup.First().Name switch { "Value" => 155, "Show" => 80, "Digits" => 70, "Unit" => 60, _ => 66 };
             _table.Columns.Add(new DataGridTemplateColumn { Header = fieldGroup.Key, CellTemplate = new DataTemplate { VisualTree = factory },
-                Width = new DataGridLength(width), MinWidth = Math.Min(width, 170) });
+                Width = archive && names.Contains("Value") ? new DataGridLength(1, DataGridLengthUnitType.Star) : new DataGridLength(width),
+                MinWidth = Math.Min(width, 170) });
         }
         var actions = new FrameworkElementFactory(typeof(StackPanel));
         actions.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
         foreach (var direction in new[] { -1, 1 })
         {
             var move = new FrameworkElementFactory(typeof(Button));
+            if (archive) move.SetValue(StyleProperty, FindResource("ToolIconButton"));
             move.SetValue(ContentControl.ContentProperty, direction < 0 ? "↑" : "↓");
             move.SetValue(Control.ForegroundProperty, Brush("#9DA1A9"));
             move.SetValue(Control.BackgroundProperty, Brushes.Transparent);
@@ -122,25 +151,31 @@ public sealed class ToolListEditor : UserControl
             actions.AppendChild(move);
         }
         var remove = new FrameworkElementFactory(typeof(Button));
+        if (archive)
+        {
+            remove.SetValue(StyleProperty, FindResource("ToolIconButton"));
+            remove.SetValue(WidthProperty, 44.0);
+        }
         remove.SetValue(ContentControl.ContentProperty, "删除");
         remove.SetValue(Control.ForegroundProperty, Brush("#9DA1A9"));
         remove.SetValue(Control.BackgroundProperty, Brushes.Transparent);
         remove.SetValue(Control.BorderThicknessProperty, new Thickness(0));
         remove.SetBinding(Button.CommandProperty, new Binding(nameof(ParameterNode.RemoveItemCommand)));
         actions.AppendChild(remove);
-        _table.Columns.Add(new DataGridTemplateColumn { Header = "操作", Width = 105, CellTemplate = new DataTemplate { VisualTree = actions } });
+        _table.Columns.Add(new DataGridTemplateColumn { Header = "操作", Width = archive ? 100 : 105, CellTemplate = new DataTemplate { VisualTree = actions } });
     }
 
     private void Rename(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: ParameterNode row } || _vm?.SelectedOperation?.Driver is not ("Write CSV" or "Create Table")) return;
+        if (sender is not Button { DataContext: ParameterNode row } || _vm?.SelectedOperation?.Driver is not ("Write CSV" or "Create Table" or "Production Archive")) return;
         if (_vm.SelectedOperation.Driver == "Create Table" && row.Name is "Id" or "InsertTime" or "OKNG") return;
         var window = new Window { Title = "名称", Width = 360, Height = 185, Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = Brush("#27272A"), Foreground = Brush("#D0D0D4"), ShowInTaskbar = false };
         var panel = new StackPanel { Margin = new Thickness(16) };
         var name = new TextBox { Text = row.Name, MaxLength = 32, Style = (Style)FindResource("ToolTextBox") };
         var error = new TextBlock { Foreground = Brush("#DA6B6B"), Margin = new Thickness(0,8,0,8) };
-        var apply = new Button { Content = "确定", Style = (Style)FindResource("ToolActionButton"), HorizontalAlignment = HorizontalAlignment.Right };
+        var apply = new Button { Content = "确定", IsDefault = true, Style = (Style)FindResource("ToolActionButton"), HorizontalAlignment = HorizontalAlignment.Right };
+        window.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
         apply.Click += (_, _) => { if (_vm.RenameParameterListMember(_list, row.Name, name.Text, out var message)) window.DialogResult = true; else error.Text = message; };
         panel.Children.Add(name); panel.Children.Add(error); panel.Children.Add(apply); window.Content = panel; window.ShowDialog();
     }

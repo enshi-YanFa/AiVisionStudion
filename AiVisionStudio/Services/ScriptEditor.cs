@@ -50,18 +50,41 @@ public partial class MainViewModel
         var values = GetChild(root, "value") as YamlMappingNode;
         if (values == null || GetChild(values, list.Name) is not YamlSequenceNode names) return false;
         if (name == previous) return true;
+        bool archive = SelectedOperation.Driver == "Production Archive";
+        if (archive && (name.IndexOfAny(['.', '{', '}', '\r', '\n']) >= 0 || name.StartsWith('_') ||
+            name is "无判定" or "本轮触发时间" || Algorithm.Impl.ArchiveFields.Tokens.Contains(name) ||
+            DriverCatalog.Get("Production Archive").Params.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ||
+            names.Children.Any(n => n.ToString() != previous && n.ToString().Equals(name, StringComparison.OrdinalIgnoreCase))))
+        { error = "名称重复、与系统变量冲突或含有 . { } 等特殊字符"; return false; }
         if (GetChild(values, name) != null || names.Children.Any(node => node.ToString() == name)) { error = "名称已存在"; return false; }
         var index = names.Children.ToList().FindIndex(node => node.ToString() == previous);
         if (index < 0) return false;
         names.Children[index] = new YamlScalarNode(name);
         Rename(values);
         Rename(GetChild(root, "bind") as YamlMappingNode);
+        if (archive) UpdateArchiveReferences(values, previous, name);
         BeforeEdit(); SelectedOperation.ParametersRaw = root; AfterEdit(); LoadParams();
         return true;
         void Rename(YamlMappingNode mapping)
         {
             if (mapping == null || !mapping.Children.Remove(new YamlScalarNode(previous), out var value)) return;
             mapping.Children[new YamlScalarNode(name)] = value;
+        }
+    }
+
+    private static void UpdateArchiveReferences(YamlMappingNode values, string previous, string name)
+    {
+        if (GetChild(values, "State Source")?.ToString() == previous)
+        {
+            values.Children["State Source"] = name ?? "无判定";
+            if (name == null) values.Children["Save Condition"] = "全部保存";
+        }
+        if (GetChild(values, "Time Source")?.ToString() == previous)
+            values.Children["Time Source"] = name ?? "本轮触发时间";
+        if (GetChild(values, "File Template") is YamlScalarNode { Value: { } template })
+        {
+            string updated = template.Replace("{" + previous + "}", name == null ? "" : "{" + name + "}");
+            values.Children["File Template"] = string.IsNullOrWhiteSpace(updated) ? Algorithm.Impl.ArchiveFields.DefaultTemplate : updated;
         }
     }
 

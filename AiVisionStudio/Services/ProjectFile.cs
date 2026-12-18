@@ -178,8 +178,71 @@ public static partial class ProjectFile
             // Remove the retired setting on load so the generic editor cannot reintroduce it as an extra field.
             (Get(archive, "value") as YamlMappingNode ?? archive).Children.Remove("Save Clouds");
             (Get(archive, "bind") as YamlMappingNode)?.Children.Remove("Save Clouds");
+            UpgradeArchiveFields(archive);
         }
         return op;
+    }
+
+    private static void UpgradeArchiveFields(YamlMappingNode archive)
+    {
+        var values = Get(archive, "value") as YamlMappingNode ?? archive;
+        var schedule = Scalar(values, "Shift Schedule");
+        if (schedule.StartsWith("仅白班 ", StringComparison.Ordinal))
+            Set(values, "Shift Schedule", schedule[1..]);
+        else if (Get(values, "Shift Schedule") == null)
+        {
+            int Hour(string key, int fallback) => int.TryParse(Scalar(values, key), out int h) ? h : fallback;
+            Set(values, "Shift Schedule", Get(values, "Day Start Hour") != null || Get(values, "Night Start Hour") != null
+                ? ArchiveSchedule.Legacy(Hour("Day Start Hour", 8), Hour("Night Start Hour", 20)) : ArchiveSchedule.Default);
+            values.Children.Remove("Day Start Hour");
+            values.Children.Remove("Night Start Hour");
+        }
+        var bindings = Get(archive, "bind") as YamlMappingNode;
+        bool is3D = Scalar(values, "Mode") == "3D";
+        if (Get(values, "_input_list") is YamlSequenceNode existing)
+        {
+            // Drop only the retired visibility binding. Keep the value binding and manual setting.
+            foreach (var name in existing.Children.OfType<YamlScalarNode>())
+            {
+                (Get(bindings, name.Value) as YamlMappingNode)?.Children.Remove("Show");
+                if (Get(values, name.Value) is not YamlMappingNode row) continue;
+                bool hidden = Scalar(row, "Show") switch
+                {
+                    "隐藏" => true,
+                    "仅 2D NG" => is3D,
+                    "仅 3D" => !is3D,
+                    _ => false
+                };
+                Set(row, "Show", hidden ? "隐藏" : "显示");
+            }
+            return;
+        }
+        if (Get(values, "_input_list") != null) return;
+        var rows = new YamlSequenceNode();
+        values.Add("_input_list", rows);
+        if (Move("Barcode", "条码"))
+            Set(values, "File Template", "{时间戳}_{条码}_{判定}_{图像类型}");
+        if (Move("State", "检测结果")) Set(values, "State Source", "检测结果");
+        Move("Defects", "缺陷类型", is3D ? "隐藏" : "显示");
+        Move("Height Difference", "3D 高度差", is3D ? "显示" : "隐藏", "3", "mm");
+        if (Move("Station Time", "过站时间", "隐藏")) Set(values, "Time Source", "过站时间");
+
+        bool Move(string key, string name, string show = "显示", string digits = "原值", string unit = "")
+        {
+            var value = Get(values, key) as YamlScalarNode;
+            var link = Get(bindings, key) as YamlMappingNode;
+            values.Children.Remove(key);
+            bindings?.Children.Remove(key);
+            bool bound = ScalarBool(link, "_binded", false) || ScalarBool(link, "_global", false);
+            if (!bound && string.IsNullOrWhiteSpace(value?.Value)) return false;
+            rows.Add(name);
+            values.Add(name, new YamlMappingNode
+            {
+                { "Value", value ?? new YamlScalarNode("") }, { "Show", show }, { "Digits", digits }, { "Unit", unit }
+            });
+            if (bound) bindings.Add(name, new YamlMappingNode { { "Value", link } });
+            return true;
+        }
     }
 
     private static void UpgradeCaptureChannels(YamlMappingNode parameters)

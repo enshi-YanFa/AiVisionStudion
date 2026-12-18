@@ -8,6 +8,7 @@ namespace AiVisionStudio.Models;
 
 public sealed class ParameterGroup
 {
+    public double? HeightWeight { get; init; }
     public string Title { get; init; }
     public string Field { get; init; }
     public ObservableCollection<ParameterNode> Items { get; } = new();
@@ -103,7 +104,17 @@ public sealed class ParameterNode : INotifyPropertyChanged
         }
     }
     public void SetValueWithoutCommit(string value) { value ??= ""; if (_value == value) return; _value = value; NotifyValue(); }
-    private void NotifyValue() { Notify(nameof(Value)); Notify(nameof(BoolValue)); Notify(nameof(SelectedOption)); Notify(nameof(TargetLabel)); }
+    public string ShiftModeLabel => Value.Split(' ', 2)[0] switch
+    {
+        "仅白班" or "" => "白班",
+        "仅夜班" => "夜班（旧配置）",
+        var mode => mode
+    };
+    private void NotifyValue()
+    {
+        Notify(nameof(Value)); Notify(nameof(BoolValue)); Notify(nameof(SelectedOption)); Notify(nameof(TargetLabel));
+        if (Kind == "archive_shifts") Notify(nameof(ShiftModeLabel));
+    }
     public bool BoolValue { get => bool.TryParse(Value, out var value) && value; set => Value = value ? "true" : "false"; }
     public OptionItem SelectedOption
     {
@@ -113,6 +124,12 @@ public sealed class ParameterNode : INotifyPropertyChanged
     private string _error = "";
     public string Error { get => _error; set { value ??= ""; if (_error == value) return; _error = value; Notify(); Notify(nameof(HasError)); } }
     public bool HasError => Error.Length != 0;
+    private string _fileNamePreview;
+    public string FileNamePreview
+    {
+        get => _fileNamePreview;
+        set { if (_fileNamePreview != value) { _fileNamePreview = value; Notify(); } }
+    }
     private string _modelClassHint = "";
     public string ModelClassHint
     {

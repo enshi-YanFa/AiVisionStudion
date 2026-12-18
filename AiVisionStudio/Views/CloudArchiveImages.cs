@@ -66,7 +66,7 @@ internal static class CloudArchiveImages
         {
             // Arrange has already drawn this frame. Replay it without rasterizing a VisualBrush.
             drawing.DrawDrawing(VisualTreeHelper.GetDrawing(view));
-            caption.Draw(drawing, ImageSize);
+            caption.Draw(drawing, ImageSize, view.ProjectCloudPoint);
         }
         bitmap.Render(visual);
         if (view.RenderedPointCount == 0) throw new InvalidDataException("3D 归档视野内无可显示的点。");

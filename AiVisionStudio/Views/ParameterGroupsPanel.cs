@@ -60,7 +60,7 @@ public sealed class ParameterGroupsPanel : Panel
         {
             var child = InternalChildren[i];
             var group = (child as FrameworkElement)?.DataContext as ParameterGroup;
-            weights[i] = group?.Field == "basic" ? 3.0 : 1.0;
+            weights[i] = group?.HeightWeight ?? (group?.Field == "basic" ? 3.0 : 1.0);
         }
         if (_customWeights?.Length == weights.Length) weights = _customWeights;
         // Start at 20/60/20, then preserve the user's dragged section proportions.

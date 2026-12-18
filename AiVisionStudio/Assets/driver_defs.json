@@ -209557,8 +209557,8 @@
   {
     "driver": "Production Archive",
     "group": "File",
-    "version": 3,
-    "window": "image",
+    "version": 4,
+    "window": "list_horizontal",
     "params": [
       {
         "name": "Mode",
@@ -209599,44 +209599,58 @@
         }
       },
       {
-        "name": "Barcode",
-        "display_name": "电芯条码（可选）",
-        "type": "string",
-        "default": "",
-        "field": "advance"
+        "name": "_input_list",
+        "display_name": "存图参数",
+        "type": "list",
+        "field": "input",
+        "prefix": "参数",
+        "default": [],
+        "bind": ["Value"],
+        "value": { "Value": "", "Show": "显示", "2D X": "", "2D Y": "", "3D X": "", "3D Y": "", "3D Z": "", "Digits": "原值", "Unit": "" },
+        "children": {
+          "Value": { "display_name": "参数值 / 绑定", "type": "string" },
+          "Show": { "display_name": "数据显示", "type": "enum", "items": ["显示", "隐藏"], "translate": false },
+          "2D X": { "display_name": "位置 X", "type": "archive_coordinate", "min": 0, "depends": { "Mode": "2D" } },
+          "2D Y": { "display_name": "位置 Y", "type": "archive_coordinate", "min": 0, "depends": { "Mode": "2D" } },
+          "3D X": { "display_name": "位置 X", "type": "archive_coordinate", "depends": { "Mode": "3D" } },
+          "3D Y": { "display_name": "位置 Y", "type": "archive_coordinate", "depends": { "Mode": "3D" } },
+          "3D Z": { "display_name": "位置 Z", "type": "archive_coordinate", "depends": { "Mode": "3D" } },
+          "Digits": { "display_name": "小数位", "type": "enum", "items": ["原值", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "translate": false },
+          "Unit": { "display_name": "单位", "type": "string" }
+        }
       },
       {
-        "name": "State",
-        "display_name": "检测判定（OK / NG）",
-        "type": "string",
-        "default": "",
+        "name": "State Source",
+        "display_name": "检测判定来源",
+        "type": "enum",
+        "default": "无判定",
+        "items": ["无判定"],
+        "translate": false,
         "field": "input"
       },
       {
-        "name": "Defects",
-        "display_name": "缺陷列表（必绑 Candidates）",
-        "type": "bind",
-        "default": "",
-        "field": "input",
-        "depends": {
-          "Mode": "2D"
-        }
+        "name": "Save Condition",
+        "display_name": "存图条件",
+        "type": "enum",
+        "default": "全部保存",
+        "items": ["全部保存", "仅 OK", "仅 NG"],
+        "translate": false,
+        "field": "input"
       },
       {
-        "name": "Height Difference",
-        "display_name": "3D 高度差（mm，必绑）",
-        "type": "bind",
-        "default": "",
-        "field": "input",
-        "depends": {
-          "Mode": "3D"
-        }
+        "name": "Time Source",
+        "display_name": "归档时间来源",
+        "type": "enum",
+        "default": "本轮触发时间",
+        "items": ["本轮触发时间"],
+        "translate": false,
+        "field": "input"
       },
       {
-        "name": "Station Time",
-        "display_name": "过站时间（默认本轮触发时间）",
+        "name": "File Template",
+        "display_name": "文件名模板",
         "type": "string",
-        "default": "",
+        "default": "{时间戳}_{判定}_{图像类型}",
         "field": "input"
       },
       {
@@ -209680,22 +209694,11 @@
         }
       },
       {
-        "name": "Day Start Hour",
-        "display_name": "白班开始（时）",
-        "type": "int",
-        "default": 8,
-        "field": "basic",
-        "min": 0,
-        "max": 23
-      },
-      {
-        "name": "Night Start Hour",
-        "display_name": "夜班开始（时）",
-        "type": "int",
-        "default": 20,
-        "field": "basic",
-        "min": 0,
-        "max": 23
+        "name": "Shift Schedule",
+        "display_name": "班次模式",
+        "type": "archive_shifts",
+        "default": "白班 08:00 17:00",
+        "field": "basic"
       },
       {
         "name": "JPEG Quality",
@@ -209749,23 +209752,7 @@
         "type": "float"
       }
     ],
-    "parameter_bind": {
-      "Barcode": {
-        "_binded": false
-      },
-      "State": {
-        "_binded": false
-      },
-      "Defects": {
-        "_binded": false
-      },
-      "Height Difference": {
-        "_binded": false
-      },
-      "Station Time": {
-        "_binded": false
-      }
-    }
+    "parameter_bind": {}
   },
   {
     "driver": "ONNX Segmentation",
