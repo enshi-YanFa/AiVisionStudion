@@ -6,7 +6,10 @@ using System.IO;
 namespace AiVisionStudio.Services;
 
 public sealed record ProductionArchiveOptions(string RootDirectory, int RetentionDays = 10, int DayStartHour = 8,
-    int NightStartHour = 20, string RetentionMode = "Time", long MaxBytes = 10L * 1024 * 1024 * 1024);
+    int NightStartHour = 20, string RetentionMode = "Time", long MaxBytes = 10L * 1024 * 1024 * 1024)
+{
+    internal ArchiveSchedule Schedule { get; init; }
+}
 
 /// <summary>按日历日期、班次、存图模式和判定归档；每次过站在最终目录原子发布一张 JPG。</summary>
 public static partial class ProductionArchive
@@ -23,16 +26,26 @@ public static partial class ProductionArchive
         string barcode, string mode, bool isOk, string role, Action<string> writeFile,
         CancellationToken token = default)
     {
+        string stem = capturedAt.ToString(StampFormat, CultureInfo.InvariantCulture) + "_" +
+            SafeSegment(barcode, "无条码") + "_" + Status(isOk) + "_" + Path.GetFileNameWithoutExtension(role);
+        return SaveImage(options, capturedAt, mode, isOk, role, stem, writeFile, token, markImage: false);
+    }
+
+    internal static string Status(bool? passed) => passed switch { true => "OK", false => "NG", null => "未判定" };
+
+    internal static string SaveImage(ProductionArchiveOptions options, DateTimeOffset capturedAt,
+        string mode, bool? isOk, string role, string fileName, Action<string> writeFile,
+        CancellationToken token, bool markImage = true)
+    {
         ArgumentNullException.ThrowIfNull(writeFile);
         if (!IsArchiveMode(mode)) throw new ArgumentException("存图模式应为 2D 或 3D", nameof(mode));
         if (role is not ("原图.jpg" or "结果图.jpg")) throw new ArgumentException("请选择保存原图或渲染图", nameof(role));
         var root = Validate(options);
         token.ThrowIfCancellationRequested();
-        string label = isOk ? "OK" : "NG";
+        string label = Status(isOk);
         string day = capturedAt.ToString(DateFormat, CultureInfo.InvariantCulture);
-        string shift = capturedAt.Hour >= options.DayStartHour && capturedAt.Hour < options.NightStartHour ? "白班" : "夜班";
-        string stem = capturedAt.ToString("yyyyMMdd_HHmmssfff", CultureInfo.InvariantCulture) + "_" +
-            SafeSegment(barcode, "无条码") + "_" + label + "_" + Path.GetFileNameWithoutExtension(role);
+        string shift = (options.Schedule ?? ArchiveSchedule.Parse(ArchiveSchedule.Legacy(options.DayStartHour, options.NightStartHour))).At(capturedAt);
+        string stem = SafeSegment(fileName, "存图", 180);
         var state = Roots.GetOrAdd(root, _ => new());
         string folder, pending;
         lock (state)
@@ -54,6 +67,7 @@ public static partial class ProductionArchive
         {
             writeFile(pending);
             token.ThrowIfCancellationRequested();
+            if (markImage) MarkImage(pending, capturedAt, label);
             long bytes = new FileInfo(pending).Length;
             if (bytes == 0) throw new IOException("归档没有生成有效的 JPG 文件");
             if (options.RetentionMode == "Capacity" && bytes > options.MaxBytes)
@@ -64,7 +78,7 @@ public static partial class ProductionArchive
                 token.ThrowIfCancellationRequested();
                 final = Publish(pending, folder, stem);
                 committed = true;
-                ScheduleMaintenance(options, state, bytes, final);
+                ScheduleMaintenance(options, state, bytes, final, capturedAt.DateTime);
             }
             return final;
         }
@@ -108,11 +122,11 @@ public static partial class ProductionArchive
 
     private static bool IsArchiveMode(string name) => name is "2D" or "3D";
 
-    private static string SafeSegment(string value, string fallback)
+    internal static string SafeSegment(string value, string fallback, int limit = 60)
     {
         string text = string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
         var invalid = Path.GetInvalidFileNameChars();
-        text = new string(text.Take(60).Select(c => char.IsControl(c) || Array.IndexOf(invalid,c) >= 0 ? '_' : c).ToArray());
+        text = new string(text.Take(limit).Select(c => char.IsControl(c) || Array.IndexOf(invalid,c) >= 0 ? '_' : c).ToArray());
         if (char.IsHighSurrogate(text[^1])) text = text[..^1];
         text = text.TrimEnd(' ', '.');
         if (text.Length == 0) return fallback;
@@ -120,7 +134,7 @@ public static partial class ProductionArchive
         bool reserved = first is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
             || first.Length == 4 && (first.StartsWith("COM", StringComparison.Ordinal) || first.StartsWith("LPT", StringComparison.Ordinal))
                 && "123456789¹²³".Contains(first[3]);
-        return reserved ? "_" + text : text;
+        return reserved || text.StartsWith(PendingPrefix, StringComparison.OrdinalIgnoreCase) ? "_" + text : text;
     }
 
     private static bool SimpleName(string name) => !string.IsNullOrWhiteSpace(name) && name != "." && name != ".."
@@ -129,7 +143,8 @@ public static partial class ProductionArchive
     private static DateOnly LegacyProductionDay(ProductionArchiveOptions options, DateTimeOffset time)
     {
         var date = DateOnly.FromDateTime(time.DateTime);
-        return time.Hour < options.DayStartHour ? date.AddDays(-1) : date;
+        var boundary = options.Schedule?.DayStart ?? new TimeOnly(options.DayStartHour, 0);
+        return TimeOnly.FromDateTime(time.DateTime) < boundary ? date.AddDays(-1) : date;
     }
 
     private static string Validate(ProductionArchiveOptions options)

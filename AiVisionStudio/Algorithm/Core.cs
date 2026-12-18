@@ -209,6 +209,12 @@ public class ParamBag
         return raw;
     }
 
+    /// <summary>将行名按 YAML 原文读取，避免数字或布尔形式的名称被转换。</summary>
+    internal List<string> LiteralNames(string key) =>
+        Child(_configuredValues, key) is YamlSequenceNode names
+            ? names.Children.OfType<YamlScalarNode>().Select(n => n.Value ?? "").ToList()
+            : StringList(key);
+
     /// <summary>读取字符串数组参数（如 _input_list）。</summary>
     public List<string> StringList(string key)
     {

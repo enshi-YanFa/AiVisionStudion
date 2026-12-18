@@ -11,6 +11,7 @@ internal static class ProductionImages2D
         token.ThrowIfCancellationRequested();
         var image = ctx.Images.Get(slot) ?? throw new InvalidOperationException($"{(rendered ? "结果图" : "原图")} IM{slot} 为空");
         var overlays = rendered ? ctx.NativeOverlays.Where(o => o.ViewIndex == slot || o.ViewIndex < 0).ToArray() : [];
+        if (overlays.Length == 0 && caption.Blocks.Count == 0) caption = null;
         ResultImageWriter2D.Write(image, overlays, path, jpegQuality, token, caption);
         token.ThrowIfCancellationRequested();
     }

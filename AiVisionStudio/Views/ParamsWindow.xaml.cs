@@ -84,13 +84,18 @@ public partial class ParamsWindow : Window
     {
         BindControllerShortcut();
         var kind = _vm.ToolWindowKind;
+        bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
         var script = kind == "script";
         var list = kind.StartsWith("list_", StringComparison.Ordinal) && kind != "list_recipe";
         var single = kind is "basic" or "none" or "list_vertical";
         var groups = new ObservableCollection<ParameterGroup>();
         foreach (var original in _vm.ParameterGroups)
         {
-            var group = new ParameterGroup { Title = original.Title, Field = original.Field };
+            var group = new ParameterGroup
+            {
+                Title = original.Title, Field = original.Field,
+                HeightWeight = archive ? (original.Field == "input" ? 48 : 52) : null
+            };
             foreach (var node in original.Items.Where(node => !list || node.Kind != "list")) group.Items.Add(node);
             foreach (var node in original.AdvancedItems) group.AdvancedItems.Add(node);
             if (group.Items.Count > 0 || group.AdvancedItems.Count > 0) groups.Add(group);
@@ -154,8 +159,9 @@ public partial class ParamsWindow : Window
     public bool IsStackedLayout {get;private set;}
     private void AdaptLayout()
     {
+        bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
         var split = RightPane.Visibility == Visibility.Visible;
-        var narrow = split && ActualWidth > 0 && ActualWidth < 900;
+        var narrow = split && !archive && ActualWidth > 0 && ActualWidth < 900;
         if (narrow != IsStackedLayout)
         {
             if (IsStackedLayout) _stackedOutputHeight = LowerHeight.Height;
@@ -170,8 +176,8 @@ public partial class ParamsWindow : Window
         Grid.SetColumn(RightPane, narrow ? 0 : 2);
         Grid.SetColumnSpan(RightPane, narrow ? 3 : 1);
         Grid.SetColumnSpan(LeftPane, narrow || !split ? 3 : 1);
-        RightWidth.MinWidth = split && !narrow ? 360 : 0;
-        LeftWidth.MinWidth = narrow ? 0 : 300;
+        RightWidth.MinWidth = split && !narrow ? (archive ? 300 : 360) : 0;
+        LeftWidth.MinWidth = narrow ? 0 : archive ? 280 : 300;
         DividerWidth.Width = split && !narrow ? GridLength.Auto : new GridLength(0);
         Grid.SetRow(MainDivider, narrow ? 1 : 0);
         Grid.SetColumn(MainDivider, narrow ? 0 : 1);
@@ -308,7 +314,7 @@ public partial class ParamsWindow : Window
             QueueLayout();
             QueuePreviewRefresh();
         }
-        else if (e.PropertyName is nameof(MainViewModel.SelectedOperation) or nameof(MainViewModel.Is3DTool) or nameof(MainViewModel.SelectedArchiveImage))
+        else if (e.PropertyName is nameof(MainViewModel.SelectedOperation) or nameof(MainViewModel.Is3DTool))
         {
             void Update()
             {
@@ -334,6 +340,7 @@ public partial class ParamsWindow : Window
     private void OnImageChanged(object sender, EventArgs e)
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
+        if (PreviewPane.Visibility != Visibility.Visible) return;
         if (e is ImageUpdateEventArgs update && update.Slot != PreviewIndex()) return;
         RefreshPreview();
     }
@@ -342,7 +349,7 @@ public partial class ParamsWindow : Window
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
         _previewRefresh?.Abort(); _previewRefresh = null;
-        if (_closed || _vm == null || Preview == null) return;
+        if (_closed || _vm == null || Preview == null || _vm.ToolWindowKind is not ("image" or "list_image")) return;
         var index = PreviewIndex();
         Preview.ViewIndex = index;
         _renderedPreviewIndex=index;
@@ -352,22 +359,20 @@ public partial class ParamsWindow : Window
         var mat = index < 0 ? input.Image : _vm.Images.Get(index);
         var selected = _vm.SelectedOperation;
         bool automatic = !_previewIndex.HasValue && !_previewEditedInput;
-        var archive = automatic ? _vm.SelectedArchiveImage : null;
-        bool showOverlays = _showOverlays && archive?.Rendered != false;
+        bool showOverlays = _showOverlays;
         bool inference = MainViewModel.IsDeepLearningInspection(selected?.Driver);
         var report = inference && _vm.LastOpOutputs.TryGetValue(selected.Uuid, out var value) ? value : null;
         bool completed = selected?.State is (OpState.Ok or OpState.Fail) && report?.Get("InspectionCompleted") is true;
         bool showResult = automatic && completed && report.Get("Image") is OpenCvSharp.Mat { IsDisposed: false };
         if (showResult) mat = (OpenCvSharp.Mat)report.Get("Image");
         var preferCloud = _previewIsCloud ?? _vm.Is3DTool;
-        var hasCloud = archive?.Mode != "2D" && cloud != null && cloud.Count > 0;
-        var hasImage = archive?.Mode != "3D" && mat != null && !mat.IsDisposed && !mat.Empty();
+        var hasCloud = cloud != null && cloud.Count > 0;
+        var hasImage = mat != null && !mat.IsDisposed && !mat.Empty();
         bool slotHasProfile = _vm.Profiles.TryGetValue(index, out var profile) && profile.Count > 0;
         // A later tool may replace the contents of IM Out with a profile or a cloud.
-        var hasProfile = archive == null && !showResult && slotHasProfile;
+        var hasProfile = !showResult && slotHasProfile;
         var cloudMode = !showResult && hasCloud && (preferCloud || !hasImage);
-        PreviewMode.Text = archive is { } selection ? $"{selection.Mode}模式" :
-            hasProfile ? "1D模式" : cloudMode || (!hasImage && _vm.Is3DTool) ? "3D模式" : "2D模式";
+        PreviewMode.Text = hasProfile ? "1D模式" : cloudMode || (!hasImage && _vm.Is3DTool) ? "3D模式" : "2D模式";
         var pane = ImageWorkspace.FindPaneLayout(_vm.SelectedProgram?.LayoutOwner, index);
         string title = index >= 0 ? ImageWorkspace.FormatPaneTitle(index, pane) : "上游输入图像";
         PreviewSlot.Text = showResult ? $"{title} · 检测结果" : title;
@@ -403,8 +408,7 @@ public partial class ParamsWindow : Window
         Preview.SetSourceLabel(index < 0 ? title : showResult ? "" : _vm.GetImageSourceLabel(index));
         if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null);
         EmptyPreview.Visibility = hasImage || hasCloud || hasProfile ? Visibility.Collapsed : Visibility.Visible;
-        EmptyPreviewText.Text = archive?.Mode switch { "2D" => "所选窗口暂无 2D 图像", "3D" => "所选窗口暂无 3D 点云", _ => "无图像" };
-        PreviewTextOverlay.Visibility = archive == null && showOverlays && !cloudMode && hasImage ? Visibility.Visible : Visibility.Collapsed;
+        PreviewTextOverlay.Visibility = showOverlays && !cloudMode && hasImage ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void QueuePreviewRefresh()

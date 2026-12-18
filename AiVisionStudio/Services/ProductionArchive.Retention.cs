@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AiVisionStudio.Services;
@@ -56,7 +57,7 @@ public static partial class ProductionArchive
     }
 
     /// <summary>新图落盘后只更新容量索引；第一次使用容量策略以及定期对账时才扫描目录。</summary>
-    private static void ScheduleMaintenance(ProductionArchiveOptions options, Maintenance state, long bytes, string path)
+    private static void ScheduleMaintenance(ProductionArchiveOptions options, Maintenance state, long bytes, string path, DateTime stamp)
     {
         var now = DateTimeOffset.Now;
         lock (state)
@@ -69,7 +70,7 @@ public static partial class ProductionArchive
                 state.RetryAfter = default;
                 if (options.RetentionMode == "Time") state.Capacity = null;
             }
-            var stamp = DateTime.ParseExact(Path.GetFileName(path)[..18], StampFormat, CultureInfo.InvariantCulture);
+            stamp = stamp.AddTicks(-(stamp.Ticks % TimeSpan.TicksPerMillisecond));
             if (options.RetentionMode == "Capacity")
             {
                 var entry = new ArchiveEntry(path, stamp, bytes);
@@ -221,7 +222,8 @@ public static partial class ProductionArchive
                 DateTimeStyles.None, out var day)) continue;
             foreach (string shift in Directories(datePath))
             {
-                if (Path.GetFileName(shift) is not ("白班" or "夜班")) continue;
+                var shiftName = Path.GetFileName(shift);
+                if (!ArchiveSchedule.IsFolder(shiftName)) continue;
                 foreach (string group in Directories(shift))
                 {
                     string status = Path.GetFileName(group);
@@ -231,19 +233,19 @@ public static partial class ProductionArchive
                         foreach (string result in Directories(group))
                         {
                             string resultName = Path.GetFileName(result);
-                            if (resultName is not ("OK" or "NG")) continue;
-                            foreach (var entry in ScanLeaf(root, result, day, resultName, inspect, false, state, token))
+                            if (resultName is not ("OK" or "NG" or "未判定")) continue;
+                            foreach (var entry in ScanLeaf(root, result, day, shiftName, resultName, inspect, false, state, token))
                                 yield return entry;
                         }
                         continue;
                     }
 
-                    if (status is not ("OK" or "NG")) continue;
+                    if (shiftName is not ("白班" or "夜班") || status is not ("OK" or "NG")) continue;
                     bool inspectLegacy = !cutoffs.HasValue || day.DayNumber < cutoffs.Value.Legacy;
                     IEnumerable<string> leaves = status == "OK" ? [group] : Directories(group);
                     foreach (var leaf in leaves)
                     {
-                        foreach (var entry in ScanLeaf(root, leaf, day, status, inspectLegacy, true, state, token))
+                        foreach (var entry in ScanLeaf(root, leaf, day, shiftName, status, inspectLegacy, true, state, token))
                             yield return entry;
                         if (status == "NG") RetireGroupMarker(root, leaf, state);
                     }
@@ -255,7 +257,7 @@ public static partial class ProductionArchive
         }
     }
 
-    private static IEnumerable<ArchiveEntry> ScanLeaf(string root, string leaf, DateOnly day, string status,
+    private static IEnumerable<ArchiveEntry> ScanLeaf(string root, string leaf, DateOnly day, string shift, string status,
         bool inspectPayloads, bool legacyLayout, Maintenance state, CancellationToken token)
     {
         string pattern = inspectPayloads ? "*.jpg" : PendingPrefix + "*.jpg";
@@ -265,7 +267,7 @@ public static partial class ProductionArchive
             string name = Path.GetFileName(path);
             if (name.StartsWith(PendingPrefix, StringComparison.Ordinal))
                 PruneOrphanStage(root, path, state);
-            else if (inspectPayloads && TryStamp(name, day, status, legacyLayout, out var time) && TryLength(path, out long length))
+            else if (inspectPayloads && TryLength(path, out long length) && TryImageStamp(path, day, shift, status, legacyLayout, out var time))
                 yield return new ArchiveEntry(path, time, length);
         }
 
@@ -303,6 +305,50 @@ public static partial class ProductionArchive
                 yield return entries.Current;
             }
         }
+    }
+
+    // A JPEG COM segment immediately before EOI identifies template-named images across restarts.
+    // Never infer ownership of arbitrary JPGs from their folder or last-write time.
+    private static byte[] ImageMarker(string status, string stamp)
+    {
+        var payload = Encoding.UTF8.GetBytes($"{Signature}/{status}/{stamp}");
+        return [0xff, 0xfe, 0, checked((byte)(payload.Length + 2)), .. payload, 0xff, 0xd9];
+    }
+
+    private static void MarkImage(string path, DateTimeOffset capturedAt, string status)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        if (file.Length < 4 || file.ReadByte() != 0xff || file.ReadByte() != 0xd8 ||
+            file.Seek(-2, SeekOrigin.End) < 2 || file.ReadByte() != 0xff || file.ReadByte() != 0xd9)
+            throw new IOException("归档图像不是完整的 JPEG 文件");
+        file.Seek(-2, SeekOrigin.End);
+        file.Write(ImageMarker(status, capturedAt.ToString(StampFormat, CultureInfo.InvariantCulture)));
+    }
+
+    private static bool TryImageStamp(string path, DateOnly day, string shift, string status, bool legacyLayout, out DateTime stamp)
+    {
+        if (!legacyLayout)
+        {
+            var marker = ImageMarker(status, new string('0', 18));
+            Span<byte> tail = stackalloc byte[marker.Length];
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (file.Length >= tail.Length)
+                {
+                    file.Seek(-tail.Length, SeekOrigin.End);
+                    file.ReadExactly(tail);
+                    if (tail[..^20].SequenceEqual(marker.AsSpan()[..^20]) && tail[^2..].SequenceEqual(marker.AsSpan()[^2..]))
+                        return DateTime.TryParseExact(Encoding.ASCII.GetString(tail[^20..^2]), StampFormat,
+                            CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp) && DateOnly.FromDateTime(stamp) == day;
+                }
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 or 32 or 33) { stamp = default; return false; }
+        }
+        // Middle-shift and off-hours folders have no legacy filename-only archives.
+        if (shift is not ("白班" or "夜班"))
+        { stamp = default; return false; }
+        return TryStamp(Path.GetFileName(path), day, status, legacyLayout, out stamp);
     }
 
     private static bool TryStamp(string name, DateOnly day, string status, bool legacyLayout, out DateTime stamp)
@@ -415,10 +461,11 @@ public static partial class ProductionArchive
         string parent = Path.GetDirectoryName(entry.Path)!;
         string[] parts = Path.GetRelativePath(root, parent).Split(Path.DirectorySeparatorChar);
         if (parts.Length is not (3 or 4) || !DateOnly.TryParseExact(parts[0], DateFormat, CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var day) || parts[1] is not ("白班" or "夜班")) return;
+            DateTimeStyles.None, out var day) || !ArchiveSchedule.IsFolder(parts[1])) return;
         bool legacyLayout = !IsArchiveMode(parts[2]);
+        if (legacyLayout && parts[1] is not ("白班" or "夜班")) return;
         if (legacyLayout ? !(parts[2] == "OK" && parts.Length == 3 || parts[2] == "NG" && parts.Length == 4)
-            : parts.Length != 4 || parts[3] is not ("OK" or "NG")) return;
+            : parts.Length != 4 || parts[3] is not ("OK" or "NG" or "未判定")) return;
         string status = legacyLayout ? parts[2] : parts[3];
         try
         {
@@ -427,7 +474,9 @@ public static partial class ProductionArchive
             {
                 if (legacyLayout && Directory.Exists(entry.Path)) { RejectLink(entry.Path); ReadLegacy(entry.Path, day, status, true); }
             }
-            else if (TryLength(entry.Path, out _)) File.Delete(entry.Path);
+            else if (TryLength(entry.Path, out var length) && length == entry.Length &&
+                TryImageStamp(entry.Path, day, parts[1], status, legacyLayout, out var stamp) && stamp == entry.Stamp)
+                File.Delete(entry.Path);
             RemoveEmptyParents(root, parent);
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3) { /* Another process already removed the item. */ }

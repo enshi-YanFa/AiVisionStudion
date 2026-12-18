@@ -91,9 +91,13 @@ internal static class ResultImageWriter2D
                     Composite(result, VisualTreeHelper.GetDrawing(overlay));
                     token.ThrowIfCancellationRequested();
                 }
-                var label = new DrawingGroup();
-                using (var dc = label.Open()) caption.Draw(dc, size);
-                Composite(result, label);
+                foreach (var block in caption.Blocks)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var label = new DrawingGroup();
+                    using (var dc = label.Open()) block.Draw(dc, size);
+                    Composite(result, label);
+                }
             }, DispatcherPriority.Normal, token);
             return result;
         }

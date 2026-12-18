@@ -1418,6 +1418,10 @@ public partial class MainViewModel : INotifyPropertyChanged
                     ValidateSsznWriteValue(value);
                 switch (item.Kind.ToLowerInvariant())
                 {
+                    case "archive_shifts":
+                        try { value = ArchiveSchedule.Parse(value).ToString(); }
+                        catch (ArgumentException ex) { throw new FormatException(ex.Message, ex); }
+                        break;
                     case "int":
                     case "integer":
                     case "im":
@@ -1469,8 +1473,6 @@ public partial class MainViewModel : INotifyPropertyChanged
             item.Error = "";
             AfterEdit();
             Status = $"参数已更新：{item.Name}";
-            if (SelectedOperation.Driver == "Production Archive" && item.Name is ("Mode" or "Save Rendered" or "Result IM" or "Raw IM"))
-                OnPropertyChanged(nameof(SelectedArchiveImage));
             if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device"
                 || SelectedOperation.Driver == "Parallel Call" && item.Name == "Target Count")
                 LoadParams();

@@ -182,6 +182,15 @@ public partial class MainViewModel
         else if (!(ssznEditor && AddSsznChoices(node)))
             foreach (var option in spec?.Items ?? [])
                 node.Options.Add(new OptionItem { Value = option, Label = translateOptions ? DriverCatalog.Translate(option, SelectedOperation.Driver) : option });
+        if (driver == "Production Archive" && parent == null && name is "State Source" or "Time Source" or "File Template")
+        {
+            if (name == "File Template")
+                foreach (var token in ArchiveFields.Tokens)
+                    node.Options.Add(new OptionItem { Value = token, Label = token });
+            if (Params.FirstOrDefault(p => p.Name == "_input_list") is { } inputs && ReadItem(inputs) is YamlSequenceNode rows)
+                foreach (var row in rows.Children.OfType<YamlScalarNode>())
+                    node.Options.Add(new OptionItem { Value = row.Value, Label = row.Value });
+        }
         if (targetSelector)
             foreach (var target in TargetChoices(driver))
                 node.Options.Add(new OptionItem { Value = target, Label = target });
@@ -274,7 +283,7 @@ public partial class MainViewModel
         var draftKey = (node.OperationId, NodePathKey(node));
         try
         {
-            if (node.IsNumeric || node.Kind == "im")
+            if (node.IsNumeric || node.Kind == "im" || (node.Kind == "archive_coordinate" && !string.IsNullOrWhiteSpace(value)))
             {
                 if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
                     throw new FormatException("请输入有效数字");
@@ -409,6 +418,8 @@ public partial class MainViewModel
                 list.Children.Remove(member);
             values.Children.Remove(new YamlScalarNode(removeName));
             bindings.Children.Remove(new YamlScalarNode(removeName));
+            if (SelectedOperation.Driver == "Production Archive")
+                UpdateArchiveReferences(values, removeName, null);
         }
         else
         {
@@ -507,12 +518,39 @@ public partial class MainViewModel
         }
         if (SelectedOperation.Driver == "HALCON DL Inference")
             RefreshModelClassHint();
+        if (SelectedOperation.Driver == "Production Archive")
+            RefreshArchiveFileName();
         var currentKind = ToolWindowKind;
         if (_lastParameterWindowKind != currentKind)
         {
             _lastParameterWindowKind = currentKind;
             OnPropertyChanged(nameof(ToolWindowKind));
         }
+    }
+
+    private void RefreshArchiveFileName()
+    {
+        var target = AllParameterNodes.FirstOrDefault(n => n.Path is ["File Template"]);
+        if (target == null) return;
+        var bag = Algorithm.ParamBag.FromYaml(SelectedOperation.ParametersRaw as YamlNode);
+        var now = DateTimeOffset.Now;
+        var source = bag.Has("State Source") ? bag.TextValue("State Source") : "无判定";
+        try
+        {
+            var shift = ArchiveSchedule.Read(bag).At(now);
+            var fields = new Dictionary<string, string>();
+            foreach (var row in AllParameterNodes.Where(n => n.Path is [_, "Value"]))
+            {
+                string name = row.Path[0];
+                fields[name] = row.IsBound ? "【" + name + "】" : ArchiveFields.FormatField(bag, name, row.Value);
+            }
+            string state = source == "无判定" ? "未判定" : fields.GetValueOrDefault(source, "【判定】");
+            if (source != "无判定")
+                fields[source] = state = state.ToUpperInvariant() switch { "TRUE" or "OK" => "OK", "FALSE" or "NG" => "NG", _ => state };
+            target.FileNamePreview = "示例  " + ArchiveFields.FileStem(target.Value, now, bag.Str("Mode", "2D"),
+                bag.Bool("Save Rendered", true) ? "结果图" : "原图", shift, state, fields) + ".jpg";
+        }
+        catch (ArgumentException ex) { target.FileNamePreview = ex.Message; }
     }
 
     private static bool ReadBoolean(YamlMappingNode node, string key) => bool.TryParse((GetChild(node, key) as YamlScalarNode)?.Value, out var flag) && flag;
@@ -811,14 +849,8 @@ public partial class MainViewModel
         return (-1, null);
     }
 
-    internal (string Mode, bool Rendered, int Slot)? SelectedArchiveImage => SelectedOperation?.Driver == "Production Archive"
-        ? ProductionArchiveOp.ReadImageSelection(Algorithm.ParamBag.FromYaml(SelectedOperation.ParametersRaw as YamlNode))
-        : null;
-
     public int GetSelectedPreviewIndex()
     {
-        if (SelectedArchiveImage is { } archive)
-            return archive.Slot;
         var bag = Algorithm.ParamBag.FromYaml(SelectedOperation?.ParametersRaw as YamlNode);
         var input = SelectedPreviewInput().Slot;
         // CreateROI only publishes geometry and overlays on the input cloud, not an IM Out.

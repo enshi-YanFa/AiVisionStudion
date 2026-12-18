@@ -92,7 +92,11 @@ public partial class ParameterEditor : UserControl
         MatrixPanel.Visibility = _node.Kind == "matrix" ? Visibility.Visible : Visibility.Collapsed;
         LabelColumn.Width = Compact ? new GridLength(0) : new GridLength(49, GridUnitType.Star);
         LeafLabel.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
+        Leaf.ColumnDefinitions[2].Width = new GridLength(Compact && !_node.CanBind &&
+            (_node.Kind == "archive_coordinate" || _node.Path is [_, "Show" or "Digits" or "Unit"]) ? 0 : 23);
+        InsertToken.Visibility = _node.Path is ["File Template"] && _node.Options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TextValue.Visibility = Visibility.Collapsed;
+        ShiftSchedule.Visibility = Visibility.Collapsed;
         NumberValue.Visibility = Visibility.Collapsed;
         EnumValue.Visibility = Visibility.Collapsed;
         TargetButton.Visibility = Visibility.Collapsed;
@@ -112,6 +116,7 @@ public partial class ParameterEditor : UserControl
         if (_node.Kind == "range") { RangeValue.Visibility = Visibility.Visible; return; }
         if (_node.IsGroup) return;
         FrameworkElement editor = _node.IsBound ? BoundValue :
+            _node.Kind == "archive_shifts" ? ShiftSchedule :
             _node.AvailableTargets != null ? TargetButton :
             _node.IsParallelCount ? ParallelCount :
             _node.Kind == "color" ? ColorValue :
@@ -121,6 +126,32 @@ public partial class ParameterEditor : UserControl
             _node.IsFile ? FileValue :
             _node.IsMultiline ? MultilineValue : TextValue;
         editor.Visibility = Visibility.Visible;
+    }
+
+    private void OnEditShifts(object sender, RoutedEventArgs e)
+    {
+        if (_node is not { CanEditValue: true } node) return;
+        var editor = new ArchiveShiftWindow(node.Value) { Owner = Window.GetWindow(this) };
+        if (editor.ShowDialog() == true) node.Value = editor.Schedule;
+    }
+
+    private void OnInsertToken(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = InsertToken, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var token in _node.Options)
+        {
+            var item = new MenuItem { Header = token.Label };
+            item.Click += (_, _) =>
+            {
+                int start = TextValue.SelectionStart;
+                string text = "{" + token.Value + "}";
+                TextValue.SelectedText = text;
+                TextValue.Select(start + text.Length, 0);
+                TextValue.Focus();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
     }
 
     private void OnCountKeyDown(object sender, KeyEventArgs e)
