@@ -7,7 +7,11 @@ public sealed class DeviceAcquireOp : IOperator
 {
     public string Driver => "ES Device Acquire";
     internal static DeviceProfile Device(OpContext ctx, ParamBag p)
-        => FindDevice(ctx.Devices, p);
+    {
+        var device = FindDevice(ctx.Devices, p);
+        device.CheckInspectionConnection();
+        return device;
+    }
 
     private static DeviceProfile FindDevice(IReadOnlyList<DeviceProfile> devices, ParamBag p)
     {
@@ -42,6 +46,7 @@ public sealed class DeviceAcquireOp : IOperator
         // A parallel branch may have inherited the last frame. Invalidate it before
         // the SDK can time out, return a failure, or be cancelled.
         ctx.ClearCaptureSlot(slot);
+        device.CheckInspectionConnection();
         // A single camera operator already runs on its branch worker. Avoid queuing
         // another worker and blocking this one behind it. Multi-channel Capture
         // and the editor keep the asynchronous path.

@@ -144,10 +144,25 @@
         <DockPanel Grid.Row="1" Margin="0,8,0,0">
           <TextBlock DockPanel.Dock="Top" Text="已配置设备" Margin="3,0,0,5" FontWeight="SemiBold" />
           <ListBox x:Name="_list" x:FieldModifier="private" Style="{StaticResource ConfiguredDeviceList}"
-                   ItemsSource="{Binding Devices}" MinWidth="145" Margin="0,0,10,0" SelectionChanged="OnDeviceSelected">
+                   ItemsSource="{Binding Devices}" MinWidth="145" Margin="0,0,10,0" SelectionChanged="OnDeviceSelected"
+                   ContextMenuOpening="OnDeviceMenuOpening">
+            <ListBox.ContextMenu>
+              <ContextMenu>
+                <MenuItem x:Name="ToggleDeviceMenu" Header="禁用" Click="OnToggleDeviceEnabled"/>
+              </ContextMenu>
+            </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <TextBlock Text="{Binding Name}" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <DockPanel>
+                  <TextBlock x:Name="DisabledLabel" DockPanel.Dock="Right" Text="已禁用" FontSize="10"
+                             Margin="8,0,4,0" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Visibility="Collapsed"/>
+                  <TextBlock Text="{Binding Name}" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Enabled}" Value="False">
+                    <Setter TargetName="DisabledLabel" Property="Visibility" Value="Visible"/>
+                  </DataTrigger>
+                </DataTemplate.Triggers>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>

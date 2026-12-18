@@ -9,6 +9,9 @@ namespace AiVisionStudio.Services;
 public partial class MainViewModel
 {
     private CancellationTokenSource _startupConnection;
+    // 启动自检也占用 _startupConnection。关闭自动连接只取消后台连接或断线重试。
+    private CancellationTokenSource _automaticConnection;
+    internal void CancelAutomaticConnection() => _automaticConnection?.Cancel();
     public bool IsConnectingDevices => _startupConnection != null;
 
     // 仅一键启动使用。空值表示未检查，0 表示准备中，随后按实际完成的检查项更新。
@@ -61,10 +64,12 @@ public partial class MainViewModel
         "海康 MVS" or "深视3D" or "Modbus TCP" or "TCP 客户端" or "TCP 服务器" or
         "Modbus TCP 服务器" or "Modbus RTU 从站";
 
-    internal Task ConnectStartupDevicesAsync() => !CanEdit || UseNativeKernel ? Task.CompletedTask :
+    private bool CanAutoConnect => StudioSettings.Current.AutoConnectDevices && CanEdit && !IsExecutionPaused && !UseNativeKernel;
+
+    internal Task ConnectStartupDevicesAsync() => !CanAutoConnect ? Task.CompletedTask :
         ConnectIdleAsync(ReadDevices().Where(CanPreconnect).ToArray(), false);
 
-    internal Task ReconnectIdleDevicesAsync() => !CanEdit || IsExecutionPaused || UseNativeKernel ? Task.CompletedTask :
+    internal Task ReconnectIdleDevicesAsync() => !CanAutoConnect ? Task.CompletedTask :
         ConnectIdleAsync(DeviceRuntime.OfflineDevices(), true);
 
     // 登录时网卡、相机和控制器可能尚未就绪。各设备独立重试，不进入检测或写寄存器。
@@ -73,13 +78,14 @@ public partial class MainViewModel
         if (devices.Length == 0) return;
         using var stop = new CancellationTokenSource();
         var directory = ProjectDirectory;
-        _startupConnection = stop;
+        _automaticConnection = _startupConnection = stop;
         try
         {
             NotifyConnectionState();
             Status = reconnect ? "正在重连：" + string.Join("、", devices.Select(d => d.Name))
                 : $"正在连接 {devices.Length} 台设备，可点击停止取消";
             var results = await Task.WhenAll(devices.Select(d => ConnectWithRetryAsync(d, directory, stop.Token, reconnect ? 1 : 4)));
+            if (stop.IsCancellationRequested && !StudioSettings.Current.AutoConnectDevices) return;
             if (stop.IsCancellationRequested)
                 foreach (var device in devices) DeviceRuntime.ForgetConnection(device.Id);
             var offline = devices.Where((_, index) => !results[index]).Select(d => d.Name).ToArray();
@@ -90,7 +96,7 @@ public partial class MainViewModel
         }
         finally
         {
-            _startupConnection = null;
+            _automaticConnection = _startupConnection = null;
             NotifyConnectionState();
             if (_disposeRequested) DisposeIdleResources();
         }
@@ -110,12 +116,13 @@ public partial class MainViewModel
             try
             {
                 if (attempt > 1) await Task.Delay(2000, token);
+                if (!StudioSettings.Current.AutoConnectDevices) return false;
                 await Task.Run(() => DeviceRuntime.ConnectForStartupAsync(device, directory, token), token);
                 token.ThrowIfCancellationRequested();
                 Log($"{device.Name} 自动连接成功（第 {attempt} 次）");
                 return true;
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
+            catch (Exception) when (token.IsCancellationRequested) { return false; }
             catch (Exception ex)
             {
                 Log($"自动连接失败（{attempt}/{attempts}）{DeviceDiagnostics.Describe(device, ex)} 原因：{ex.Message}", true);
@@ -223,6 +230,11 @@ public partial class MainViewModel
     private async Task<bool> RecoverDetectionAsync(DeviceProfile[] lost, CancellationToken token)
     {
         var names = string.Join("、", lost.Select(d => d.Name));
+        if (!StudioSettings.Current.AutoConnectDevices)
+        {
+            ReportStartupError($"{names} 连接中断，检测已停止。自动连接已关闭，请手动连接后再启动。");
+            return false;
+        }
         if (!StudioSettings.Current.ResumeDetectionAfterReconnect)
         {
             ReportStartupError($"{names} 连接中断，检测已停止。重连后请手动启动。");
@@ -231,16 +243,25 @@ public partial class MainViewModel
         Status = $"{names} 连接中断。正在重连，点击停止可取消自动继续。";
         Log(Status, true);
         var directory = ProjectDirectory;
-        while (true)
+        using var retry = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _automaticConnection = retry;
+        try
         {
-            await Task.Delay(2000, token);
-            var results = await Task.WhenAll(lost.Select(d => ConnectWithRetryAsync(d, directory, token, 1)));
-            token.ThrowIfCancellationRequested();
-            if (results.All(ok => ok)) break;
+            while (StudioSettings.Current.AutoConnectDevices)
+            {
+                await Task.Delay(2000, retry.Token);
+                var results = await Task.WhenAll(lost.Select(d => ConnectWithRetryAsync(d, directory, retry.Token, 1)));
+                retry.Token.ThrowIfCancellationRequested();
+                if (!results.All(ok => ok)) continue;
+                Status = $"{names} 连接已恢复，继续连续检测";
+                Log(Status);
+                return true;
+            }
         }
-        Status = $"{names} 连接已恢复，继续连续检测";
-        Log(Status);
-        return true;
+        catch (OperationCanceledException) when (retry.IsCancellationRequested && !token.IsCancellationRequested) { }
+        finally { _automaticConnection = null; }
+        ReportStartupError($"已停止重连 {names}，请手动连接后重新启动检测。");
+        return false;
     }
 }
 

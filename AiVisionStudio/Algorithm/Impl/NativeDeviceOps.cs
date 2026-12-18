@@ -9,7 +9,15 @@ public static class NativeDeviceRegistration
     public static void Register()
     {OperatorRegistry.Register(new NativeStringOp(false));OperatorRegistry.Register(new NativeStringOp(true));foreach(var mode in new[]{"Read I/O","Write I/O","Wait I/O"})OperatorRegistry.Register(new NativeIoOp(mode));foreach(var mode in new[]{"ModbusReadBit","ModbusWriteBit","ModbusReadRegister","ModbusWriteRegister"})OperatorRegistry.Register(new NativeModbusOp(mode));}
     public static DeviceProfile Device(OpContext ctx,ParamBag p,string key="Device")
-    {var name=p.Str(key);if(string.IsNullOrWhiteSpace(name))throw new ArgumentException("设备参数不能为空");var device=ctx.Devices.SingleOrDefault(d=>d.Id==name||d.Name==name)??throw new ArgumentException("未配置设备："+name);if(!device.Enabled)throw new InvalidOperationException("设备已禁用："+name);return device;}
+    {
+        var name = p.Str(key);
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("设备参数不能为空");
+        var device = ctx.Devices.SingleOrDefault(d => d.Id == name || d.Name == name)
+            ?? throw new ArgumentException("未配置设备：" + name);
+        if (!device.Enabled) throw new InvalidOperationException("设备已禁用：" + name);
+        device.CheckInspectionConnection();
+        return device;
+    }
     public static bool Active(ParamBag p)=>p.Bool("Active",true)^p.Bool("Reverse Active");
 }
 

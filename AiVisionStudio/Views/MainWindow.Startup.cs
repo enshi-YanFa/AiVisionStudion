@@ -19,18 +19,20 @@ public partial class MainWindow
     private readonly StudioStartup _startup = new(
         Environment.GetFolderPath(Environment.SpecialFolder.Startup), AppContext.BaseDirectory);
 
+    private System.Windows.Threading.DispatcherTimer _connectionMonitor;
+
     private void StartConnectionMonitor()
     {
         // HMI 显示时主窗口的性能计时器会停止，连接监测独立运行。
-        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        timer.Tick += async (_, _) =>
+        _connectionMonitor = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _connectionMonitor.Tick += async (_, _) =>
         {
             if (_isClosed || _closeWhenStopped || _devicesWindow?.IsBusy == true) return;
             try { await _vm.ReconnectIdleDevicesAsync(); }
             catch (Exception error) { _vm.ReportStartupError("设备重连失败：" + error.Message); }
         };
-        Closed += (_, _) => timer.Stop();
-        timer.Start();
+        Closed += (_, _) => _connectionMonitor.Stop();
+        _connectionMonitor.IsEnabled = StudioSettings.Current.AutoConnectDevices;
     }
 
     private bool ReadStartupSetting()
@@ -100,7 +102,7 @@ public partial class MainWindow
                 throw new FileNotFoundException("找不到上次打开的工程：" + last.ProjectPath);
             _vm.OpenProject(last.ProjectPath);
             var warning = RestoreLastHmi.IsChecked ? RestoreHmi(last) : null;
-            if (StartWithWindows.IsChecked) await _vm.ConnectStartupDevicesAsync();
+            await _vm.ConnectStartupDevicesAsync();
             if (warning != null)
                 _vm.ReportStartupError(_vm.Status == warning ? warning : warning + "；" + _vm.Status);
         }

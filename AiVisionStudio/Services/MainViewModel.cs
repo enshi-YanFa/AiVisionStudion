@@ -273,9 +273,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         // ConfigurePrograms 每轮都重新读取工程。仅隔离本次自检未通过的设备，保留正常的步骤失败与结果校验。
         if (IsCycling && HasInspectionWarning)
             foreach (var device in _engine.Context.Devices)
-                if (_inspectionOffline.ContainsKey(device.Id)) device.Enabled = false;
+                device.InspectionOffline = _inspectionOffline.ContainsKey(device.Id);
         if (!IsCycling) StartConfiguredHeartbeats(_engine.Context.Devices);
-        if (!UseNativeKernel && _engine.Context.Devices.Any(d => d.Enabled && d.Protocol == "海康 MVS"))
+        if (!UseNativeKernel && _engine.Context.Devices.Any(d => d.Enabled && !d.InspectionOffline && d.Protocol == "海康 MVS"))
         {
             DeviceRuntime.BeginCameraBatch();
             DeviceRuntime.HikCameras.ManualRun = manualRun;

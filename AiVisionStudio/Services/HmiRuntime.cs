@@ -28,7 +28,8 @@ public partial class MainViewModel
 
     public Task RunContinuouslyAsync() => RunCycleAsync(checkDevices: false);
 
-    // 仅返回本次启动失败的原因。停止、取消或已经进入循环后不弹启动提示。
+    // 非阻断的离线提示在进入循环前显示。返回值只用于阻止启动的错误。
+    internal Action<string> NotifyInspectionOffline { get; set; }
     public Task<string> StartInspectionAsync() => RunCycleAsync(checkDevices: true);
 
     private void SetCycleState(CancellationTokenSource cancellation, bool checking = false)
@@ -88,7 +89,8 @@ public partial class MainViewModel
             if (signalDevice != null)
             {
                 if (ConfirmCaptureResume == null) throw new InvalidOperationException("本机确认窗口未就绪");
-                signals = DeviceRuntime.StartCaptureSignals(signalDevice, timeFromSignal);
+                // 自检弹窗关闭前不接收拍照指令，避免把操作员阅读提示的时间算入回传时限。
+                if (!checkDevices) signals = DeviceRuntime.StartCaptureSignals(signalDevice, timeFromSignal);
             }
             else DeviceRuntime.BeginStandaloneCaptureSeries();
             var inspectionCameras = !UseNativeKernel && !IsExecutionPaused && signalDevice == null &&
@@ -121,6 +123,14 @@ public partial class MainViewModel
                 if (!UseNativeKernel && !CheckInspectionConnections(devices, DeviceRuntime)) return Status;
                 if (HasInspectionWarning)
                 {
+                    if (NotifyInspectionOffline != null)
+                    {
+                        NotifyInspectionOffline(InspectionWarning + Environment.NewLine +
+                            "点击确定后继续运行可用设备。依赖未连接设备的步骤会报错。连接详情请查看日志。");
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        // 提示可能停留较久，尤其要防止在此期间掉线的触发源被当作可用。
+                        if (!UseNativeKernel && !CheckInspectionConnections(devices, DeviceRuntime)) return Status;
+                    }
                     if (!UseNativeKernel)
                         DeviceRuntime.FinishInspectionCheck(devices.Where(d => _inspectionOffline.ContainsKey(d.Id)).ToArray(), started: false);
                     devices = devices.Where(AvailableForInspection).ToArray();
@@ -128,6 +138,7 @@ public partial class MainViewModel
                     inspectionCameras = inspectionCameras.Where(AvailableForInspection).ToArray();
                     Log(InspectionWarning + "。继续运行可用设备，依赖离线设备的步骤不会生成有效结果。", true);
                 }
+                if (signalDevice != null) signals = DeviceRuntime.StartCaptureSignals(signalDevice, timeFromSignal);
                 if (!UseNativeKernel) DeviceRuntime.FinishInspectionCheck(devices, started: true);
                 InspectionProgress = 1;
                 SetCycleState(cancellation);

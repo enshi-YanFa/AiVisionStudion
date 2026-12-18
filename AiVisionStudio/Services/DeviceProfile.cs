@@ -7,6 +7,9 @@ using System.Text.Json.Serialization;
 
 namespace AiVisionStudio.Services;
 
+internal sealed class InspectionOfflineException(string name)
+    : InvalidOperationException($"设备未连接：{name}，请检查连接后重新自检");
+
 /// <summary>可序列化的设备配置。运行前复制快照，避免编辑表单影响正在执行的采集。</summary>
 public sealed class DeviceProfile : INotifyPropertyChanged
 {
@@ -39,7 +42,25 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             Changed();
         }
     }
-    public bool Enabled { get; set; } = true;
+    private bool _enabled = true;
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled == value) return;
+            _enabled = value;
+            Changed();
+        }
+    }
+    // 仅在本轮运行快照中设置，随 Copy 传给并行分支，不写入工程。
+    internal bool InspectionOffline { get; set; }
+    internal void CheckInspectionConnection()
+    {
+        if (InspectionOffline)
+            throw new InspectionOfflineException(Name);
+    }
+
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 5000;
     public bool TriggerCycleByTcp { get; set; }

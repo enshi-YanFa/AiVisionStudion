@@ -97,17 +97,19 @@
             </MenuItem>
             <MenuItem Header="设置(_S)">
                 <MenuItem x:Name="StartWithWindows" Header="开机自启动" IsCheckable="True" Click="OnStartWithWindows"
-                          ToolTip="登录 Windows 后打开软件。恢复工程时自动连接设备。"/>
+                          ToolTip="登录 Windows 后打开软件。设备连接由“自动连接设备”控制。"/>
                 <MenuItem x:Name="RestoreLastProject" Header="恢复上次工程" IsCheckable="True" Click="OnSaveMenuSetting"
                           ToolTip="启动时打开最后加载的工程，不启动检测。"/>
                 <MenuItem x:Name="RestoreLastHmi" Header="恢复 HMI" IsCheckable="True" Click="OnSaveMenuSetting"
                           ToolTip="启动时打开上次工程对应的 HMI。需先勾选“恢复上次工程”。"/>
                 <MenuItem x:Name="AutoBackupProject" Header="工程自动备份" IsCheckable="True" Click="OnSaveMenuSetting"
                           ToolTip="覆盖保存时将上一版本保留在工程旁的“工程备份”文件夹，可从文件菜单恢复。"/>
+                <MenuItem x:Name="AutoConnectDevices" Header="自动连接设备" IsCheckable="True" Click="OnSaveMenuSetting"
+                          ToolTip="勾选时及恢复上次工程时连接已启用的设备，掉线后自动重连。&#x0A;取消勾选保留已有连接，仍可手动连接和自检。&#x0A;单独启用的心跳监测仍会尝试重连。"/>
                 <MenuItem Header="断线恢复方式" IsEnabled="{Binding CanEdit}">
                     <MenuItem x:Name="ManualResume" Header="重连后等待手动启动" IsCheckable="True" Click="OnSaveMenuSetting"/>
                     <MenuItem x:Name="AutoResume" Header="重连后自动继续检测" IsCheckable="True" Click="OnSaveMenuSetting"
-                              ToolTip="仅恢复因设备掉线而中断的连续检测。手动停止后不会自动启动。"/>
+                              ToolTipService.ShowOnDisabled="True" ToolTip="需勾选“自动连接设备”。仅恢复因设备掉线而中断的连续检测。手动停止后不会自动启动。"/>
                 </MenuItem>
                 <MenuItem Header="系统参数…" Click="OnSystemSettings" IsEnabled="{Binding CanEdit}"/>
                 <MenuItem Header="使用原版参照内核（数值对照）" IsCheckable="True" IsChecked="{Binding UseNativeKernel, Mode=TwoWay}" IsEnabled="{Binding CanEdit}"

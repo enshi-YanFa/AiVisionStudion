@@ -695,7 +695,7 @@ public partial class ExecutionEngine
         {
             if (traceTicket == null)
                 Trace?.MissingOperation(op, ex, Context);
-            Finish(op, false, ex.GetType().Name + ": " + ex.Message);
+            Finish(op, false, ex is InspectionOfflineException ? ex.Message : ex.GetType().Name + ": " + ex.Message);
             log($"{op.Name}：{ex.Message}", true);
             // A failed condition must never execute the true branch using missing data.
             if (op.Driver == "Jump" || Context.Vars.Get("__JumpTarget") is string)

@@ -28,6 +28,7 @@ public sealed class SerialLightOp : IOperator
         var camera = devices.SingleOrDefault(d => d.Id == key || d.Name == key)?.Copy();
         if (camera is not { Enabled: true, Protocol: "海康 MVS" or "USB / DirectShow" })
             throw new ArgumentException("联动取图需要选择已启用的海康 MVS 或 USB 相机。");
+        camera.CheckInspectionConnection();
         if (camera.Protocol == "海康 MVS")
         {
             if (camera.TriggerMode != "软触发" || camera.TriggerSelector is not ("FrameStart" or "FrameBurstStart"))

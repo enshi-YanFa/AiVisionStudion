@@ -6,6 +6,7 @@ namespace AiVisionStudio.Services;
 public sealed class StudioSettings
 {
     public bool AutoBackupProject {get;set;}
+    public bool AutoConnectDevices {get;set;}
     public bool ResumeDetectionAfterReconnect {get;set;}
     public bool RestoreLastProject {get;set;}
     public bool RestoreLastHmi {get;set;}

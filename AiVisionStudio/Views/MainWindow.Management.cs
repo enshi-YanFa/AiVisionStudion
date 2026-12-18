@@ -14,11 +14,13 @@ public partial class MainWindow
         RestoreLastHmi.IsEnabled = RestoreLastProject.IsChecked;
         RestoreLastHmi.IsChecked = RestoreLastProject.IsChecked && StudioSettings.Current.RestoreLastHmi;
         AutoBackupProject.IsChecked = StudioSettings.Current.AutoBackupProject;
-        AutoResume.IsChecked = StudioSettings.Current.ResumeDetectionAfterReconnect;
+        AutoConnectDevices.IsChecked = StudioSettings.Current.AutoConnectDevices;
+        AutoResume.IsEnabled = AutoConnectDevices.IsChecked;
+        AutoResume.IsChecked = AutoConnectDevices.IsChecked && StudioSettings.Current.ResumeDetectionAfterReconnect;
         ManualResume.IsChecked = !AutoResume.IsChecked;
     }
 
-    private void OnSaveMenuSetting(object sender, RoutedEventArgs e)
+    private async void OnSaveMenuSetting(object sender, RoutedEventArgs e)
     {
         var draft = StudioSettings.Current.Copy();
         if (sender == RestoreLastProject || sender == RestoreLastHmi)
@@ -27,6 +29,7 @@ public partial class MainWindow
             draft.RestoreLastHmi = RestoreLastProject.IsChecked && RestoreLastHmi.IsChecked;
         }
         else if (sender == AutoBackupProject) draft.AutoBackupProject = AutoBackupProject.IsChecked;
+        else if (sender == AutoConnectDevices) draft.AutoConnectDevices = AutoConnectDevices.IsChecked;
         else draft.ResumeDetectionAfterReconnect = sender == AutoResume;
         try
         {
@@ -36,14 +39,28 @@ public partial class MainWindow
                     : draft.RestoreLastHmi ? "启动时恢复工程和 HMI。" : "启动时只恢复工程。";
             else if (sender == AutoBackupProject)
                 _vm.Status = draft.AutoBackupProject ? "已开启工程自动备份。覆盖保存时保留上一版本。" : "已关闭自动备份，已有备份保留。";
+            else if (sender == AutoConnectDevices)
+                _vm.Status = draft.AutoConnectDevices ? "已开启自动连接设备。" : "已关闭自动连接设备，保留已有连接。";
             else
                 _vm.Status = draft.ResumeDetectionAfterReconnect ? "断线重连后自动继续先前的连续检测" : "断线重连后等待手动启动";
         }
         catch (Exception error)
         {
             MessageBox.Show(this, error.Message, "设置未保存", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
         finally { RefreshMenuSettings(); }
+
+        if (sender != AutoConnectDevices) return;
+        if (_connectionMonitor != null) _connectionMonitor.IsEnabled = draft.AutoConnectDevices;
+        if (!draft.AutoConnectDevices)
+        {
+            _vm.CancelAutomaticConnection();
+            return;
+        }
+        if (_devicesWindow?.IsBusy == true) return;
+        try { await _vm.ConnectStartupDevicesAsync(); }
+        catch (Exception error) { _vm.ReportStartupError("自动连接失败：" + error.Message); }
     }
 
     private void OnRestoreProjectBackup(object sender, RoutedEventArgs e)
@@ -82,7 +99,12 @@ public partial class MainWindow
     {
         if (_inspectionWarningOpen || !_vm.CanEdit || _closeWhenStopped || _isClosed) return;
         var error = await _vm.StartInspectionAsync();
-        if (string.IsNullOrEmpty(error) || _closeWhenStopped || _isClosed) return;
+        ShowInspectionMessage(error);
+    }
+
+    private void ShowInspectionMessage(string error)
+    {
+        if (string.IsNullOrEmpty(error) || _inspectionWarningOpen || _closeWhenStopped || _isClosed) return;
         // 模态提示仍会处理窗口消息。只拦截提示未关闭时的重复操作，每次手动重试都可再次提示。
         Window owner = _hiddenByHmi && _hmiWindow != null ? _hmiWindow : this;
         _inspectionWarningOpen = true;

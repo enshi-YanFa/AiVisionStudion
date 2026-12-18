@@ -132,6 +132,30 @@ public sealed partial class DeviceConfigWindow : Window
             Guard(() => AddDevice(entry.Category, entry.Protocol, entry.Protocol));
     }
 
+    private void OnDeviceMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        var device = e.CursorLeft == -1 ? _list.SelectedItem as DeviceProfile
+            : (ItemsControl.ContainerFromElement(_list, e.OriginalSource as DependencyObject) as ListBoxItem)?.DataContext as DeviceProfile;
+        if (device == null || _busy || !_vm.CanEdit)
+        {
+            e.Handled = true;
+            return;
+        }
+        _list.SelectedItem = device;
+        // 无效输入会使 OnDeviceSelected 恢复原选择，不能误改上一台设备。
+        if (_list.SelectedItem != device) { e.Handled = true; return; }
+        ToggleDeviceMenu.Tag = device;
+        ToggleDeviceMenu.Header = device.Enabled ? "禁用" : "启用";
+    }
+
+    private void OnToggleDeviceEnabled(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        Ready();
+        if (ToggleDeviceMenu.Tag is not DeviceProfile device || device != _list.SelectedItem) return;
+        device.Enabled = !device.Enabled;
+        _status.Text = $"{device.Name} 已{(device.Enabled ? "启用" : "禁用")}，请点击“应用配置”或“保存工程”生效。";
+    });
+
     /// <summary>从草稿移除设备；应用时由服务检查算子引用。</summary>
     private void OnDeleteDevice(object sender, RoutedEventArgs e) => Guard(() =>
     {

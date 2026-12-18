@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         RefreshMenuSettings();
         _vm.ProjectFileReady += OnProjectFileReady;
         _vm.ConfirmCaptureResume = ConfirmCaptureResumeAsync;
+        _vm.NotifyInspectionOffline = ShowInspectionMessage;
         ImageSlotSelector.ItemsSource = Enumerable.Range(0, 32).Select(index => "IM" + index);
         ImageSlotSelector.SelectedIndex = 0;
         ImageWorkspace.ActionsRequested += ShowImageActions;
