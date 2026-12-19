@@ -1,12 +1,27 @@
 <Project>
-  <!-- The OPT installer supplies the x64 SciCamSDK runtime and transport drivers. -->
   <PropertyGroup>
-    <OptSdkRoot Condition="'$(OptSdkRoot)' == ''">$(OPTMV_COMMON_ENV)</OptSdkRoot>
-    <OptSdkRoot Condition="'$(OptSdkRoot)' == '' and Exists('D:\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows')">D:\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows</OptSdkRoot>
+    <OptManagedFile>DotNet\x64\SciCamera.Net.dll</OptManagedFile>
+    <OptSdkRoot Condition="'$(OptSdkRoot)' == '' and '$(OPTMV_COMMON_ENV)' != '' and Exists('$(OPTMV_COMMON_ENV)\$(OptManagedFile)')">$(OPTMV_COMMON_ENV)</OptSdkRoot>
+    <OptSdkRoot Condition="'$(OptSdkRoot)' == '' and Exists('E:\SDK\奥普特\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows\$(OptManagedFile)')">E:\SDK\奥普特\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows</OptSdkRoot>
+    <OptSdkRoot Condition="'$(OptSdkRoot)' == '' and Exists('D:\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows\$(OptManagedFile)')">D:\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows</OptSdkRoot>
     <OptSdkRoot Condition="'$(OptSdkRoot)' == ''">$(MSBuildProgramFiles32)\OPTMV\Development\Windows</OptSdkRoot>
-    <DefineConstants Condition="Exists('$(OptSdkRoot)\DotNet\x64\SciCamera.Net.dll')">$(DefineConstants);OPT_SCICAM</DefineConstants>
+    <OptRuntimeDir Condition="'$(OptRuntimeDir)' == ''">$(OptSdkRoot)\Runtime\Win64_x64</OptRuntimeDir>
+    <DefineConstants Condition="Exists('$(OptSdkRoot)\$(OptManagedFile)')">$(DefineConstants);OPT_SCICAM</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="Exists('$(OptSdkRoot)\DotNet\x64\SciCamera.Net.dll')">
-    <Reference Include="SciCamera.Net" HintPath="$(OptSdkRoot)\DotNet\x64\SciCamera.Net.dll" Private="true" />
+  <ItemGroup Condition="Exists('$(OptSdkRoot)\$(OptManagedFile)')">
+    <Reference Include="SciCamera.Net" HintPath="$(OptSdkRoot)\$(OptManagedFile)" Private="true" />
   </ItemGroup>
+  <!-- Keep the OPT transport DLLs separate from MVS files with the same names. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AiVisionStudio' and Exists('$(OptSdkRoot)\$(OptManagedFile)') and Exists('$(OptRuntimeDir)\SciCamSDK.dll')">
+    <Content Include="$(OptRuntimeDir)\**\*" Exclude="$(OptRuntimeDir)\**\*.sys"
+             Link="Drivers\OPT\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(OptSdkRoot)\..\..\..\Licenses\Third-Party_Licenses\**\*"
+             Link="Licenses\OPT\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckOptCameraPublish" BeforeTargets="PrepareForPublish" Condition="'$(RequireOptCamera)' == 'true'">
+    <Error Condition="!Exists('$(OptSdkRoot)\$(OptManagedFile)') or !Exists('$(OptRuntimeDir)\SciCamSDK.dll') or !Exists('$(OptRuntimeDir)\SciCamImgConvert.dll') or !Exists('$(OptRuntimeDir)\GEVTLOPT.cti') or !Exists('$(OptRuntimeDir)\U3VTLOPT.cti')"
+           Text="奥普特 x64 SDK 或 GigE / USB3 运行库不完整，请检查 OptSdkRoot 和 OptRuntimeDir。" />
+  </Target>
 </Project>

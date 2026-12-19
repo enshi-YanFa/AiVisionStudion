@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using OpenCvSharp;
 #if OPT_SCICAM
+using System.Runtime.InteropServices;
 using SciCamera.Net;
 using Pixel = SciCamera.Net.SciCam.SciCamPixelType;
 #endif
@@ -22,6 +23,19 @@ internal sealed partial class OptCameraSession : IDisposable
     internal Action<string> Warning { get; init; }
     internal string CleanupError { get; private set; }
 #if OPT_SCICAM
+    static OptCameraSession()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "Drivers", "OPT");
+        var sdk = Path.Combine(directory, "SciCamSDK.dll");
+        if (!File.Exists(sdk)) return; // Support workstations with a system-installed SDK.
+
+        var assembly = typeof(SciCam).Assembly;
+        var native = new Lazy<IntPtr>(() => NativeLibrary.Load(sdk, assembly,
+            DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32));
+        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) =>
+            name.Equals("SciCamSDK.dll", StringComparison.OrdinalIgnoreCase) ? native.Value : IntPtr.Zero);
+    }
+
     private const SciCam.SciCamDeviceXmlType Camera = SciCam.SciCamDeviceXmlType.SciCam_DeviceXml_Camera;
     private static readonly object DiscoveryGate = new();
     private static Lazy<SciCam.SCI_DEVICE_INFO[]> _discovery;
