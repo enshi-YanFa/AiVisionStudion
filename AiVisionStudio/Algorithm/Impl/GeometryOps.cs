@@ -209,7 +209,7 @@ public class CircleFindOp : IOperator
             using var blurred2 = new Mat();
             Cv2.MedianBlur(gray, blurred2, 5);
             var circles = Cv2.HoughCircles(blurred2, HoughModes.Gradient, 1, 30, 100, 30, 5, 500);
-            if (circles.Length == 0) { ctx.Log("查找圆：未找到圆", true); return false; }
+            if (circles.Length == 0) { ctx.Log("查找圆：未找到圆", true); return ctx.NoDetection(); }
             var best = circles.OrderByDescending(x => x.Radius).First();
             cx0 = best.Center.X; cy0 = best.Center.Y; r0 = best.Radius;
             for (int i = 0; i < 24; i++)
@@ -219,7 +219,7 @@ public class CircleFindOp : IOperator
             }
         }
 
-        if (pts.Count < 3) { ctx.Log($"查找圆：有效边缘点 {pts.Count} 个，不足", true); return false; }
+        if (pts.Count < 3) { ctx.Log($"查找圆：有效边缘点 {pts.Count} 个，不足", true); return ctx.NoDetection(); }
 
         var fit = CircleFitOp.Fit(pts);
         var circle = new CircleObj { CenterX = fit.cx, CenterY = fit.cy, Radius = fit.r };

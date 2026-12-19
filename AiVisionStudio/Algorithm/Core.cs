@@ -354,6 +354,12 @@ public class ParamBag
 public class OpContext
 {
     internal string OperationSummary { get; set; }
+    internal bool DetectionMiss { get; set; }
+    internal bool NoDetection()
+    {
+        DetectionMiss = true;
+        return false;
+    }
     internal IReadOnlyList<string> CheckFailures { get; set; } = [];
     public IReadOnlyList<AiVisionStudio.Services.DeviceProfile> Devices { get; set; } = Array.Empty<AiVisionStudio.Services.DeviceProfile>();
     public AiVisionStudio.Services.DeviceRuntime DeviceRuntime {get;internal set;}=new();

@@ -137,7 +137,7 @@ public sealed class BlobDetectOp : IOperator
             ctx.SetImage(displaySlot,src.Clone());ctx.Clouds.Remove(displaySlot);ctx.Profiles.Remove(displaySlot);
         }
         ctx.Log($"Blob分析：命中 {blobs.Count} 个；检测图形 -> IM{displaySlot}",false);
-        return blobs.Count>0;
+        return blobs.Count > 0 || ctx.NoDetection();
     }
     private static bool Enabled(ParamBag p,string group)=>Params2.GroupBool(p,group,"Enable",false);
     private static bool Range(ParamBag p,string group,string range,double value,double min=0,double max=1e9,bool enabled=false)

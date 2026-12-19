@@ -133,7 +133,7 @@ public partial class MainViewModel
     private ParameterNode BuildParameterNode(string name, string[] path, YamlNode value, ParamSpec spec, ParameterNode parent)
     {
         var deviceSelector = parent == null &&
-            (name == "Device" && SelectedOperation.Driver is "ES Device Acquire" or "ES Device Exchange" or "ES Sszn Parameter"
+            (name == "Device" && SelectedOperation.Driver is "ES Device Acquire" or "ES Device Exchange" or "ES Sszn Parameter" or MultiShotSession.Trigger
              || SelectedOperation.Driver == SerialLightOp.DriverName && name is "Device" or "Camera");
         var ssznEditor = parent == null && SelectedOperation.Driver == "ES Sszn Parameter";
         if (ssznEditor && name == "Value")
@@ -160,6 +160,14 @@ public partial class MainViewModel
             DisplayName = string.IsNullOrEmpty(spec?.DisplayName) ? DriverCatalog.Translate(name, SelectedOperation.Driver) : spec.DisplayName,
             Specification = spec,
             ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
+                driver == MultiShotSession.Trigger ? name switch
+                {
+                    "Device" => "仅用于首行。以设备寄存器地址为起点，连续读指令、工件号、拍位。下一步放置采集工具。",
+                    "Reply Address" => "零起始地址，连续写入就绪、工件号、拍位、采集完成、单拍结果、完成数、总数、整件结果、异常码。",
+                    "Allow Repeat" => "重拍会撤销同一拍位的旧判定，成功后再更新，不重复计数。",
+                    _ => null
+                } : driver == MultiShotSession.Policy ? "紧接查找圆、Blob 分析或形状匹配。仅未检出可记 NG，输入错误仍报警。复检使用同一张图。" :
+                driver == MultiShotSession.Check ? "绑定本拍上游判定工具的布尔结果。不能直接用未绑定的常量代替检测。" :
                 driver == SerialLightOp.DriverName ? name switch
                 {
                     "Light Mode" => "定时亮灯会等到关灯后继续。联动取图在亮灯期间采集并发布图像，取图后关灯。",

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <HikMvsManagedSdk Condition="'$(HikMvsManagedSdk)' == ''">$(MVCAM_COMMON_RUNENV)\DotNet\win64\netstandard2.0\MvCameraControl.Net.dll</HikMvsManagedSdk>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../AiVisionStudio/AiVisionStudio.csproj" />
+    <Reference Include="MvCameraControl.Net" HintPath="$(HikMvsManagedSdk)" />
+  </ItemGroup>
+</Project>

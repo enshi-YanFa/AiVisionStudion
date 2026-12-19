@@ -101,7 +101,8 @@
         <Button Content="新增设备" Style="{StaticResource ActionButton}" Click="OnAddDevice" />
         <Button Content="删除设备" Style="{StaticResource ActionButton}" Click="OnDeleteDevice" />
         <Button Content="应用配置" Style="{StaticResource ActionButton}" Click="OnApply" />
-        <Button Content="保存工程" Style="{StaticResource ActionButton}" Click="OnSaveProject" />
+        <Button Content="保存工程" Style="{StaticResource ActionButton}" Click="OnSaveProject"
+                ToolTip="应用设备参数并将整个工程写入 .aivs 文件" />
         <Button Content="加入当前程序" Style="{StaticResource ActionButton}" Click="OnAddOperation" />
         <Button x:Name="_connect" x:FieldModifier="private" Content="连接 / 启动" Style="{StaticResource ActionButton}" Click="OnConnect" />
         <Button x:Name="_disconnect" x:FieldModifier="private" Content="断开设备" Style="{StaticResource ActionButton}" Click="OnDisconnect" />
@@ -111,8 +112,8 @@
     </WrapPanel>
     <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
       <Button DockPanel.Dock="Right" Content="保存参数" Style="{StaticResource ActionButton}" VerticalAlignment="Center"
-              IsEnabled="{Binding IsEnabled, ElementName=_actions}" Click="OnSaveProject"
-              ToolTip="将此窗口中编辑的所有设备参数保存到当前工程文件" />
+              IsEnabled="{Binding IsEnabled, ElementName=_actions}" Click="OnApply"
+              ToolTip="将设备参数应用到当前工程。需要写入文件时请点击“保存工程”。" />
       <TextBlock x:Name="_status" x:FieldModifier="private" TextWrapping="Wrap" Margin="8" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
     </DockPanel>
     <Grid>
@@ -187,7 +188,8 @@
               <TextBlock Text="连接状态" Style="{StaticResource FieldLabel}" />
               <TextBlock x:Name="ListenerStatusText" VerticalAlignment="Center" TextWrapping="Wrap" />
             </DockPanel>
-            <CheckBox Content="启用设备" Margin="148,5,0,5" IsChecked="{Binding Enabled, Mode=TwoWay}" />
+            <CheckBox Content="启用设备" Margin="148,5,0,5" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                      Click="OnDeviceEnabledClick" />
             <DockPanel Style="{StaticResource FieldRow}">
               <TextBlock Text="输出图像 / 点云槽位 (0–31)" Style="{StaticResource FieldLabel}" />
               <TextBox Style="{StaticResource FieldInput}" Text="{Binding ImageSlot, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />

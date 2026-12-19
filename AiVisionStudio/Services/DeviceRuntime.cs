@@ -25,15 +25,21 @@ public sealed partial class DeviceRuntime : IDisposable
     internal long CaptureBudgetReceivedAt => _budgetFromSignal ? ShotReceivedAt : 0;
     private readonly Dictionary<string, (long Count, double MaxMs)> _operationTimings = new();
     private bool _standaloneCaptureSeries;
+    internal bool IsHikPreview { get; private set; }
     internal bool TracksCaptureSeries => _standaloneCaptureSeries || ShotReceivedAt != 0;
 
-    internal void BeginStandaloneCaptureSeries()
+    internal void BeginStandaloneCaptureSeries(bool hikPreview)
     {
         lock (_operationTimings) _operationTimings.Clear();
         _standaloneCaptureSeries = true;
+        IsHikPreview = hikPreview;
     }
 
-    internal void EndStandaloneCaptureSeries() => _standaloneCaptureSeries = false;
+    internal void EndStandaloneCaptureSeries()
+    {
+        _standaloneCaptureSeries = false;
+        IsHikPreview = false;
+    }
 
     internal (long Count, double MaxMs) RecordElapsedTime(string operation, double milliseconds)
     {

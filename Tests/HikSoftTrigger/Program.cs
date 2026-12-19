@@ -1,0 +1,242 @@
+using System.IO;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using AiVisionStudio.Services;
+using MvCameraControl;
+using OpenCvSharp;
+
+// dotnet run --project Tests/HikSoftTrigger
+// Exercise the actual stream lifecycle with managed SDK stand-ins. No enumeration or camera access.
+internal static class Program
+{
+    private static void Check(bool value, string description)
+    {
+        if (!value) throw new InvalidOperationException(description);
+    }
+
+    private static void Reject<T>(Action action) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return; }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}");
+    }
+
+    private static void Main()
+    {
+        using (var camera = new Camera())
+        {
+            using var connected = camera.Call(connect: true);
+            Check(camera.Starts == 1 && camera.Triggers == 0 && camera.Frees == 0, "Connect exposed a frame");
+            using var a = camera.Call();
+            using var b = camera.Call();
+            Check(camera.Starts == 1 && camera.Triggers == 2 && camera.Frees == 2 && camera.Clears == 2,
+                "Expected two commands on a single stream");
+            Check(a.Image.At<byte>(0, 0) == 1 && b.Image.At<byte>(0, 0) == 2, "Released SDK memory was reused");
+            camera.Stamp = t => t - 2000; // late transfer from trigger 2
+            Reject<IOException>(() => camera.Call());
+            Check(camera.Closed && camera.Frees == 3, "Old frame leaked or stream was retained");
+        }
+        foreach (var stale in new Func<ulong, ulong>[] { _ => 0, _ => 1, t => t - 1, t => t + 999, t => t + 1000 })
+        {
+            using var camera = new Camera { Stamp = stale };
+            Reject<IOException>(() => camera.Call());
+            Check(camera.Closed && camera.Frees == 1, "Ambiguous first frame retained");
+        }
+        foreach (var fault in new[] { "loss", "truncated", "duplicate", "skip", "mode", "burst", "clock", "clear", "send", "release" })
+        {
+            using var camera = new Camera();
+            using var first = camera.Call();
+            camera.Fault = fault;
+            if (fault is "loss" or "truncated") Reject<InvalidDataException>(() => camera.Call());
+            else Reject<IOException>(() => camera.Call());
+            Check(camera.Closed && camera.Frees == camera.Polls, $"Cleanup on {fault}");
+            if (fault == "clear") Check(camera.Triggers == 1, "Trigger sent after failed purge");
+        }
+        foreach (var point in new[] { "prepare", "poll", "free" })
+        {
+            using var camera = new Camera { CancelAt = point };
+            using var canceled = camera.Call();
+            Check(canceled.IsCanceled && canceled.Image == null && camera.Closed, $"Cancellation at {point}");
+            Check(camera.Frees == camera.Polls && camera.Triggers == (point == "prepare" ? 0 : 1), "Late buffer ownership");
+        }
+        using (var camera = new Camera { Fault = "late" })
+        {
+            camera.Profile.TimeoutMs = 100;
+            Reject<TimeoutException>(() => camera.Call());
+            Check(camera.Closed && camera.Frees == 1, "Late SDK success reached caller");
+        }
+        using (var camera = new Camera())
+        {
+            var requests = Enumerable.Range(1, 8).Select(_ => Task.Run(() =>
+            {
+                using var result = camera.Call();
+                return (int)result.Image.At<byte>(0, 0);
+            })).ToArray();
+            Task.WaitAll(requests);
+            Check(requests.Select(t => t.Result).Order().SequenceEqual(Enumerable.Range(1, 8)), "Concurrent frame ownership");
+            Check(camera.Starts == 1 && camera.Triggers == 8 && camera.Frees == 8, "Concurrent calls overlapped");
+        }
+        using (var camera = new Camera(5120, 5120))
+        {
+            using var frame = camera.Call();
+            Check(frame.Image.AsSpan<byte>().IndexOfAnyExcept((byte)1) < 0, "Incomplete full-size copy");
+        }
+        foreach (var mode in new[] { "硬触发", "连续" })
+        {
+            using var camera = new Camera(mode: mode);
+            using var connected = camera.Call(connect: true);
+            Check(camera.Starts == 0, $"Unexpected start for {mode}");
+            using var frame = camera.Call();
+            Check(frame.Image != null && camera.Triggers == 0 && camera.Frees == 1, $"Changed {mode} capture");
+        }
+        Console.WriteLine("Verified soft-trigger ownership, cancellation, recovery, concurrency and full-size copy.");
+    }
+
+    private sealed class Camera : IDisposable
+    {
+        private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+        private static Type Nested(string name) => typeof(HikMvsService).GetNestedType(name, BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("Build with the MVS .NET SDK.");
+        private readonly object batch = Activator.CreateInstance(Nested("CaptureBatch"), true);
+        private readonly object slot = Activator.CreateInstance(Nested("CameraSlot"), true);
+        private readonly CancellationTokenSource stop = new();
+        private readonly Mat pixels;
+        private long clock;
+        public string Fault, CancelAt;
+        public Func<ulong, ulong> Stamp = t => t;
+        public int Starts, Triggers, Polls, Frees, Clears;
+        public bool Closed;
+        public DeviceProfile Profile { get; }
+
+        public Camera(int width = 97, int height = 71, string mode = "软触发")
+        {
+            pixels = new Mat(height, width, MatType.CV_8UC1, Scalar.Black);
+            Profile = new DeviceProfile { SerialNumber = "TEST-ONLY", Protocol = "海康 MVS", TriggerMode = mode, TriggerSelector = "FrameBurstStart" };
+            var parameters = Stub.Make<IParameters>(Node);
+            var stream = Stub.Make<IStreamGrabber>(Stream);
+            var device = Stub.Make<IDevice>((name, _) =>
+            {
+                if (name == "Close") Closed = true;
+                return name switch
+                {
+                    "get_Parameters" => parameters, "get_StreamGrabber" => stream, "get_IsConnected" => !Closed,
+                    "Close" => 0, "Dispose" => null, _ => throw new NotSupportedException(name)
+                };
+            });
+
+            // Inject an already configured camera at the SDK boundary, before StartGrabbing.
+            void Set(string name, object value) => slot.GetType().GetField(name, Private).SetValue(slot, value);
+            batch.GetType().GetProperty("ExplicitConnection", Private).SetValue(batch, true);
+            Set("_owner", batch);
+            Set("_device", device);
+            Set("_opened", true);
+            Set("_settings", Profile);
+            Set("_reuseStream", mode != "连续");
+            if (mode == "软触发") Set("_soft", Activator.CreateInstance(Nested("SoftTriggerSession"), device, Profile));
+        }
+
+        public DeviceFrame Call(bool connect = false)
+        {
+            var request = Enum.Parse(Nested("CameraRequest"), connect ? "Connect" : "Capture");
+            try
+            {
+                return (DeviceFrame)slot.GetType().GetMethod("Capture").Invoke(slot,
+                    new object[] { batch, null, Profile, stop.Token, null, request });
+            }
+            catch (TargetInvocationException error)
+            {
+                ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+                throw;
+            }
+        }
+
+        private object Node(string call, object[] args)
+        {
+            string key = (string)args[0];
+            switch (call)
+            {
+                case "GetEnumValue":
+                    var entry = Stub.Make<IEnumEntry>((_, _) => key switch
+                    {
+                        "TriggerSelector" => Profile.TriggerSelector, "TriggerSource" => "Software",
+                        "TriggerMode" => Fault == "mode" ? "Off" : "On", "PixelFormat" => "Mono8",
+                        _ => throw new NotSupportedException(key)
+                    });
+                    args[1] = Stub.Make<IEnumValue>((_, _) => entry);
+                    return 0;
+                case "GetIntValue":
+                    args[1] = Stub.Make<IIntValue>((_, _) => key switch
+                    {
+                        "Width" => (long)pixels.Cols, "Height" => (long)pixels.Rows,
+                        "GevTimestampValue" => clock, "AcquisitionBurstFrameCount" => Fault == "burst" ? 2L : 1L,
+                        _ => throw new NotSupportedException(key)
+                    });
+                    return 0;
+                case "SetCommandValue" when key == "GevTimestampControlLatch":
+                    if (Fault != "clock") clock += 1000;
+                    if (CancelAt == "prepare") stop.Cancel();
+                    return 0;
+                case "SetCommandValue" when key == "TriggerSoftware":
+                    Triggers++;
+                    return Fault == "send" ? -1 : 0;
+                default: throw new NotSupportedException(call + " " + key);
+            }
+        }
+
+        private object Stream(string call, object[] args)
+        {
+            switch (call)
+            {
+                case "StartGrabbing": Starts++; return 0;
+                case "StopGrabbing": return 0;
+                case "ClearImageBuffer": Clears++; return Fault == "clear" ? -1 : 0;
+                case "FreeImageBuffer":
+                    Frees++;
+                    pixels.SetTo(Scalar.Black);
+                    if (CancelAt == "free") stop.Cancel();
+                    return Fault == "release" ? -1 : 0;
+                case "GetImageBuffer":
+                    Polls++;
+                    if (Fault == "late") Thread.Sleep(120);
+                    if (CancelAt == "poll") stop.Cancel();
+                    pixels.SetTo(new Scalar(Triggers));
+                    var image = Stub.Make<IImage>((key, _) => key switch
+                    {
+                        "get_Width" => (uint)pixels.Cols, "get_Height" => (uint)pixels.Rows,
+                        "get_PixelDataPtr" => pixels.Data, "get_ImageSize" => (ulong)pixels.Total(),
+                        "get_PixelType" => MvGvspPixelType.PixelType_Gvsp_Mono8,
+                        _ => throw new NotSupportedException(key)
+                    });
+                    args[1] = Stub.Make<IFrameOut>((key, _) => key switch
+                    {
+                        "get_Image" => image, "get_LostPacket" => Fault == "loss" ? 1u : 0u,
+                        "get_FrameLen" => Fault == "truncated" ? 1UL : (ulong)pixels.Total(),
+                        "get_FrameNum" => Fault == "duplicate" ? 1u : Fault == "skip" ? 5u : (uint)Polls,
+                        "get_DevTimeStamp" => Stamp((ulong)(clock - 999)),
+                        _ => throw new NotSupportedException(key)
+                    });
+                    return 0;
+                default: throw new NotSupportedException(call);
+            }
+        }
+
+        public void Dispose()
+        {
+            slot.GetType().GetMethod("Close", Private).Invoke(slot, null);
+            stop.Dispose();
+            pixels.Dispose();
+        }
+    }
+}
+
+public class Stub : DispatchProxy
+{
+    private Func<string, object[], object> invoke;
+    protected override object Invoke(MethodInfo method, object[] args) => invoke(method.Name, args);
+    public static T Make<T>(Func<string, object[], object> invoke) where T : class
+    {
+        var obj = Create<T, Stub>();
+        ((Stub)(object)obj).invoke = invoke;
+        return obj;
+    }
+}

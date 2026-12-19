@@ -19,7 +19,8 @@ internal sealed class InspectionCycle
     public bool Rearmed { get; private set; }
     public string Message { get; private set; }
 
-    public static bool IsTrigger(Operation op) => op?.Driver == "ES Device Exchange" &&
+    internal MultiShotSession Multi { get; private set; }
+    public static bool IsTrigger(Operation op) => op?.Driver == MultiShotSession.Trigger || op?.Driver == "ES Device Exchange" &&
         op.ParametersRaw is YamlMappingNode p && p.Children.TryGetValue("value", out var values) &&
         values is YamlMappingNode map && map.Children.TryGetValue("Action", out var action) &&
         action is YamlScalarNode { Value: ActionName };
@@ -32,6 +33,7 @@ internal sealed class InspectionCycle
 
     public void Fault(OpContext context, string reason)
     {
+        Multi?.Fault(context, this, _device);
         _latched = true;
         Accepted = false;
         _fault = "检测报警，等待触发回零：" + reason;
@@ -43,10 +45,21 @@ internal sealed class InspectionCycle
         Rearmed = false;
         Accepted = false;
         _epoch = null;
+        var previous = Multi;
+        Multi = null;
         var parameters = ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode);
         _statusVariable = parameters.Str("Status Variable");
         ValidateLayout(context.Devices, ops);
+        if (ops[0].Driver == MultiShotSession.Trigger)
+        {
+            var settings = _multiSettings;
+            var session = previous?.Matches(settings) == true ? previous : new MultiShotSession(settings);
+            session.Prepare(ops);
+            Multi = session;
+        }
     }
+
+    private MultiShotSession.Settings _multiSettings;
 
     public void ValidateLayout(IReadOnlyList<DeviceProfile> devices, IList<Operation> ops)
     {
@@ -59,6 +72,12 @@ internal sealed class InspectionCycle
         _device = Find(ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode));
         if (_device.Protocol != "Modbus TCP") throw new ArgumentException("检测触发需要 Modbus TCP 客户端");
         _device.Validate();
+        if (ops[0].Driver == MultiShotSession.Trigger)
+        {
+            if (devices.Any(d => d.IsCaptureSignalSource))
+                throw new ArgumentException("多拍触发不能同时启用服务器拍照指令源");
+            _multiSettings = MultiShotSession.Validate(_device, ops);
+        }
         if (_device.MonitorsHeartbeat && _device.HeartbeatRegister == _device.Register)
             throw new ArgumentException("心跳与检测触发寄存器不能相同");
         foreach (var write in ops.Where(o => o.Enabled && o.Driver == "ModbusWriteRegister"))
@@ -131,18 +150,10 @@ internal sealed class InspectionCycle
         var runtime = context.DeviceRuntime;
         int value = DeviceService.ReadRegistersAsync(read, context.CancellationToken, runtime).GetAwaiter().GetResult()[0];
         context.Vars.Set("Value", value);
-        if (_device.MonitorsHeartbeat)
+        if (!SampleHeartbeat(context))
         {
-            _epoch = runtime.GetHeartbeatEpoch(_device);
-            if (_epoch == null)
-            {
-                if (runtime.GetHeartbeatStatus(_device.Id)?.State == HeartbeatState.Waiting)
-                {
-                    Status(context, _fault ?? "等待首次心跳变化");
-                    return false;
-                }
-                throw new InvalidOperationException("心跳未启动或超时");
-            }
+            Status(context, _fault ?? "等待首次心跳变化");
+            return false;
         }
         if (value == 0)
         {
@@ -161,9 +172,53 @@ internal sealed class InspectionCycle
         return true;
     }
 
+    internal bool SampleHeartbeat(OpContext context)
+    {
+        var runtime = context.DeviceRuntime;
+        if (_device.MonitorsHeartbeat)
+        {
+            _epoch = runtime.GetHeartbeatEpoch(_device);
+            if (_epoch == null)
+            {
+                if (runtime.GetHeartbeatStatus(_device.Id)?.State == HeartbeatState.Waiting)
+                {
+                    return false;
+                }
+                throw new InvalidOperationException("心跳未启动或超时");
+            }
+        }
+        return true;
+    }
+
+    internal void PollMulti(OpContext ctx)
+    {
+        Accepted = Multi.Poll(ctx, this, _device);
+        Multi.PublishRequest(ctx.Vars);
+        Rearmed = ctx.Vars.Get("Ready") is true && _latched;
+        if (Rearmed) _latched = false;
+        if (Accepted) _latched = true;
+        Status(ctx, Multi.Message);
+    }
+
+    internal void ConfirmCapture(OpContext ctx) => Multi.Captured(ctx, this, _device);
+
+    internal void EndMultiShot(OpContext ctx) => Multi?.EndContinuous(ctx, this, _device);
+
+    internal void CompleteShot(OpContext ctx)
+    {
+        Multi.Complete(ctx, this, _device);
+        Status(ctx, Multi.Message);
+    }
+
     public void VerifyHeartbeat(OpContext context)
     {
-        if (!Accepted || _device.MonitorsHeartbeat &&
+        if (!Accepted) throw new InvalidOperationException("本次触发已失效或检测期间心跳中断，禁止回传");
+        CheckEpoch(context);
+    }
+
+    internal void CheckEpoch(OpContext context)
+    {
+        if (_device.MonitorsHeartbeat &&
             (_epoch == null || !ReferenceEquals(_epoch, context.DeviceRuntime.GetHeartbeatEpoch(_device))))
             throw new InvalidOperationException("本次触发已失效或检测期间心跳中断，禁止回传");
     }
@@ -171,6 +226,8 @@ internal sealed class InspectionCycle
     public byte[] Write(OpContext context, DeviceProfile device, byte[] pdu, int address, int count)
     {
         CheckAddress(device, device.UnitId, address, count);
+        if (Multi?.Overlaps(address, count) == true)
+            throw new ArgumentException("普通回传不能覆盖多拍握手寄存器");
         device.Validate();
         VerifyHeartbeat(context);
         // Validate again after waiting for other transactions and establishing the socket.

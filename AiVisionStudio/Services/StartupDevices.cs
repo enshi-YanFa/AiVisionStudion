@@ -151,7 +151,7 @@ public partial class MainViewModel
             if (op.Driver is "ONNX Segmentation" or "Seal 2D Inference" or "Seal 2D Inspection" or "Seal Joint Inspection"
                 && Fixed("Model File") && !File.Exists(scope.ResolvePath(p.Str("Model File"))))
                 issue = "找不到模型，请检查模型文件路径：" + p.Str("Model File");
-            if (op.Driver is "ES Device Acquire" or "ES Device Exchange" or SerialLightOp.DriverName && Fixed("Device"))
+            if (op.Driver is "ES Device Acquire" or "ES Device Exchange" or SerialLightOp.DriverName or MultiShotSession.Trigger && Fixed("Device"))
             {
                 var key = p.Str("Device");
                 var target = devices.FirstOrDefault(d => d.Id == key || d.Name == key);

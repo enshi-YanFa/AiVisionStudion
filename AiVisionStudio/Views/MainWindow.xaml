@@ -162,36 +162,36 @@
                 </Grid.ColumnDefinitions>
                 <WrapPanel x:Name="MainToolStrip" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource ToolButton}" ToolTip="新建" Click="OnNewClick" IsEnabled="{Binding CanEdit}">
-                        <Path Data="M3,2 L11,2 L13,4 L13,14 L3,14 Z" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=new}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="打开" Click="OnOpenClick" IsEnabled="{Binding CanEdit}">
-                        <Path Data="M2,4 L7,4 L8,6 L14,6 L14,13 L2,13 Z" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=open}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="保存" Command="{Binding SaveCommand}" IsEnabled="{Binding CanEdit}">
-                        <Path Data="M2,2 L12,2 L14,4 L14,14 L2,14 Z M5,2 L5,7 L11,7 L11,2" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=save}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="另存为" Command="{Binding SaveAsCommand}" IsEnabled="{Binding CanEdit}">
-                        <Path Data="M2,2 L12,2 L14,4 L14,11 M2,2 L2,14 L8,14 M5,2 L5,7 L11,7 L11,2 M9,15 L15,9 L17,11 L11,17 L8,18 Z" Stroke="{StaticResource Accent}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=saveAs}"/>
                     </Button>
                     <Rectangle Width="1" Fill="{StaticResource Border}" Margin="5,6" />
                     <Button Style="{StaticResource ToolButton}" ToolTip="撤销" Command="{Binding UndoCommand}">
-                        <Path Data="M6,5 L2,8 L6,11 M2,8 L12,8" Stroke="{StaticResource Text}" StrokeThickness="1.2" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=undo}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="重做" Command="{Binding RedoCommand}">
-                        <Path Data="M10,5 L14,8 L10,11 M14,8 L4,8" Stroke="{StaticResource Text}" StrokeThickness="1.2" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=redo}"/>
                     </Button>
                     <Rectangle Width="1" Fill="{StaticResource Border}" Margin="5,6" />
                     <Button Style="{StaticResource ToolButton}" ToolTip="运行" Command="{Binding RunCommand}">
-                        <Path Data="M3,2 L13,8 L3,14 Z" Fill="{StaticResource Ok}" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=run}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="停止运行并释放相机" Command="{Binding StopCommand}">
-                        <Rectangle Width="10" Height="10" Fill="{StaticResource Fail}" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=stop}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="单步" Command="{Binding StepCommand}">
-                        <Path Data="M3,2 L10,8 L3,14 Z M11,2 L13,2 L13,14 L11,14 Z" Fill="{StaticResource Text}" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=step}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="连续运行" Click="OnCycleRun" IsEnabled="{Binding CanEdit}">
-                        <Path Data="M3,2 L9,8 L3,14 Z M8,2 L14,8 L8,14 Z" Fill="{StaticResource Ok}" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=cycle}"/>
                     </Button>
                     <Grid Width="88" Height="26" Margin="1,0">
                         <Button Style="{StaticResource ToolButton}" Width="88" Height="26" Margin="0" Click="OnStartInspection"
@@ -232,35 +232,35 @@
                         </Grid>
                     </Grid>
                     <Button Style="{StaticResource ToolButton}" ToolTip="删除所选算子" Click="OnCtxDelete" IsEnabled="{Binding CanEdit}">
-                        <Path Data="M3,4 L13,4 M6,2 L10,2 M4,4 L5,14 L11,14 L12,4 M7,6 L7,12 M9,6 L9,12" Stroke="{StaticResource Fail}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=delete}"/>
                     </Button>
                     <Rectangle Width="1" Fill="{StaticResource Border}" Margin="5,6" />
                     <Button Style="{StaticResource ToolButton}" ToolTip="日志" Click="OnShowLog">
-                        <Path Data="M3,2 L13,2 L13,14 L3,14 Z M5,5 L11,5 M5,8 L11,8 M5,11 L9,11" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=log}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="参数" Click="OnShowParams">
-                        <Path Data="M3,4 L13,4 M3,8 L13,8 M3,12 L13,12 M6,2 L6,6 M10,6 L10,10 M7,10 L7,14" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=parameters}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="HMI 运行界面 (F8)" Click="OnShowHmi">
-                        <Path Data="M1,2 L15,2 L15,12 L1,12 Z M5,15 L11,15 M8,12 L8,15 M4,5 L7,5 L7,9 L4,9 Z M10,5 L12,5 M10,8 L12,8" Stroke="{StaticResource Accent}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=hmi}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="恢复默认布局" Click="OnResetLayout">
-                        <Path Data="M8,2 L9.5,5 L13,5.5 L10.5,8 L11,11.5 L8,10 L5,11.5 L5.5,8 L3,5.5 L6.5,5 Z" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=layout}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="打开图像窗口" Click="OnOpenImagePane">
-                        <Path Data="M1,2 L15,2 L15,14 L1,14 Z M5,6 L11,6 M8,3 L8,9" Stroke="{StaticResource Accent}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=window}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="平铺图像窗口" Click="OnTileImages">
-                        <Path Data="M1,2 L7,2 L7,7 L1,7 Z M9,2 L15,2 L15,7 L9,7 Z M1,9 L7,9 L7,14 L1,14 Z M9,9 L15,9 L15,14 L9,14 Z" Stroke="{StaticResource Accent}" StrokeThickness="1.1" />
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=tiles}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="全局变量管理" Click="OnManageGlobals">
-                        <TextBlock Text="var" FontFamily="Consolas" FontWeight="Bold" Foreground="{StaticResource Accent}" FontSize="12"/>
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=globals}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="配方管理" Click="OnManageRecipes">
-                        <Path Data="M2,2 L14,2 L14,14 L2,14 Z M5,5 L11,5 M5,8 L11,8 M5,11 L9,11" Stroke="{StaticResource Accent}" StrokeThickness="1.2"/>
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=recipes}"/>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" ToolTip="设备配置" Click="OnDevices" IsEnabled="{Binding CanEdit}">
-                        <TextBlock Text="⚙" Foreground="{StaticResource Accent}" FontSize="18"/>
+                        <Image Width="18" Height="18" Source="{v:StudioGlyph Key=devices}"/>
                     </Button>
                 </WrapPanel>
                 <TextBlock x:Name="ToolbarStatus" Grid.Column="1" MaxWidth="230" FontSize="11" TextAlignment="Right" TextTrimming="CharacterEllipsis"
@@ -319,15 +319,15 @@
                         <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource ProjectZone}">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                    <Path Data="M2,4 L6,4 L7,6 L13,6 L13,12 L2,12 Z" Stroke="{StaticResource Text}" StrokeThickness="1" />
+                                    <Image Width="16" Height="16" Source="{v:StudioGlyph Key=open}"/>
                                     <TextBlock Text="工程列表" Style="{StaticResource PanelTitle}" Margin="6,0,0,0" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="隐藏工程列表" Click="OnHideProjectPanel">
-                                        <Path Data="M4,9 L12,9" Stroke="{StaticResource TextDim}" StrokeThickness="1.2" />
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=hide}"/>
                                     </Button>
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="新建程序" Click="OnNewProgram" IsEnabled="{Binding CanEdit}">
-                                        <Path Data="M3,8 L13,8 M8,3 L8,13" Stroke="{StaticResource Accent}" StrokeThickness="1.5" />
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=new}"/>
                                     </Button>
                                 </StackPanel>
                             </Grid>
@@ -335,7 +335,7 @@
 
                         <DockPanel Margin="8,6,8,0">
                             <DockPanel DockPanel.Dock="Top">
-                                <Path Data="M2,3 L6,3 L7,5 L12,5 L12,11 L2,11 Z" Stroke="{StaticResource TextDim}" StrokeThickness="1" Margin="0,0,5,0" />
+                                <Image Margin="0,0,5,0" Width="14" Height="14" Source="{v:StudioGlyph Key=open}"/>
                                 <TextBlock Text="默认" FontSize="11" Foreground="{StaticResource TextDim}"
                                            HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding ProjectName}" FontSize="11" Foreground="{StaticResource Text}"
@@ -393,12 +393,12 @@
                         <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource ToolZone}">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                    <Path Data="M3,3 L13,3 M3,8 L13,8 M3,13 L13,13" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                                    <Image Width="16" Height="16" Source="{v:StudioGlyph Key=tools}"/>
                                     <TextBlock Text="工具列表" Style="{StaticResource PanelTitle}" Margin="6,0,0,0" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="隐藏工具列表" Click="OnHideToolPanel">
-                                        <Path Data="M4,9 L12,9" Stroke="{StaticResource TextDim}" StrokeThickness="1.2" />
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=hide}"/>
                                     </Button>
                                 </StackPanel>
                             </Grid>
@@ -426,9 +426,7 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                    <Path Grid.Column="1" Data="M2,3 a5,5 0 1,1 0,9 a5,5 0 1,1 0,-9 M9,10 L13,14"
-                                          Stroke="{StaticResource TextDim}" StrokeThickness="1.1" Width="14" Height="14"
-                                          Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                    <Image Grid.Column="1" Width="16" Height="16" Source="{v:StudioGlyph Key=search}"/>
                                 </Grid>
                             </Border>
 
@@ -450,7 +448,9 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="Kind" Text="&#x25A1;" Foreground="{StaticResource Accent}" Width="19" VerticalAlignment="Center"/>
+                                            <Image Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                   Source="{Binding Converter={StaticResource RunIcon}}"
+                                                   ToolTip="{Binding Converter={StaticResource RunIcon}, ConverterParameter=Hint}"/>
                                             <TextBlock x:Name="Name" Grid.Column="1" Text="{Binding Display}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Display}" FontSize="13"/>
                                             <Border x:Name="Count" Grid.Column="2" Background="{StaticResource PanelHead}" CornerRadius="5" Padding="4,1" Margin="4,0,2,0">
                                                 <TextBlock Text="{Binding ToolCount}" FontSize="10" Foreground="{StaticResource TextDim}"/>
@@ -462,7 +462,6 @@
                                                 <Setter TargetName="Name" Property="FontSize" Value="15"/>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsLeaf}" Value="True">
-                                                <Setter TargetName="Kind" Property="Text" Value="&#x25C7;"/>
                                                 <Setter TargetName="Count" Property="Visibility" Value="Collapsed"/>
                                                 <Setter TargetName="Name" Property="FontSize" Value="12"/>
                                             </DataTrigger>
@@ -484,12 +483,12 @@
                     <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource RunZone}">
                         <Grid>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <Path Data="M2,3 L12,3 M2,8 L12,8 M2,13 L12,13" Stroke="{StaticResource Text}" StrokeThickness="1.1" />
+                                <Image Width="16" Height="16" Source="{v:StudioGlyph Key=flow}"/>
                                 <TextBlock Text="运行列表" Style="{StaticResource PanelTitle}" Margin="6,0,0,0" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <Button Style="{StaticResource CaptionButton}" ToolTip="隐藏运行列表" Click="OnHideRunPanel">
-                                    <Path Data="M4,9 L12,9" Stroke="{StaticResource TextDim}" StrokeThickness="1.2" />
+                                    <Image Width="16" Height="16" Source="{v:StudioGlyph Key=hide}"/>
                                 </Button>
                             </StackPanel>
                         </Grid>
@@ -543,16 +542,22 @@
                                     <Grid MinHeight="39" Margin="0,0,4,0" ToolTip="{Binding RowSummary}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="28" />
-                                            <ColumnDefinition Width="23" />
+                                            <ColumnDefinition Width="27" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" MaxWidth="48" />
                                             <ColumnDefinition Width="22" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{Binding RowNumber}" Foreground="{StaticResource TextDim}" FontSize="11"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Path Grid.Column="1" Data="{Binding Driver, Converter={StaticResource RunIcon}}"
-                                          Stroke="{StaticResource Accent}" StrokeThickness="1" Width="17" Height="17"
-                                          Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                        <Image Grid.Column="1" Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                               ToolTip="{Binding Driver, Converter={StaticResource RunIcon}, ConverterParameter=Hint}">
+                                            <Image.Source>
+                                                <MultiBinding Converter="{StaticResource RunIcon}" Mode="OneWay">
+                                                    <Binding Path="Driver"/>
+                                                    <Binding Path="Name"/>
+                                                </MultiBinding>
+                                            </Image.Source>
+                                        </Image>
                                         <Border x:Name="NodeBody" Grid.Column="2" Margin="{Binding NestMargin}" BorderThickness="{Binding GuideThickness}" BorderBrush="{StaticResource TextFaint}" Padding="4,2">
                                             <DockPanel VerticalAlignment="Center">
                                                 <Button x:Name="FoldButton" Visibility="Collapsed" DockPanel.Dock="Left" Content="{Binding FoldGlyph}"
@@ -673,25 +678,25 @@
                             <Grid>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="查看全局变量" Click="OnGlobalVariables">
-                                        <Path Data="M1,2 L15,2 L15,14 L1,14 Z M4,6 L6,10 L8,6 M10,6 L13,6 M10,9 L13,9" Stroke="{StaticResource Accent}" StrokeThickness="1"/>
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=values}"/>
                                     </Button>
                                     <TextBlock x:Name="VariablesTitle" Text="全局变量" Style="{StaticResource PanelTitle}" Margin="2,0,8,0" />
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="查看选中算子输出" Click="OnOperationOutputs">
-                                        <Path Data="M1,2 L15,2 L15,6 L1,6 Z M1,9 L7,9 L7,14 L1,14 Z M10,9 L15,9 M10,12 L15,12" Stroke="{StaticResource Accent}" StrokeThickness="1"/>
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=outputs}"/>
                                     </Button>
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="全局变量管理" Click="OnManageGlobals">
-                                        <TextBlock Text="⚙" Foreground="{StaticResource Accent}" FontSize="17"/>
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=globals}"/>
                                     </Button>
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="配方管理" Click="OnManageRecipes">
-                                        <TextBlock Text="▦" Foreground="{StaticResource Accent}" FontSize="17"/>
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=recipes}"/>
                                     </Button>
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="查看运行日志" Click="OnShowLog">
-                                        <Path Data="M2,2 L13,2 L13,14 L2,14 Z M4,5 L10,5 M4,8 L10,8 M4,11 L8,11" Stroke="{StaticResource Accent}" StrokeThickness="1"/>
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=log}"/>
                                     </Button>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="隐藏全局变量" Click="OnHideVariablesPanel">
-                                        <Path Data="M4,9 L12,9" Stroke="{StaticResource TextDim}" StrokeThickness="1.2" />
+                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=hide}"/>
                                     </Button>
                                 </StackPanel>
                             </Grid>

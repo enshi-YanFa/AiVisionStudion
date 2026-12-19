@@ -108,8 +108,10 @@ public partial class MainViewModel : INotifyPropertyChanged
             DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
         _engine.OperationCompleted += operation =>
         {
-            // An externally triggered cycle publishes the complete frame in FinishRun.
-            if (_engine.Context.Shot != null ||
+            // 连续预览在 FinishRun 一次发布图像和本帧识别结果，避免原图与结果图交替显示。
+            if (operation == _hikPreviewSource ||
+                (operation.Driver == "ES Device Acquire" && Operations.All(o => !o.Enabled || o == operation)) ||
+                _engine.Context.Shot != null ||
                 (IsCycling && DeviceRuntime.ShotReceivedAt != 0 && !CaptureDiagnostics)) return;
             IEnumerable<int> slots;
             if (operation.Driver is "LoadImage" or "LoadPointCloud")
@@ -290,7 +292,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (!_engine.IsPaused)
         {
             if (StudioRunDisplaySuspended) _studioRunPanelsPending = true;
-            else RefreshPageResults(clear: true);
+            else if (_hikPreviewSource == null) RefreshPageResults(clear: true);
             _engine.Context.DrawTexts.Clear();
             _engine.Context.Texts.Clear();
             _engine.Context.Boxes.Clear();
@@ -303,6 +305,7 @@ public partial class MainViewModel : INotifyPropertyChanged
     {
         FlushLogs();
         RunTimeMilliseconds = UseNativeKernel && _nativeResult?.Milliseconds > 0 ? _nativeResult.Milliseconds : elapsed.TotalMilliseconds;
+        if (_hikPreviewSource != null) RecordHikPreviewFrame();
         _studioRunPanelsPending = true;
         RefreshDeferredStudioRunPanels();
         Status = UseNativeKernel
@@ -332,7 +335,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                 Status = $"执行完成（工具失败 {_engine.LastFailCount}） · {string.Join(" / ", inspections)}";
         }
         if (!UseNativeKernel && _engine.IsCompleted && _engine.Context.Inspection is { } cycle)
-            Status = cycle.Accepted ? "检测完成，等待触发回零" : cycle.Message;
+            Status = cycle.Accepted && cycle.Multi == null ? "检测完成，等待触发回零" : cycle.Message;
         ImageChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -344,7 +347,8 @@ public partial class MainViewModel : INotifyPropertyChanged
     {
         if (StudioRunDisplaySuspended || !_studioRunPanelsPending) return;
         _studioRunPanelsPending = false;
-        RunTimeText = $"运行时间:{RunTimeMilliseconds:0.000}ms";
+        var rate = _previewRate.Fps > 0 ? $"    采集帧率 {_previewRate.Fps:0.00} 帧/秒" : "";
+        RunTimeText = $"运行时间:{RunTimeMilliseconds:0.000}ms{rate}";
         RefreshGlobalVars();
         RefreshSelectedOutputs();
         OnPropertyChanged(nameof(DrawText));

@@ -21,6 +21,8 @@ public static partial class OperatorRegistry
         Register(new DeviceAcquireOp());
         Register(new NativeCaptureOp());
         Register(new DeviceExchangeOp());
+        foreach (var driver in new[] { MultiShotSession.Trigger, MultiShotSession.Policy, MultiShotSession.Check, MultiShotSession.Summary })
+            Register(new MultiShotOp(driver));
         Register(new SerialLightOp());
         Register(new SsznParameterOp());
         Register(new SaveImageOp());
@@ -231,6 +233,7 @@ public partial class ExecutionEngine
     private bool _preserveOutputsOnStart;
     private int _parallelDepth;
     private InspectionCycle _inspectionCycle = new();
+    private InspectionCycle _multiCycle = new();
     private readonly Dictionary<string, List<Operation>> _programs = new(StringComparer.Ordinal);
     private readonly Stack<Frame> _frames = new();
     private List<Operation> _entry;
@@ -407,12 +410,16 @@ public partial class ExecutionEngine
                 {
                     Context.Inspection = null;
                     var triggerIndex = list.FindIndex(InspectionCycle.IsTrigger);
+                    if (triggerIndex < 0 && list.Any(o => o.Enabled && o.Driver is MultiShotSession.Policy or MultiShotSession.Check or MultiShotSession.Summary))
+                        throw new InvalidOperationException("多拍工具需要在首行启用多拍触发");
                     if (triggerIndex >= 0)
                     {
-                        Context.Inspection = _inspectionCycle;
+                        bool isMulti = list[triggerIndex].Driver == MultiShotSession.Trigger;
+                        if (!isMulti) Context.Inspection = _inspectionCycle;
                         if (triggerIndex != 0 || !list[0].Enabled || startIndex != 0)
                             throw new InvalidOperationException("请启用检测触发并从主程序第一步开始执行");
-                        _inspectionCycle.Begin(Context, list);
+                        if (isMulti) Context.Inspection = _multiCycle;
+                        Context.Inspection.Begin(Context, list);
                     }
                 }
             }
@@ -500,6 +507,9 @@ public partial class ExecutionEngine
                 if (!Context.CancellationToken.IsCancellationRequested) executingOperation = null;
                 steps++;
             }
+            if (_parallelDepth == 0 && !IsPaused && !Context.CancellationToken.IsCancellationRequested &&
+                Context.Inspection?.Multi is { Pending: true })
+                throw new InvalidOperationException("多拍流程未完成汇总，请检查跳转、禁用步骤和分支");
         }
         catch (OperationCanceledException)
         {
@@ -575,6 +585,7 @@ public partial class ExecutionEngine
         };
         Context.Vars = new VarPool();
         Context.OperationSummary = "";
+        Context.DetectionMiss = false;
         Context.CheckFailures = [];
         Context.OperationUuid = op.Uuid;
         Context.OperationVersion = op.Version;
@@ -663,7 +674,9 @@ public partial class ExecutionEngine
                     break;
                 default:
                     implementation = OperatorRegistry.Resolve(op.Driver, Context, op.Uuid) ?? throw new NotSupportedException($"未实现：{op.Driver}");
-                    success = implementation.Run(Context, p);
+                    success = Context.Inspection?.Multi is { } multi
+                        ? RunMultiOperation(frame, op, implementation, p, multi)
+                        : implementation.Run(Context, p);
                     op.RuntimeSummary = Context.OperationSummary;
                     if (op.Driver == "Value Check")
                     {
@@ -803,6 +816,7 @@ public partial class ExecutionEngine
             Context.DeviceRuntime.Reset(keepModbusClients);
             Context.Inspection = null;
             if (keepModbusClients == null) _inspectionCycle = new();
+            _multiCycle = new();
             Context.Clouds.Clear();
             Context.Profiles.Clear();
             Context.OpOutputs.Clear();

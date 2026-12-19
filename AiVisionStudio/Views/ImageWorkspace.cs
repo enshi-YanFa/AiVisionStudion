@@ -173,7 +173,7 @@ public sealed class ImageWorkspace : Panel
     }
 
     private Button HeaderButton(string text, string tip)
-        => new() { Style = (Style)FindResource("CaptionButton"), Content = text=="⚙" ? text : ViewGlyph.Create(text), ToolTip = tip, FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
+        => new() { Style = (Style)FindResource("CaptionButton"), Content = ViewGlyph.Create(text), ToolTip = tip, FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
 
     public void ToggleMaximize(int index)
     {if(!_viewers.ContainsKey(index))return;_hidden.Remove(index);_maximized=_maximized==index?null:index;UpdatePanes();}

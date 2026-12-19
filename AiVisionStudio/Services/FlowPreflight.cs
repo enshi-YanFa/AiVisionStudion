@@ -12,7 +12,8 @@ internal sealed class FlowConfigurationError(Operation operation, string message
 
 public partial class ExecutionEngine
 {
-    internal static void CheckFlow(ProgramModel entry, IEnumerable<ProgramModel> programs, IEnumerable<string> recipes, Operation through = null)
+    internal static void CheckFlow(ProgramModel entry, IEnumerable<ProgramModel> programs, IEnumerable<string> recipes,
+        Operation through = null, List<Operation> enabledEntry = null)
     {
         var byName = programs.ToDictionary(p => p.Name, StringComparer.Ordinal);
         var recipeNames = recipes.ToHashSet(StringComparer.Ordinal);
@@ -26,6 +27,15 @@ public partial class ExecutionEngine
             path.Add(program);
             var ops = program.Operations.ToList();
             var frame = new Frame(ops);
+            if (ops.FirstOrDefault(o => o.Enabled && o.Driver is MultiShotSession.Trigger or MultiShotSession.Check
+                    or MultiShotSession.Policy or MultiShotSession.Summary) is { } multi)
+            {
+                if (program != entry || !ops[0].Enabled || ops[0].Driver != MultiShotSession.Trigger)
+                    throw new FlowConfigurationError(multi, "多拍工具须在主程序内使用，首行放置多拍触发");
+                try { MultiShotSession.ValidateFlow(ops); }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                { throw new FlowConfigurationError(multi, ex.Message); }
+            }
             var last = program == entry && through != null ? ops.IndexOf(through) : ops.Count - 1;
             for (int i = 0; i <= last; i++)
             {
@@ -35,6 +45,8 @@ public partial class ExecutionEngine
                     if (frame.Ends.TryGetValue(i, out var end)) i = end;
                     continue;
                 }
+                // 记录入口程序实际启用的行，整块禁用时也跳过其中未单独禁用的子项。
+                if (program == entry) enabledEntry?.Add(op);
                 if (op.Driver is not ("Call" or "Jump" or "Parallel Call" or "SwitchRecipe")) continue;
                 try { CheckNode(op, frame, i); }
                 catch (FlowConfigurationError) { throw; }
@@ -114,13 +126,13 @@ public partial class MainViewModel
         preflightError = null;
     }
 
-    private bool CheckBeforeRun(Operation through = null)
+    private bool CheckBeforeRun(Operation through = null, List<Operation> enabledEntry = null)
     {
         ClearPreflightError();
         if (SelectedProgram == null) return false;
         try
         {
-            ExecutionEngine.CheckFlow(SelectedProgram, Programs, ReadRecipes().Select(r => r.Name), through);
+            ExecutionEngine.CheckFlow(SelectedProgram, Programs, ReadRecipes().Select(r => r.Name), through, enabledEntry);
             return true;
         }
         catch (FlowConfigurationError error)

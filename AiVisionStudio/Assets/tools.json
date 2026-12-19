@@ -2249,6 +2249,32 @@
     ]
   },
   {
+    "label": "Multi Shot",
+    "cn": "多拍检测",
+    "children": [
+      {
+        "driver": "ES Multi Shot Trigger",
+        "cn": "多拍触发与采集应答",
+        "children": []
+      },
+      {
+        "driver": "ES Shot Policy",
+        "cn": "多拍点位策略",
+        "children": []
+      },
+      {
+        "driver": "ES Shot Check",
+        "cn": "多拍判定记录",
+        "children": []
+      },
+      {
+        "driver": "ES Shot Summary",
+        "cn": "单拍记录与整件汇总",
+        "children": []
+      }
+    ]
+  },
+  {
     "label": "ES Devices",
     "cn": "设备",
     "children": [

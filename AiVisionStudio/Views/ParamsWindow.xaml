@@ -8,6 +8,7 @@
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Microsoft YaHei UI"
         FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
+        <local:RunIconConverter x:Key="RunIcon"/>
         <Style TargetType="Path" BasedOn="{StaticResource PanelIcon}"/>
     </Window.Resources>
     <shell:WindowChrome.WindowChrome>
@@ -18,16 +19,27 @@
             <Grid.RowDefinitions><RowDefinition Height="44" /><RowDefinition Height="*" /></Grid.RowDefinitions>
             <Grid Background="Transparent" MouseLeftButtonDown="OnDrag">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding ToolTitle}" Margin="16,0,8,0" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <DockPanel Margin="16,0,8,0">
+                    <Image x:Name="ToolGlyph" Width="20" Height="20" Margin="0,0,8,0"
+                           ToolTip="{Binding SelectedOperation.Driver, Converter={StaticResource RunIcon}, ConverterParameter=Hint}">
+                        <Image.Source>
+                            <MultiBinding Converter="{StaticResource RunIcon}" Mode="OneWay">
+                                <Binding Path="SelectedOperation.Driver"/>
+                                <Binding Path="SelectedOperation.Name"/>
+                            </MultiBinding>
+                        </Image.Source>
+                    </Image>
+                    <TextBlock Text="{Binding ToolTitle}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Button x:Name="ControllerParametersButton" Content="相机参数…" Visibility="Collapsed"
                             IsEnabled="{Binding CanEdit}" Style="{StaticResource ToolActionButton}" Width="95" Margin="0,0,8,0"
                             ToolTip="在线读取和修改所选深视相机的参数" Click="OnControllerParameters"/>
                     <Button Style="{StaticResource ToolIconButton}" Click="OnMaximize" ToolTip="最大化 / 还原" Width="34">
-                        <Path Data="M3,3 L17,3 17,17 3,17 Z" Stroke="{StaticResource TextDim}" StrokeThickness="1.5" Width="18" Height="18" Stretch="Uniform" />
+                        <Image Width="18" Height="18" Source="{local:StudioGlyph Key=maximize}"/>
                     </Button>
                     <Button Style="{StaticResource ToolIconButton}" Click="OnClose" ToolTip="关闭" Width="34">
-                        <Path Data="M3,3 L17,17 M17,3 L3,17" Stroke="{StaticResource TextDim}" StrokeThickness="1.5" Width="18" Height="18" />
+                        <Image Width="18" Height="18" Source="{local:StudioGlyph Key=close}"/>
                     </Button>
                 </StackPanel>
             </Grid>
@@ -129,26 +141,31 @@
                             <DockPanel LastChildFill="True" Margin="2,0">
                                 <Button DockPanel.Dock="Right" Click="OnDisplayMenu" Style="{StaticResource ToolIconButton}" Width="62" ToolTip="显示设置">
                                     <StackPanel Orientation="Horizontal">
-                                        <Path Data="M1,1 L5,5 1,9" Stroke="{StaticResource TextDim}" StrokeThickness="1.3" Width="7" Height="10" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                        <Image Width="15" Height="15" Margin="0,0,4,0" Source="{local:StudioGlyph Key=parameters}"/>
                                         <TextBlock Text="显示" FontSize="11" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" />
                                     </StackPanel>
                                 </Button>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Style="{StaticResource ToolIconButton}" Content="✎ ROI" Width="66" FontSize="14" Click="OnDrawGeometryMenu" ToolTip="手绘或编辑 ROI：2D 矩形、圆、椭圆、圆环、多边形；3D 长方体、圆柱及截面区域" />
+                                    <Button Style="{StaticResource ToolIconButton}" Width="66" FontSize="14" Click="OnDrawGeometryMenu" ToolTip="手绘或编辑 ROI：2D 矩形、圆、椭圆、圆环、多边形；3D 长方体、圆柱及截面区域">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Width="18" Height="18" Source="{local:StudioGlyph Key=draw}"/>
+                                            <TextBlock Margin="4,0,0,0" Text="ROI"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button Style="{StaticResource ToolIconButton}" Click="OnFit" ToolTip="适应窗口">
-                                        <Path Data="M2,7 L2,2 7,2 M13,2 L18,2 18,7 M18,13 L18,18 13,18 M7,18 L2,18 2,13 M6,6 L14,6 14,14 6,14 Z" Stroke="{StaticResource Accent}" StrokeThickness="1.4" Width="20" Height="20" />
+                                        <Image Width="20" Height="20" Source="{local:StudioGlyph Key=fit}"/>
                                     </Button>
                                     <Button Style="{StaticResource ToolIconButton}" Click="OnPreviewMenu" ToolTip="选择图像或点云">
-                                        <Path Data="M2,6 L12,1 21,6 11,11 Z M2,6 L2,16 11,21 21,16 21,6 M11,11 L11,21" Stroke="#A8A8AC" StrokeThickness="1.2" Width="22" Height="22" />
+                                        <Image Width="20" Height="20" Source="{local:StudioGlyph Key=preview}"/>
                                     </Button>
                                     <Button Style="{StaticResource ToolIconButton}" Click="OnFit" ToolTip="复位视图">
-                                        <Path Data="M4,6 A8,8 0 1 1 2,13 M4,1 L4,6 9,6" Stroke="{StaticResource Accent}" StrokeThickness="1.7" Width="22" Height="22" />
+                                        <Image Width="20" Height="20" Source="{local:StudioGlyph Key=reset}"/>
                                     </Button>
                                     <Button Style="{StaticResource ToolIconButton}" Click="OnSavePreview" ToolTip="保存图像 / 点云数据">
-                                        <Path Data="M3,2 L17,2 20,5 20,20 2,20 2,2 Z M6,2 L6,8 15,8 15,2 M6,20 L6,13 16,13 16,20" Stroke="{StaticResource Accent}" StrokeThickness="1.3" Width="22" Height="22" />
+                                        <Image Width="20" Height="20" Source="{local:StudioGlyph Key=save}"/>
                                     </Button>
                                     <Button Style="{StaticResource ToolIconButton}" Click="OnToggleOverlays" ToolTip="显示 / 隐藏结果标注">
-                                        <Path Data="M2,10 C6,2 16,2 21,10 C16,18 6,18 2,10 M14,10 A3,3 0 1 1 8,10 A3,3 0 1 1 14,10" Stroke="{StaticResource Accent}" StrokeThickness="1.3" Width="23" Height="20" />
+                                        <Image Width="20" Height="20" Source="{local:StudioGlyph Key=results}"/>
                                     </Button>
                                     <TextBlock x:Name="PreviewMode" Text="2D模式" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Text}" />
                                     <TextBlock x:Name="PreviewSlot" Text="" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" FontSize="11" />

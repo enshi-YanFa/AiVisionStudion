@@ -153,8 +153,18 @@ public sealed partial class DeviceConfigWindow : Window
         Ready();
         if (ToggleDeviceMenu.Tag is not DeviceProfile device || device != _list.SelectedItem) return;
         device.Enabled = !device.Enabled;
-        _status.Text = $"{device.Name} 已{(device.Enabled ? "启用" : "禁用")}，请点击“应用配置”或“保存工程”生效。";
+        ShowEnablementStatus(device);
     });
+
+    private void OnDeviceEnabledClick(object sender, RoutedEventArgs e)
+    {
+        if (_list.SelectedItem is DeviceProfile device) ShowEnablementStatus(device);
+    }
+
+    private void ShowEnablementStatus(DeviceProfile device)
+    {
+        _status.Text = $"点击“保存参数”或“应用配置”，在当前工程中{(device.Enabled ? "启用" : "禁用")}{device.Name}。";
+    }
 
     /// <summary>从草稿移除设备；应用时由服务检查算子引用。</summary>
     private void OnDeleteDevice(object sender, RoutedEventArgs e) => Guard(() =>
@@ -164,10 +174,10 @@ public sealed partial class DeviceConfigWindow : Window
             Devices.Remove(profile);
     });
 
-    /// <summary>接受当前草稿，但不隐式写入工程文件。</summary>
+    /// <summary>“应用配置”和“保存参数”均提交当前草稿，不写入工程文件。</summary>
     private void OnApply(object sender, RoutedEventArgs e) => Guard(Apply);
 
-    /// <summary>两个保存入口都将窗口内的设备草稿写入当前工程文件。</summary>
+    /// <summary>“保存工程”同时提交设备草稿并保存整个工程文件。</summary>
     private void OnSaveProject(object sender, RoutedEventArgs e) => Guard(() =>
     {
         Apply();

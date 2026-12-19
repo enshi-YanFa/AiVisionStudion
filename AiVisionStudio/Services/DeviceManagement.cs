@@ -63,11 +63,19 @@ public partial class MainViewModel
         }
         var old = ReadDevices();
         foreach (var program in Programs.Where(p => InspectionCycle.IsTrigger(p.Operations.FirstOrDefault())))
+        {
+            var first = program.Operations[0];
+            if (first.Driver == MultiShotSession.Trigger)
+            {
+                var p = Algorithm.ParamBag.FromYaml(first.ParametersRaw as YamlNode);
+                if (string.IsNullOrWhiteSpace(p.Str("Device")) || p.Int("Reply Address", -1) < 0) continue;
+            }
             new InspectionCycle().ValidateLayout(rows, program.Operations);
+        }
         if (rows.Count(d => d.IsCaptureSignalSource) > 1)
             throw new ArgumentException("请只启用一个连续运行拍照指令源");
         foreach (var removed in old.Where(d => !rows.Any(r => r.Id == d.Id)))
-            foreach (var operation in Programs.SelectMany(p => p.Operations).Where(o => o.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or SerialLightOp.DriverName or "SendString" or "ReciveString" or "Read I/O" or "Write I/O" or "Wait I/O" || o.Driver.StartsWith("Modbus")))
+            foreach (var operation in Programs.SelectMany(p => p.Operations).Where(o => o.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or SerialLightOp.DriverName or MultiShotSession.Trigger or "SendString" or "ReciveString" or "Read I/O" or "Write I/O" or "Wait I/O" || o.Driver.StartsWith("Modbus")))
             {
                 var parameters = Algorithm.ParamBag.FromYaml(operation.ParametersRaw as YamlNode);
                 var selected = parameters.Str("Device", parameters.Str("Target"));
@@ -88,10 +96,10 @@ public partial class MainViewModel
         BeforeEdit();
         Put(ManagementPrograms(), "es_devices", json);
         AfterEdit();
-        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or SerialLightOp.DriverName)
+        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName or SerialLightOp.DriverName or MultiShotSession.Trigger)
             LoadParams();
         Status = stopped ? "设备配置已应用，已停止变更或移除的监听。需要使用新配置时请连接 / 启动。"
-            : "设备配置已应用，保存工程后持久化";
+            : "设备参数已保存到当前工程。点击“保存工程”可写入文件。";
     }
     /// <summary>设备窗口单次采集。主窗口停止和设备窗口停止使用同一取消链。</summary>
     public Task AcquireDeviceAsync(DeviceProfile device, CancellationToken token = default, Action<string> onWarning = null)

@@ -54,8 +54,13 @@ public static partial class DeviceService
         if (snapshot.Protocol == "海康 MVS")
         {
             var batch = runtime?.CameraBatchFor(snapshot);
-            if (onCaptureWorker && batch != null && snapshot.CaptureBudgetMs == 0 && snapshot.TriggerMode == "软触发")
-                return batch.Capture(snapshot, token, null);
+            if (onCaptureWorker && batch != null && snapshot.CaptureBudgetMs == 0)
+            {
+                if (snapshot.TriggerMode == "连续" && runtime.IsHikPreview)
+                    return batch.CapturePreview(snapshot, token);
+                if (snapshot.TriggerMode is "软触发" or "连续")
+                    return batch.Capture(snapshot, token, null);
+            }
             if (snapshot.CaptureBudgetMs == 0)
                 return await HikMvsService.AcquireAsync(snapshot, token, null, batch).ConfigureAwait(false);
             var received = runtime?.CaptureBudgetReceivedAt ?? 0;

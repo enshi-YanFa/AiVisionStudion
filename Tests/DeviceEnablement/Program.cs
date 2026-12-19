@@ -5,7 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-
+using AiVisionStudio.Models;
 using AiVisionStudio.Services;
 
 // dotnet run --project Tests/DeviceEnablement
@@ -19,11 +19,13 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
-        var app = new Application();
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         foreach (var resource in new[] { "Themes/Navy.xaml", "Views/ToolEditorResources.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
                 { Source = new Uri("/AiVisionStudio;component/" + resource, UriKind.Relative) });
         CheckMenus();
+        CheckParameterSave();
+        HikPreviewTests.Run();
     }
 
     private static void Layout(FrameworkElement element)
@@ -110,5 +112,67 @@ internal static class Program
         Check(!vm.ReadDevices()[1].Enabled, "Redo device");
         vm.Dispose();
         Console.WriteLine("WPF menus, badges, checkbox, apply, save and reload passed");
+    }
+
+    private static void CheckParameterSave()
+    {
+        var folder = Directory.CreateTempSubdirectory("StudioDeviceParameters-");
+        var file = Path.Combine(folder.FullName, "test.aivs");
+        var vm = new MainViewModel(folder.FullName) { UseNativeKernel = false };
+        var camera = new DeviceProfile { Name = "海康 MVS1", Category = "相机", Protocol = "海康 MVS",
+            SerialNumber = "NO-CAMERA-" + Guid.NewGuid().ToString("N") };
+        try
+        {
+            vm.ApplyDevices([camera]);
+            vm.AddDeviceOperation(camera);
+            Check(vm.SaveProject(file), "Save test fixture");
+            var before = File.ReadAllBytes(file);
+            var editor = new DeviceConfigWindow(vm);
+            static void Click(DeviceConfigWindow window, string caption) =>
+                Children<Button>(window.Content as DependencyObject).Single(b => Equals(b.Content, caption))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            Toggle((ListBox)editor.FindName("_list"), 0, "禁用");
+            var timeout = (TextBox)editor.FindName("_deviceTimeout");
+            timeout.SetCurrentValue(TextBox.TextProperty, "bad");
+            Click(editor, "保存参数");
+            Check(vm.ReadDevices().Single().Enabled && !vm.IsDirty, "Invalid input was committed");
+            timeout.SetCurrentValue(TextBox.TextProperty, "1800");
+            Click(editor, "保存参数");
+            Check(vm.ReadDevices().Single() is { Enabled: false, TimeoutMs: 1800 } && vm.IsDirty,
+                "Save parameters did not update the current project");
+            Check(vm.ProjectPath == file && File.ReadAllBytes(file).SequenceEqual(before), "Unrequested project write");
+            vm.RunAll();
+            Check(vm.Operations.Single() is { State: OpState.Fail, ErrorMessage: { } error } && error.Contains("设备已禁用"),
+                "Disabled camera did not block acquisition");
+            Click(editor, "保存工程");
+            Check(!vm.IsDirty && NativeDeviceConfiguration.Read(ProjectFile.Load(file)[0].Root).Single()
+                is { Enabled: false, TimeoutMs: 1800 }, "Explicit project save did not persist the changes");
+            editor.Close();
+
+            vm.NewProject();
+            vm.ApplyDevices([camera]);
+            editor = new DeviceConfigWindow(vm);
+            Toggle((ListBox)editor.FindName("_list"), 0, "禁用");
+            Click(editor, "保存参数");
+            Check(string.IsNullOrEmpty(vm.ProjectPath) && vm.IsDirty && !vm.ReadDevices().Single().Enabled,
+                "Untitled project should receive the changes without requiring a file");
+            editor.Close();
+            editor = new DeviceConfigWindow(vm);
+            Check(!editor.Devices.Single().Enabled, "Reopening the device editor lost the change");
+            editor.Close();
+            vm.Undo();
+            Check(vm.ReadDevices().Single().Enabled, "Parameter save was not undoable");
+            vm.Redo();
+            Check(!vm.ReadDevices().Single().Enabled, "Parameter save redo failed");
+            Console.WriteLine("Device parameters: untitled and saved projects, validation, disabled capture, undo and explicit file save passed");
+        }
+        finally
+        {
+            vm.Dispose();
+            File.Delete(file);
+            File.Delete(Path.Combine(folder.FullName, "recent-projects.json"));
+            folder.Delete();
+        }
     }
 }

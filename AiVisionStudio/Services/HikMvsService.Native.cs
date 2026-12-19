@@ -90,7 +90,7 @@ public static partial class HikMvsService
                 : "USB")).ToArray();
     }
 
-    private enum CameraRequest { Capture, PrepareStream, Connect }
+    private enum CameraRequest { Capture, Preview, PrepareStream, Connect }
 
     /// <summary>同一批次复用设备枚举、硬触发流以及每条软触发命令只产生一帧的相机流。</summary>
     internal sealed class CaptureBatch : IDisposable
@@ -102,7 +102,8 @@ public static partial class HikMvsService
         private List<IDeviceInfo> _devices;
         private readonly object _lifetime = new();
         private int _active;
-        private bool _closing;
+        private volatile bool _closing;
+        internal bool IsClosing => _closing;
         private volatile bool _manualRun;
         private bool _manualFailed;
         private readonly HashSet<CameraSlot> _manualCaptured = new();
@@ -137,13 +138,13 @@ public static partial class HikMvsService
                 if (_closing) return;
                 if (_active != 0) { _disarmWhenIdle = true; return; }
             }
-            DisarmExplicitHardware();
+            StopExplicitCycleStream();
         }
 
-        private void DisarmExplicitHardware()
+        private void StopExplicitCycleStream()
         {
             var slot = _connectedSlot;
-            slot?.DisarmHardware(this);
+            slot?.StopCycleStream(this);
             if (slot != null && !slot.IsOwnedBy(this)) ConnectionFailed?.Invoke(this);
         }
 
@@ -182,6 +183,9 @@ public static partial class HikMvsService
         internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token, IProgress<string> progress, bool prepareOnly = false)
             => Execute(profile, token, progress, prepareOnly ? CameraRequest.PrepareStream : CameraRequest.Capture);
 
+        internal DeviceFrame CapturePreview(DeviceProfile profile, CancellationToken token)
+            => Execute(profile, token, null, CameraRequest.Preview);
+
         internal DeviceFrame Connect(DeviceProfile profile, CancellationToken token)
             => Execute(profile, token, null, CameraRequest.Connect);
 
@@ -200,7 +204,12 @@ public static partial class HikMvsService
             try
             {
                 var frame = CaptureCore(profile, token, progress, request);
-                succeeded = !frame.IsCanceled && frame.FailureMessage == null;
+                // A user stopping a preview can leave the explicit connection open.
+                // EndExplicitCycle disarms it once this last request has finished.
+                // 只取消尚未取得相机锁的软触发请求时，不能拆除前一条请求正在使用的连接。
+                bool canceledWhileQueued = frame.IsCanceled && ExplicitConnection && profile.TriggerMode == "软触发"
+                    && _connectedSlot?.IsOwnedBy(this) == true;
+                succeeded = frame.FailureMessage == null && (!frame.IsCanceled || request == CameraRequest.Preview || canceledWhileQueued);
                 return frame;
             }
             finally
@@ -215,7 +224,7 @@ public static partial class HikMvsService
                 }
                 if (close) CloseBatch();
                 else if (ExplicitConnection && (!succeeded || _connectedSlot?.IsOwnedBy(this) != true)) ConnectionFailed?.Invoke(this);
-                else if (disarm) DisarmExplicitHardware();
+                else if (disarm) StopExplicitCycleStream();
             }
         }
 
@@ -310,6 +319,7 @@ public static partial class HikMvsService
         private volatile bool _opened;
         private bool _grabbing, _reuseStream, _manualHardwareCanRestart, _clearOnRestart, _reopenBeforeFrame;
         private DeviceProfile _settings;
+        private SoftTriggerSession _soft;
 
         internal bool IsOwnedBy(CaptureBatch batch) => _owner == batch;
         internal bool IsConnected(CaptureBatch batch)
@@ -321,15 +331,17 @@ public static partial class HikMvsService
             finally { _gate.Release(); }
         }
 
-        internal void DisarmHardware(CaptureBatch batch)
+        internal void StopCycleStream(CaptureBatch batch)
         {
             while (_owner == batch)
             {
                 if (!_gate.Wait(HikFrameWait.PollIntervalMs)) continue;
                 try
                 {
-                    if (_owner != batch || batch.ReuseFreeRunDevice || !_grabbing || _settings?.TriggerMode != "硬触发") return;
-                    if (!(_manualHardwareCanRestart && StopAndClearBetweenShots()) && !StopForFreshOpen()) Close();
+                    if (_owner != batch || batch.ReuseFreeRunDevice || !_grabbing ||
+                        _settings?.TriggerMode is not ("硬触发" or "连续")) return;
+                    var canRestart = _settings.TriggerMode == "连续" || _manualHardwareCanRestart;
+                    if (!(canRestart && StopAndClearBetweenShots()) && !StopForFreshOpen()) Close();
                 }
                 finally { _gate.Release(); }
                 return;
@@ -340,17 +352,41 @@ public static partial class HikMvsService
         {
             if (!HikFrameWait.EnterCamera(_gate, token)) return DeviceFrame.Canceled();
             var keepDevice = false;
+            Mat destination = null;
+            var preview = request == CameraRequest.Preview && batch.ReuseFreeRunDevice && profile.TriggerMode == "连续";
+            DeviceFrame Cancel()
+            {
+                // Stop can race a buffer purge or StartGrabbing, not just the frame wait.
+                // Leave only a fully configured explicit connection for EndExplicitCycle.
+                keepDevice = preview && batch.ExplicitConnection && _owner == batch && _opened && SameTriggerSettings(profile);
+                return DeviceFrame.Canceled();
+            }
             try
             {
                 var hardware = profile.TriggerMode == "硬触发";
+                var software = profile.TriggerMode == "软触发";
+                if (software && (batch.IsClosing || token.IsCancellationRequested))
+                {
+                    keepDevice = true;
+                    return DeviceFrame.Canceled();
+                }
+                if (software && batch.ExplicitConnection && request != CameraRequest.Connect && _owner != batch)
+                {
+                    // 等待相机锁时，上一条请求可能已失败或连接已被替换。不能重开或关闭别人的连接。
+                    keepDevice = true;
+                    throw new DeviceDisconnectedException("海康软触发连接已失效，请先重新连接相机。");
+                }
                 if (request == CameraRequest.Connect && _owner == batch && _opened && !_device.IsConnected) Close();
                 if (request != CameraRequest.Connect && _reopenBeforeFrame) Close();
-                if (request != CameraRequest.Connect && _clearOnRestart && _owner == batch && SameTriggerSettings(profile))
+                // During a free-running preview, discard frames queued during a slow UI
+                // refresh without restarting the sensor. Never use a queued frame on resume.
+                if (request != CameraRequest.Connect && (_clearOnRestart || (preview && _grabbing))
+                    && _owner == batch && SameTriggerSettings(profile))
                 {
-                    if (token.IsCancellationRequested) return DeviceFrame.Canceled();
+                    if (token.IsCancellationRequested) return Cancel();
                     StartStream();
-                    if (token.IsCancellationRequested) return DeviceFrame.Canceled();
-                    if (!ClearRestartedStream()) Close();
+                    if (token.IsCancellationRequested) return Cancel();
+                    if (!ClearStreamBuffer()) Close();
                     // A failed purge falls through to the regular cold-open path exactly once.
                 }
                 if (_owner != batch || !SameTriggerSettings(profile))
@@ -393,8 +429,9 @@ public static partial class HikMvsService
                     if (warning != null)
                         return new DeviceFrame { FailureMessage = warning };
                     _settings = profile;
-                    if (token.IsCancellationRequested) return DeviceFrame.Canceled();
-                    _reuseStream = hardware || (profile.TriggerMode == "软触发" && SingleFrameTrigger(_device, profile.TriggerSelector));
+                    if (token.IsCancellationRequested) return Cancel();
+                    if (software) _soft = new SoftTriggerSession(_device, profile);
+                    _reuseStream = hardware || (software && SingleFrameTrigger(_device, profile.TriggerSelector));
                     _manualHardwareCanRestart = hardware && (batch.ManualRun || batch.ExplicitConnection) && SingleFrameTrigger(_device, profile.TriggerSelector);
                 }
                 else if (request == CameraRequest.Connect && profile.Strobe.Mode != HikStrobeSettings.Keep)
@@ -402,31 +439,51 @@ public static partial class HikMvsService
                     // 再次点击连接核验时读取现有节点，正常复用取流不增加逐帧 SDK 调用。
                     VerifyStrobe(_device.Parameters, profile);
                 }
-                if (token.IsCancellationRequested) return DeviceFrame.Canceled();
+                if (token.IsCancellationRequested) return Cancel();
                 if (request == CameraRequest.Connect)
                 {
+                    // 仅已核验为单帧的软件触发流可在连接时等待命令。这里不曝光、也不取图。
+                    if (software && _reuseStream)
+                    {
+                        StartStream();
+                        if (token.IsCancellationRequested || batch.IsClosing) return Cancel();
+                    }
                     keepDevice = true;
                     return new DeviceFrame();
                 }
                 StartStream();
-                if (token.IsCancellationRequested) return DeviceFrame.Canceled();
+                if (token.IsCancellationRequested) return Cancel();
                 if (request == CameraRequest.PrepareStream)
                 {
                     keepDevice = true;
                     return new DeviceFrame();
                 }
+                if (software)
+                {
+                    _soft.Prepare(_device);
+                    if (token.IsCancellationRequested || batch.IsClosing) return Cancel();
+                }
                 if (profile.CaptureStarted != 0 && profile.CaptureRemaining <= TimeSpan.Zero)
                     throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
                 long waitStarted = Stopwatch.GetTimestamp();
-                if (profile.TriggerMode == "软触发")
-                    Check(_device.Parameters.SetCommandValue("TriggerSoftware"), "发送软件触发");
+                if (software)
+                {
+                    _soft.Trigger(_device, _reuseStream);
+                    if (token.IsCancellationRequested || batch.IsClosing) return Cancel();
+                    destination = _soft.PrepareDestination();
+                }
 
                 progress?.Report(hardware
                     ? $"等待硬触发：{profile.TriggerSelector} / {profile.TriggerSource} / {profile.TriggerActivation}；点击停止退出"
                     : "正在等待图像");
                 var waitMs = profile.TimeoutMs;
                 if (profile.CaptureStarted != 0)
-                    waitMs = Math.Clamp((int)Math.Ceiling(profile.CaptureRemaining.TotalMilliseconds), 1, hardware ? int.MaxValue : waitMs);
+                {
+                    var remaining = software
+                        ? profile.CaptureBudgetMs - Stopwatch.GetElapsedTime(profile.CaptureStarted, waitStarted).TotalMilliseconds
+                        : profile.CaptureRemaining.TotalMilliseconds;
+                    waitMs = Math.Clamp((int)Math.Ceiling(remaining), 1, hardware ? int.MaxValue : waitMs);
+                }
                 var result = HikFrameWait.Acquire(
                     timeout =>
                     {
@@ -437,12 +494,16 @@ public static partial class HikMvsService
                     frame =>
                     {
                         long bufferReady = Stopwatch.GetTimestamp();
-                        var copied = CopyImage(_device, frame.Image);
+                        var image = software ? _soft.VerifyFrame(frame, waitStarted, bufferReady, waitMs) : frame.Image;
+                        var copied = CopyImage(_device, image, destination);
+                        if (ReferenceEquals(copied.Image, destination)) destination = null;
                         copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
                         return copied;
                     },
-                    () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token);
-                if (!result.IsCanceled && !token.IsCancellationRequested)
+                    () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token, software ? waitStarted : 0);
+                if (result.IsCanceled) return Cancel();
+                if (preview) keepDevice = true;
+                else if (!token.IsCancellationRequested)
                 {
                     if (hardware && (batch.ManualRun || (batch.ExplicitConnection && !batch.ReuseFreeRunDevice)))
                         keepDevice = _manualHardwareCanRestart && StopAndClearBetweenShots();
@@ -452,17 +513,20 @@ public static partial class HikMvsService
                         keepDevice = _reuseStream;
                     if (batch.ExplicitConnection && !keepDevice) keepDevice = StopForFreshOpen();
                 }
-                if (token.IsCancellationRequested && !result.IsCanceled)
+                if (token.IsCancellationRequested || (software && batch.IsClosing))
                 {
-                    keepDevice = false;
                     result.Dispose();
-                    return DeviceFrame.Canceled();
+                    return Cancel();
                 }
                 return result;
             }
             finally
             {
-                try { if (!keepDevice) Close(); }
+                try
+                {
+                    destination?.Dispose();
+                    if (!keepDevice) Close();
+                }
                 finally { _gate.Release(); }
             }
         }
@@ -474,12 +538,12 @@ public static partial class HikMvsService
             _grabbing = true;
         }
 
-        private bool ClearRestartedStream()
+        private bool ClearStreamBuffer()
         {
             try { return _device.StreamGrabber.ClearImageBuffer() == MvError.MV_OK; }
             catch (Exception error)
             {
-                Trace.TraceWarning("海康重新取流后清理缓存失败，将重新打开相机：" + error.Message);
+                Trace.TraceWarning("海康取流缓存清理失败，将重新打开相机：" + error.Message);
                 return false;
             }
         }
@@ -529,23 +593,6 @@ public static partial class HikMvsService
             && _settings.ExposureUs == profile.ExposureUs && _settings.Gain == profile.Gain
             && _settings.Strobe == profile.Strobe;
 
-        private static bool SingleFrameTrigger(IDevice device, string selector)
-        {
-            if (selector == "FrameStart") return true;
-            if (selector != "FrameBurstStart") return false;
-            // Clearing queued frames cannot discard a later frame still being exposed by the last burst.
-            // Multi-frame bursts and models without a readable burst count use a fresh stream per command.
-            try
-            {
-                return device.Parameters.GetIntValue("AcquisitionBurstFrameCount", out var burst) == MvError.MV_OK
-                    && burst?.CurValue == 1;
-            }
-            catch (MvException)
-            {
-                return false;
-            }
-        }
-
         public void CloseIfOwned(CaptureBatch owner)
         {
             while (_owner == owner)
@@ -561,9 +608,27 @@ public static partial class HikMvsService
         {
             ReleaseDevice(_device, _opened, _grabbing, _settings?.Strobe);
             _device = null;
+            _soft = null;
             _settings = null;
             _opened = _grabbing = _reuseStream = _manualHardwareCanRestart = _clearOnRestart = _reopenBeforeFrame = false;
             _owner = null;
+        }
+    }
+
+    private static bool SingleFrameTrigger(IDevice device, string selector)
+    {
+        if (selector == "FrameStart") return true;
+        if (selector != "FrameBurstStart") return false;
+        // Clearing queued frames cannot discard a later frame still being exposed by the last burst.
+        // Multi-frame bursts and models without a readable burst count use a fresh stream per command.
+        try
+        {
+            return device.Parameters.GetIntValue("AcquisitionBurstFrameCount", out var burst) == MvError.MV_OK
+                && burst?.CurValue == 1;
+        }
+        catch (MvException)
+        {
+            return false;
         }
     }
 
@@ -684,7 +749,7 @@ public static partial class HikMvsService
     }
 
     /// <summary>保留原尺寸和单色位深。交付的 Mat 自有像素内存，取流缓存可立即归还 SDK。</summary>
-    private static DeviceFrame CopyImage(IDevice device, IImage image)
+    private static DeviceFrame CopyImage(IDevice device, IImage image, Mat prepared = null)
     {
         var source = image.PixelDataPtr;
         if (source == IntPtr.Zero || image.Width == 0 || image.Height == 0 || image.ImageSize == 0)
@@ -711,6 +776,11 @@ public static partial class HikMvsService
             if (image.ImageSize < pixelBytes)
                 throw new InvalidDataException("海康原始像素缓存长度小于图像所需字节数。");
             using var view = Mat.FromPixelData(height, width, type, source, rowBytes);
+            if (prepared != null && prepared.Width == width && prepared.Height == height && prepared.Type() == type)
+            {
+                SoftTriggerSession.FillMono8(prepared, view);
+                return new DeviceFrame { Image = prepared };
+            }
             return new DeviceFrame { Image = view.Clone() };
         }
 
@@ -772,6 +842,7 @@ public static partial class HikMvsService
         internal bool ReuseFreeRunDevice { get; set; }
         internal bool ManualRun { get; set; }
         internal bool CanRetainForManualRun => false;
+        internal DeviceFrame CapturePreview(DeviceProfile profile, CancellationToken token) => Capture(profile, token, null);
         internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token, IProgress<string> progress, bool prepareOnly = false)
             => token.IsCancellationRequested ? DeviceFrame.Canceled()
                 : throw new InvalidOperationException("此构建未包含海康 MVS SDK 接口。");

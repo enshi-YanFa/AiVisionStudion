@@ -20,6 +20,8 @@ namespace AiVisionStudio.Services;
 public partial class MainViewModel
 {
     private CancellationTokenSource _cycleCancellation;
+    private Operation _hikPreviewSource;
+    private (long Start, int Intervals, double Fps) _previewRate;
     public bool IsCycling => _cycleCancellation != null;
     internal Func<CancellationToken, Task<bool>> ConfirmCaptureResume { get; set; }
     internal OpContext HmiContext => _engine.Context;
@@ -48,12 +50,14 @@ public partial class MainViewModel
         if (!CanEdit) return null;
         if (Operations.Count == 0) return Status = "运行列表为空，请先选择检测程序";
         if (checkDevices && IsExecutionPaused) return Status = "程序已暂停，请先停止或从断点继续";
-        if (!ApplyParameters() || !CheckBeforeRun()) return Status;
+        var enabledEntry = new List<Operation>();
+        if (!ApplyParameters() || !CheckBeforeRun(enabledEntry: enabledEntry)) return Status;
         using var cancellation = new CancellationTokenSource();
         SetCycleState(cancellation, checkDevices);
         IReadOnlyList<DeviceProfile> devices = null;
         DeviceProfile signalDevice = null;
         CaptureSignalGate signals = null;
+        bool multiRunning = false;
         try
         {
             if (checkDevices && System.Windows.Application.Current?.Dispatcher.CheckAccess() == true)
@@ -77,6 +81,11 @@ public partial class MainViewModel
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
             if (sources.Length > 1) throw new InvalidOperationException("请只启用一个连续运行拍照指令源");
             signalDevice = sources.SingleOrDefault();
+            if (Operations.FirstOrDefault()?.Driver == MultiShotSession.Trigger)
+            {
+                if (UseNativeKernel) throw new InvalidOperationException("多拍检测需要使用自有源码内核");
+                new InspectionCycle().ValidateLayout(devices, Operations);
+            }
             var cameras = devices.Where(d => d.Enabled && d.SorterSoftTrigger).ToArray();
             bool timeFromSignal = signalDevice != null && (signalDevice.ReplyDeadlineMs > 0 ||
                 cameras.Any(camera => !camera.CaptureBudgetFromRequest));
@@ -92,7 +101,11 @@ public partial class MainViewModel
                 // 自检弹窗关闭前不接收拍照指令，避免把操作员阅读提示的时间算入回传时限。
                 if (!checkDevices) signals = DeviceRuntime.StartCaptureSignals(signalDevice, timeFromSignal);
             }
-            else DeviceRuntime.BeginStandaloneCaptureSeries();
+            else
+            {
+                if (!UseNativeKernel && !IsExecutionPaused) _hikPreviewSource = FindHikPreviewSource(enabledEntry, devices);
+                DeviceRuntime.BeginStandaloneCaptureSeries(_hikPreviewSource != null);
+            }
             var inspectionCameras = !UseNativeKernel && !IsExecutionPaused && signalDevice == null &&
                 InspectionCycle.IsTrigger(Operations.FirstOrDefault())
                 ? InspectionCameras(devices).Where(AvailableForInspection).ToArray() : Array.Empty<DeviceProfile>();
@@ -157,6 +170,7 @@ public partial class MainViewModel
                         DeviceRuntime.ModbusProgramCommand = (signalDevice.Id, signalDevice.Register, programNumber);
                 }
                 DeviceRuntime.ClearDisconnects();
+                multiRunning = !UseNativeKernel && Operations.FirstOrDefault()?.Driver == MultiShotSession.Trigger;
                 try { await RunInteractiveAsync(false, signals != null); }
                 finally { DeviceRuntime.ModbusProgramCommand = null; }
                 if (IsExecutionPaused || cancellation.IsCancellationRequested) break;
@@ -189,7 +203,9 @@ public partial class MainViewModel
                 bool recovered = signals != null && !UseNativeKernel && IsExecutionCompleted && ExecutionFailureCount > 0 &&
                     await PrepareAfterCaptureTimeoutAsync(devices, stopOnFailure, cancellation.Token);
                 if (stopOnFailure && !recovered) break;
-                if (signals == null) await Task.Delay(30, cancellation.Token);
+                // 识别 NG 也是已交付的一帧。仅在未成功取图或普通轮询时保留等待。
+                if (signals == null && _hikPreviewSource?.State != OpState.Ok)
+                    await Task.Delay(30, cancellation.Token);
             }
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (IsConnectingDevices || ex is OperationCanceledException))
@@ -208,11 +224,18 @@ public partial class MainViewModel
         }
         finally
         {
+            if (multiRunning && !_engine.IsPaused && _engine.Context.Inspection is { Multi: not null } cycle)
+            {
+                try { await Task.Run(() => cycle.EndMultiShot(_engine.Context)); }
+                catch (Exception error) { Log("多拍停止状态未确认，请检查 PLC：" + error.Message, true); }
+            }
             if (checkDevices && IsConnectingDevices && !UseNativeKernel && devices != null)
                 DeviceRuntime.FinishInspectionCheck(devices, started: false);
             DeviceRuntime.StopAutomaticPolling();
             DeviceRuntime.ShotReceivedAt = 0;
             DeviceRuntime.EndStandaloneCaptureSeries();
+            _hikPreviewSource = null;
+            _previewRate = default;
             try
             {
                 if (signals != null) DeviceRuntime.EndCaptureSignals(signalDevice.Id, signals);
@@ -237,6 +260,45 @@ public partial class MainViewModel
             }
         }
         return null;
+    }
+
+    // 按连续完成的帧之间的实际间隔统计，包含显示和调度时间，不用单个算子耗时反推帧率。
+    private void RecordHikPreviewFrame()
+    {
+        if (_hikPreviewSource?.State != OpState.Ok)
+        {
+            _previewRate = default;
+            return;
+        }
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_previewRate.Start == 0) { _previewRate.Start = now; return; }
+        _previewRate.Intervals++;
+        double seconds = System.Diagnostics.Stopwatch.GetElapsedTime(_previewRate.Start, now).TotalSeconds;
+        if (seconds >= 1) _previewRate = (now, 0, _previewRate.Intervals / seconds);
+    }
+
+    // 允许相机在处理本帧期间曝光下一帧。只有首个启用步骤取图且后续只处理数据时才复用流。
+    private Operation FindHikPreviewSource(IReadOnlyList<Operation> steps, IReadOnlyList<DeviceProfile> devices)
+    {
+        var op = steps.FirstOrDefault();
+        if (op is not { Driver: "ES Device Acquire", Breakpoint: false }) return null;
+        if (steps.Skip(1).Any(step => step.Breakpoint || !IsPreviewProcessing(step.Driver))) return null;
+        var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
+        if (p.Bindings.Count != 0 || p.Globals.Count != 0) return null;
+        var key = p.Str("Device");
+        var camera = devices.FirstOrDefault(d => d.Id == key || d.Name == key);
+        return camera is { Protocol: "海康 MVS", CaptureBudgetMs: 0, CaptureBudgetFromRequest: false }
+            && AvailableForInspection(camera) && camera.Strobe.Mode != HikStrobeSettings.On
+            && p.Str("TriggerMode", camera.TriggerMode) == "连续" ? op : null;
+    }
+
+    private static bool IsPreviewProcessing(string driver)
+    {
+        // 外部设备、再次采集、脚本和流程调用可能改变拍照时序，未知工具也按原方式执行。
+        if (driver is "LoadImage" or "LoadPointCloud" or "LoadProfile" or "TIFFToPointCloud") return false;
+        var definition = DriverCatalog.Get(driver);
+        return definition != null && (definition.Is2D || definition.Is3D || definition.Group is "2D" or "Variable"
+            || definition.Group.StartsWith("AI|", StringComparison.Ordinal) || driver == "Value Check");
     }
 
     private IEnumerable<DeviceProfile> InspectionCameras(IReadOnlyList<DeviceProfile> devices)

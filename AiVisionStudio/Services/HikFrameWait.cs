@@ -42,6 +42,18 @@ public static class HikFrameWait
         bool waitForHardwareTrigger,
         int timeoutMs,
         CancellationToken token)
+        => Acquire(poll, release, copyFrame, isConnected, waitForHardwareTrigger, timeoutMs, token, 0);
+
+    // 软触发从实际发令开始计时，包含传图期间做的时钟核验和缓冲准备。
+    internal static DeviceFrame Acquire<T>(
+        Func<uint, HikFramePoll<T>> poll,
+        Action<T> release,
+        Func<T, DeviceFrame> copyFrame,
+        Func<bool> isConnected,
+        bool waitForHardwareTrigger,
+        int timeoutMs,
+        CancellationToken token,
+        long waitStarted)
     {
         ArgumentNullException.ThrowIfNull(poll);
         ArgumentNullException.ThrowIfNull(release);
@@ -50,15 +62,16 @@ public static class HikFrameWait
         if (!waitForHardwareTrigger && timeoutMs <= 0)
             throw new ArgumentOutOfRangeException(nameof(timeoutMs), "连续/软件触发取帧超时必须大于零。");
 
-        var elapsed = Stopwatch.StartNew();
+        if (waitStarted == 0) waitStarted = Stopwatch.GetTimestamp();
+        long ElapsedMs() => Stopwatch.GetElapsedTime(waitStarted).Ticks / TimeSpan.TicksPerMillisecond;
         while (!token.IsCancellationRequested)
         {
-            var remaining = waitForHardwareTrigger ? PollIntervalMs : timeoutMs - elapsed.ElapsedMilliseconds;
+            long started = ElapsedMs();
+            var remaining = waitForHardwareTrigger ? PollIntervalMs : timeoutMs - started;
             if (remaining <= 0)
                 throw new TimeoutException($"海康等待图像超时（{timeoutMs} ms，0x80000007 未收到数据）；请检查曝光、触发和传输设置。");
 
             var wait = (uint)Math.Min(PollIntervalMs, remaining);
-            var started = elapsed.ElapsedMilliseconds;
             var result = poll(wait);
             if (result.Code == 0)
                 return CopyAndRelease(result.Frame, release, copyFrame, token);
@@ -73,7 +86,7 @@ public static class HikFrameWait
 
             // 部分驱动立即返回无数据。软触发和连续采集短暂退让，避免空转或额外等待整轮 100 ms。
             var backoff = waitForHardwareTrigger ? wait : Math.Min(wait, 2u);
-            var rest = (int)Math.Max(0, backoff - (elapsed.ElapsedMilliseconds - started));
+            var rest = (int)Math.Max(0, backoff - (ElapsedMs() - started));
             if (rest > 0 && token.WaitHandle.WaitOne(rest))
                 return DeviceFrame.Canceled();
         }

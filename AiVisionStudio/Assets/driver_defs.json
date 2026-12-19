@@ -205597,6 +205597,255 @@
     "source": { "kind": "local-source", "implementation": "Algorithm/Impl/SsznParameterOp.cs" }
   },
   {
+    "driver": "ES Multi Shot Trigger",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [
+      {
+        "field": "input",
+        "type": "string",
+        "name": "Device",
+        "display_name": "Modbus TCP 客户端",
+        "default": ""
+      },
+      {
+        "field": "basic",
+        "type": "int",
+        "name": "Reply Address",
+        "display_name": "应答起始地址（连续 9 字，-1 未配置）",
+        "default": -1,
+        "min": -1,
+        "max": 65527
+      },
+      {
+        "field": "basic",
+        "type": "int",
+        "name": "Shots",
+        "display_name": "每件总拍数",
+        "default": 12,
+        "min": 1,
+        "max": 65535
+      },
+      {
+        "field": "basic",
+        "type": "bool",
+        "name": "Allow Repeat",
+        "display_name": "允许同件重拍并覆盖",
+        "default": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "Triggered",
+        "type": "bool",
+        "display_name": "请求已受理"
+      },
+      {
+        "name": "Part",
+        "type": "int",
+        "display_name": "工件号"
+      },
+      {
+        "name": "Position",
+        "type": "int",
+        "display_name": "当前拍位"
+      },
+      {
+        "name": "Shots",
+        "type": "int",
+        "display_name": "每件总拍数"
+      },
+      {
+        "name": "Ready",
+        "type": "bool",
+        "display_name": "视觉就绪"
+      },
+      {
+        "name": "Response",
+        "type": "string",
+        "display_name": "握手状态"
+      }
+    ],
+    "parameter_values": {
+      "Device": "",
+      "Reply Address": -1,
+      "Shots": 12,
+      "Allow Repeat": false
+    },
+    "parameter_bind": {},
+    "source": {
+      "kind": "local-source",
+      "implementation": "Algorithm/Impl/MultiShotOp.cs"
+    }
+  },
+  {
+    "driver": "ES Shot Policy",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [
+      {
+        "field": "basic",
+        "type": "string",
+        "name": "Defect",
+        "display_name": "缺陷说明（空时用下一步名称）",
+        "default": ""
+      },
+      {
+        "field": "basic",
+        "type": "enum",
+        "name": "On Miss",
+        "display_name": "下一步未检出时",
+        "default": "记NG并继续",
+        "items": [
+          "记NG并继续",
+          "记NG并跳转",
+          "停止并报警",
+          "重试后记NG"
+        ],
+        "translate": false
+      },
+      {
+        "field": "basic",
+        "type": "string",
+        "name": "Target",
+        "display_name": "后方标记名称",
+        "default": "",
+        "depends": {
+          "On Miss": "记NG并跳转"
+        }
+      },
+      {
+        "field": "basic",
+        "type": "int",
+        "name": "Retries",
+        "display_name": "同图复检次数",
+        "default": 1,
+        "min": 1,
+        "max": 5,
+        "depends": {
+          "On Miss": "重试后记NG"
+        }
+      }
+    ],
+    "outputs": [],
+    "parameter_values": {
+      "Defect": "",
+      "On Miss": "记NG并继续",
+      "Target": "",
+      "Retries": 1
+    },
+    "parameter_bind": {},
+    "source": {
+      "kind": "local-source",
+      "implementation": "Algorithm/Impl/MultiShotOp.cs"
+    }
+  },
+  {
+    "driver": "ES Shot Check",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [
+      {
+        "field": "input",
+        "type": "bool",
+        "name": "Pass",
+        "display_name": "绑定上游判定（真为合格）",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "type": "string",
+        "name": "Defect",
+        "display_name": "缺陷说明",
+        "default": ""
+      }
+    ],
+    "outputs": [
+      {
+        "name": "Result",
+        "type": "bool",
+        "display_name": "本点判定"
+      }
+    ],
+    "parameter_values": {
+      "Pass": false,
+      "Defect": ""
+    },
+    "parameter_bind": { "Pass": { "_binded": false } },
+    "source": {
+      "kind": "local-source",
+      "implementation": "Algorithm/Impl/MultiShotOp.cs"
+    }
+  },
+  {
+    "driver": "ES Shot Summary",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [],
+    "outputs": [
+      {
+        "name": "Part",
+        "type": "int",
+        "display_name": "工件号"
+      },
+      {
+        "name": "Position",
+        "type": "int",
+        "display_name": "当前拍位"
+      },
+      {
+        "name": "Result",
+        "type": "bool",
+        "display_name": "本拍合格"
+      },
+      {
+        "name": "Count",
+        "type": "int",
+        "display_name": "已完成拍数"
+      },
+      {
+        "name": "Completed",
+        "type": "bool",
+        "display_name": "拍位齐全"
+      },
+      {
+        "name": "Part Result",
+        "type": "string",
+        "display_name": "整件判定"
+      },
+      {
+        "name": "Missing",
+        "type": "string",
+        "display_name": "待拍位置"
+      },
+      {
+        "name": "NG Positions",
+        "type": "string",
+        "display_name": "不合格拍位"
+      },
+      {
+        "name": "Defects",
+        "type": "string",
+        "display_name": "全部缺陷"
+      },
+      {
+        "name": "Elapsed Ms",
+        "type": "double",
+        "display_name": "本件累计时间 (ms)"
+      }
+    ],
+    "parameter_values": {},
+    "parameter_bind": {},
+    "source": {
+      "kind": "local-source",
+      "implementation": "Algorithm/Impl/MultiShotOp.cs"
+    }
+  },
+  {
     "driver": "ES Serial Light",
     "version": 1,
     "group": "ES|Device",

@@ -1,0 +1,62 @@
+project_version: 2
+created_version: v4.5.1
+layout:
+  - {IM: 0, title: 原图, zIndex: 9, width: 70, height: 100, left: 0, top: 0}
+  - {IM: 1, title: 当前检测区, zIndex: 10, width: 30, height: 100, left: 70, top: 0}
+programs:
+  default: main
+  variables: []
+  recipe: []
+  define:
+    main:
+      resultView: 0
+      resultFields:
+        - {operation: d40415967bc348879544f83a541d6851, output: Response, label: 多拍状态}
+        - {operation: d40415967bc348879544f83a541d6856, output: Count, label: 已完成拍数}
+        - {operation: d40415967bc348879544f83a541d6856, output: NG Positions, label: NG拍位}
+        - {operation: d40415967bc348879544f83a541d6856, output: Part Result, label: 整件判定}
+      operations:
+        order: [d40415967bc348879544f83a541d6851, d40415967bc348879544f83a541d6852, d40415967bc348879544f83a541d6853, d40415967bc348879544f83a541d6854, d40415967bc348879544f83a541d6855, d40415967bc348879544f83a541d6856]
+        define:
+          d40415967bc348879544f83a541d6851:
+            driver: ES Multi Shot Trigger
+            version: 1
+            enabled: true
+            name: 多拍触发与采集应答
+            parameters:
+              value: {Device: '', Reply Address: -1, Shots: 12, Allow Repeat: false}
+          d40415967bc348879544f83a541d6852:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: 采集成功后自动应答
+            parameters:
+              value: {Device: '', IM Out: 0}
+          d40415967bc348879544f83a541d6853:
+            driver: Crop Image
+            version: 1
+            enabled: true
+            name: 示例区域（按样件调整）
+            parameters:
+              value: {IM In: 0, IM Out: 1, Region: {rect2d: {Center: {X: 2500, Y: 2500}, Size: {Width: 160, Height: 160}}}}
+          d40415967bc348879544f83a541d6854:
+            driver: ES Shot Policy
+            version: 1
+            enabled: true
+            name: 缺件记录后继续
+            parameters:
+              value: {On Miss: 记NG并继续, Defect: 示例点未检出, Retries: 1, Target: ''}
+          d40415967bc348879544f83a541d6855:
+            driver: Basic Circle Find
+            version: 1
+            enabled: true
+            name: 示例圆卡尺（按样件调整）
+            parameters:
+              value: {IM In: 1, Min Contrast: 10, Region: {circle_caliper: {Center: {X: 80, Y: 80}, Radius: 32, Caliper Count: 24, Caliper Height: 18}}}
+          d40415967bc348879544f83a541d6856:
+            driver: ES Shot Summary
+            version: 1
+            enabled: true
+            name: 单拍记录与整件汇总
+            parameters:
+              value: {}

@@ -465,7 +465,7 @@ public class ShapeMatchOp : IOperator
         ctx.Vars.Set("ShapeMatch.Angle",0.0);
         DetectionOverlay2D.ReferencePoints(ctx,p,Driver);
         ctx.Log($"形状匹配：分数 {maxVal:0.000}，中心 ({cx:0.0},{cy:0.0})，偏移 ({offX:0.00},{offY:0.00})", !ok);
-        return ok;
+        return ok || ctx.NoDetection();
     }
 
     /// <summary>

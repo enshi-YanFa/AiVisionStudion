@@ -2,6 +2,7 @@ using AiVisionStudio.Services;
 using OpenCvSharp;
 using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using ZXing;
 using ZXing.Common;
@@ -23,6 +24,10 @@ public static class CodeReaderRegistration
 public sealed class CodeReaderOp(string driver) : IInspectionOperator
 {
     public string Driver => driver;
+
+    // 137 与 360 互质。保留原先的搜索顺序，直角方向已经在原尺寸上处理。
+    private static readonly int[] QrSearchAngles = Enumerable.Range(1, 359)
+        .Select(i => i * 137 % 360).Where(angle => angle % 90 != 0).ToArray();
 
     private static readonly Dictionary<string, BarcodeFormat> Formats = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -266,7 +271,16 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
             TryInverted = false, // 统一在外层显式处理极性，覆盖纯 QR 多码路径。
             PossibleFormats = formats
         };
-        var decoder = new BarcodeReaderGeneric { AutoRotate = false, Options = options };
+        // 仅开启 QR 旋转搜索的二维读码使用同一套分块阈值加速，包括原尺寸的四个方向。
+        bool accelerate2D = rotationSearch && hasQr && formats.All(f => f is BarcodeFormat.QR_CODE or BarcodeFormat.DATA_MATRIX);
+        BarcodeReaderGeneric CreateReader(DecodingOptions settings)
+        {
+            var reader = accelerate2D ? new BarcodeReaderGeneric(null, QrBlockBinarizer.Create, null) : new BarcodeReaderGeneric();
+            reader.AutoRotate = false;
+            reader.Options = settings;
+            return reader;
+        }
+        var decoder = CreateReader(options);
         decoder.ResultPointFound += _ => CanContinue();
 
         // 同步解码期间借用缓冲；全部解码结束后归还。缩小图复用同一块内存。
@@ -313,13 +327,14 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
             if (hasQr && rotationSearch && decoded.Count < maximum && (decoded.Count == 0 || searchRemainingAngles))
             {
                 searchingQrAngles = true;
-                SearchQrAngles(Enumerable.Range(1, 359).Select(i => i * 137 % 360));
+                SearchQrAngles(QrSearchAngles);
             }
         }
         try
         {
-            // A uniform, unmasked field has no symbol. Keep the normal NG outputs below.
-            if (masked || !uniform) SearchViews();
+            // 仅在 QR 旋转搜索中将纯色矩形 ROI 与纯色整图同样处理。非矩形掩膜保留原来的填充和搜索。
+            bool uniformRectangle = uniform && (!masked || (accelerate2D && Cv2.CountNonZero(roiMask) == roiMask.Total()));
+            if (!uniformRectangle) SearchViews();
         }
         catch (TimeoutException) when (decoded.Count > 0 || searchingQrAngles)
         {
@@ -499,7 +514,7 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
                 return CanContinue();
             }
             var passOptions = new DecodingOptions { PossibleFormats = formats, TryHarder = true };
-            var passReader = new BarcodeReaderGeneric { AutoRotate = false, Options = passOptions };
+            var passReader = CreateReader(passOptions);
             passReader.ResultPointFound += _ => CanContinuePass();
             using var view = new Mat();
             var buffer = ArrayPool<byte>.Shared.Rent(checked(input.Width * input.Height));
@@ -554,7 +569,7 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
             }
         }
 
-        void SearchQrAngles(IEnumerable<int> angles, bool stopOnPartial = true)
+        void SearchQrAngles(int[] angles, bool stopOnPartial = true)
         {
             if (!CanContinue()) return;
             double divisor = Math.Max(1, overviewDivisor);
@@ -572,11 +587,76 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
                 Cv2.Resize(inverseInput, inverseOverview, new Size(), 1 / divisor, 1 / divisor, InterpolationFlags.Area);
             var cx = (baseView.Width - 1) / 2d;
             var cy = (baseView.Height - 1) / 2d;
-            // 137 is coprime to 360. Spread early attempts across the circle before filling every degree.
-            foreach (int angle in angles)
+            using var positive = new QrRotationSource(baseView, angles.Length > 2);
+            using var negative = bothPolarities
+                ? new QrRotationSource(divisor > 1 ? inverseOverview : inverseInput, angles.Length > 2) : null;
+            // 限制每次搜索占用的图像缓冲区。普通补搜只需命中一个角度，计数模式分批合并去重。
+            int degree = Math.Min(angles.Length, Math.Clamp(Environment.ProcessorCount - 2, 1, 20));
+            bool firstMatch = maximum == 1 || (stopOnPartial && !searchRemainingAngles);
+            int batchSize = firstMatch ? angles.Length : Math.Min(angles.Length, degree * 2);
+            var results = new QrAngleResult[batchSize];
+            var lanes = new QrAngleReader[degree];
+            try
+            {
+                var parallel = new ParallelOptions { MaxDegreeOfParallelism = degree, TaskScheduler = TaskScheduler.Default };
+                for (int first = 0; first < angles.Length; first += batchSize)
+                {
+                    if (!CanContinue()) return;
+                    int count = Math.Min(batchSize, angles.Length - first);
+                    // 按原顺序领取角度。先完成的线程直接领取下一项，不等待较慢的角度。
+                    int next = -1, stop = 0;
+                    void Work(int worker)
+                    {
+                        while (Volatile.Read(ref stop) == 0 && !ctx.CancellationToken.IsCancellationRequested)
+                        {
+                            int i = Interlocked.Increment(ref next);
+                            if (i >= count) break;
+                            ref var result = ref results[i];
+                            result = default;
+                            try
+                            {
+                                var lane = lanes[worker] ??= new QrAngleReader(CanContinue);
+                                Scan(lane, angles[first + i], ref result);
+                            }
+                            catch (Exception error) { result.Error = ExceptionDispatchInfo.Capture(error); }
+                            if (result.Error != null || (firstMatch && result.Hits != null))
+                                Volatile.Write(ref stop, 1);
+                        }
+                    }
+                    if (degree == 1) Work(0);
+                    else Parallel.For(0, Math.Min(degree, count), parallel, Work);
+
+                    // 只在调用线程按角度和极性顺序发布。后完成的任务不能挤掉时限内已解出的码。
+                    if (ctx.CancellationToken.IsCancellationRequested) return;
+                    ExceptionDispatchInfo timeoutError = null;
+                    for (int i = 0; i < count && i <= next; i++)
+                    {
+                        var result = results[i];
+                        if (result.Hits != null)
+                        {
+                            foreach (var hit in result.Hits)
+                            {
+                                AddHit(hit, 0, divisor, result.Unrotate, checkedAtDecode: true);
+                                if (decoded.Count >= maximum) break;
+                            }
+                        }
+                        if (decoded.Count >= maximum) break;
+                        if (result.Error?.SourceException is TimeoutException) timeoutError ??= result.Error;
+                        else result.Error?.Throw();
+                        if (firstMatch && decoded.Count > 0) break;
+                    }
+                    timeoutError?.Throw();
+                    if (decoded.Count >= maximum || (firstMatch && decoded.Count > 0)) return;
+                }
+            }
+            finally
+            {
+                foreach (var lane in lanes) lane?.Dispose();
+            }
+
+            void Scan(QrAngleReader lane, int angle, ref QrAngleResult result)
             {
                 if (!CanContinue()) return;
-                if (angle % 90 == 0) continue;
                 using var transform = Cv2.GetRotationMatrix2D(new Point2f((float)cx, (float)cy), angle, 1);
                 var cos = transform.At<double>(0, 0);
                 var sin = transform.At<double>(0, 1);
@@ -586,21 +666,28 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
                 var dy = (height - 1) / 2d;
                 transform.Set(0, 2, dx - cos * cx - sin * cy);
                 transform.Set(1, 2, dy + sin * cx - cos * cy);
-                Point2d Unrotate(double x, double y) =>
-                    new(cx + cos * (x - dx) - sin * (y - dy), cy + sin * (x - dx) + cos * (y - dy));
 
-                void TryAngle(Mat sourceView)
+                List<Result> hits = null;
+                bool Collect(Result hit)
                 {
-                    if (!CanContinue()) return;
-                    Cv2.WarpAffine(sourceView, rotated, transform, new Size(width, height),
-                        InterpolationFlags.Linear, BorderTypes.Constant, Scalar.White);
-                    ReadView(rotated, 0, divisor, qrFormats, fastSingle, Unrotate);
+                    if (!ValidText(hit)) return false;
+                    (hits ??= []).Add(hit);
+                    return maximum == 1;
                 }
-                TryAngle(baseView);
-                if (bothPolarities && decoded.Count < maximum)
-                    TryAngle(divisor > 1 ? inverseOverview : inverseInput);
-                if (decoded.Count >= maximum || (decoded.Count > 0 && stopOnPartial && !searchRemainingAngles))
-                    return;
+                try
+                {
+                    DecodeBuffer(lane.Decoder, lane.Rotate(positive, transform, width, height, angle), fastSingle, Collect);
+                    if (negative != null && (maximum != 1 || hits == null) && CanContinue())
+                        DecodeBuffer(lane.Decoder, lane.Rotate(negative, transform, width, height, angle), fastSingle, Collect);
+                }
+                finally
+                {
+                    if (hits != null)
+                    {
+                        result.Hits = hits;
+                        result.Unrotate = (x, y) => new(cx + cos * (x - dx) - sin * (y - dy), cy + sin * (x - dx) + cos * (y - dy));
+                    }
+                }
             }
         }
 
@@ -618,21 +705,27 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
             var luminance = new GrayBufferSource(pixels, view.Cols, view.Rows);
             if (!ReferenceEquals(options.PossibleFormats, viewFormats))
                 options.PossibleFormats = viewFormats;
+            DecodeBuffer(decoder, luminance, allowFastSingle, hit =>
+            {
+                AddHit(hit, rotation, divisor, unrotate);
+                return decoded.Count >= maximum;
+            });
+        }
 
+        void DecodeBuffer(BarcodeReaderGeneric reader, GrayBufferSource luminance, bool allowFastSingle, Func<Result, bool> accept)
+        {
+            var options = reader.Options;
             if (allowFastSingle)
             {
                 options.TryHarder = false;
                 if (!CanContinue()) return;
                 Interlocked.Increment(ref decodeCalls);
-                var single = decoder.Decode(luminance);
+                var single = reader.Decode(luminance);
                 if (!CanContinue()) return;
                 // 分段 QR 仍交给多码路径组合，避免快速阶段提前输出单个分段。
                 bool structuredAppend = single?.ResultMetadata?.ContainsKey(
                     ResultMetadataType.STRUCTURED_APPEND_SEQUENCE) == true;
-                if (single != null && !structuredAppend)
-                    AddHit(single, rotation, divisor, unrotate);
-                if (decoded.Count >= maximum)
-                    return;
+                if (single != null && !structuredAppend && accept(single)) return;
             }
 
             // 快路失败、内容为空或长度不合格，都继续原来的多码搜索。
@@ -641,25 +734,29 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
             options.Hints[DecodeHintType.TRY_HARDER_WITHOUT_ROTATION] = true;
             if (!CanContinue()) return;
             Interlocked.Increment(ref decodeCalls);
-            var hits = decoder.DecodeMultiple(luminance);
+            var hits = reader.DecodeMultiple(luminance);
             if (!CanContinue()) return;
             if (hits == null)
                 return;
             foreach (var hit in hits)
             {
                 if (!CanContinue()) return;
-                if (decoded.Count >= maximum)
-                    break;
-                if (hit != null)
-                    AddHit(hit, rotation, divisor, unrotate);
+                if (hit != null && accept(hit)) break;
             }
         }
 
-        void AddHit(Result hit, int rotation, double divisor, Func<double, double, Point2d> unrotate)
+        bool ValidText(Result hit) => !string.IsNullOrEmpty(hit.Text) && hit.Text.Length >= minLength && hit.Text.Length <= maxLength;
+
+        void AddHit(Result hit, int rotation, double divisor, Func<double, double, Point2d> unrotate, bool checkedAtDecode = false)
         {
-            if (!CanContinue()) return;
-            if (string.IsNullOrEmpty(hit.Text) || hit.Text.Length < minLength || hit.Text.Length > maxLength)
-                return;
+            if (checkedAtDecode)
+            {
+                // 旋转任务已在解码返回时检查了读码时限，合并时仍须服从停止和工件总时限。
+                if (ctx.CancellationToken.IsCancellationRequested) return;
+                ctx.Shot?.CheckInspection();
+            }
+            else if (!CanContinue()) return;
+            if (!ValidText(hit)) return;
 
             var points = (hit.ResultPoints ?? []).Where(x => x != null).Select(q =>
             {
@@ -729,6 +826,57 @@ public sealed class CodeReaderOp(string driver) : IInspectionOperator
                     ["Position"] = DetectionOverlay2D.XY(center.X, center.Y),
                     ["Text"] = hit.Text
                 }, "Text Display Attribute");
+        }
+    }
+
+    private struct QrAngleResult
+    {
+        public List<Result> Hits;
+        public Func<double, double, Point2d> Unrotate;
+        public ExceptionDispatchInfo Error;
+    }
+
+    private sealed class QrAngleReader : IDisposable
+    {
+        public readonly BarcodeReaderGeneric Decoder;
+        private byte[] _pixels;
+        private Binarizer _current;
+
+        public QrAngleReader(Func<bool> canContinue)
+        {
+            // A single-code miss falls back to multi-code decoding of the exact same pixels.
+            // Cache the binarization only on that view, never across angles or polarity changes.
+            Decoder = new BarcodeReaderGeneric(null,
+                source => ReferenceEquals(_current?.LuminanceSource, source) ? _current : new HybridBinarizer(source), null)
+            {
+                AutoRotate = false,
+                Options = new DecodingOptions { PossibleFormats = [BarcodeFormat.QR_CODE], TryHarder = true, TryInverted = false }
+            };
+            Decoder.ResultPointFound += _ => canContinue();
+        }
+
+        // Warp directly into the reader's packed buffer, which stays private until decoding ends.
+        public GrayBufferSource Rotate(QrRotationSource source, Mat transform, int width, int height, int angle)
+        {
+            (_current as IDisposable)?.Dispose();
+            _current = null;
+            int length = checked(width * height);
+            if (_pixels == null || _pixels.Length < length)
+            {
+                var expanded = ArrayPool<byte>.Shared.Rent(length);
+                if (_pixels != null) ArrayPool<byte>.Shared.Return(_pixels);
+                _pixels = expanded;
+            }
+            source.Render(transform, width, height, _pixels);
+            var view = new GrayBufferSource(_pixels, width, height);
+            _current = QrBlockBinarizer.ForAngle(view, angle);
+            return view;
+        }
+
+        public void Dispose()
+        {
+            (_current as IDisposable)?.Dispose();
+            if (_pixels != null) ArrayPool<byte>.Shared.Return(_pixels);
         }
     }
 
