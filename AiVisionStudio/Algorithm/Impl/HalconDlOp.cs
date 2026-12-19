@@ -35,8 +35,20 @@ public sealed class HalconDlOp : IInspectionOperator
         if (mask != null && Cv2.CountNonZero(mask) == 0)
             throw new ArgumentException("检测区域未覆盖输入图像");
         var session = HalconModelSession.For(context, context.OperationUuid);
-        var result = session.Inference.Run(session.Runtime, model, preprocess, device, precision, source, mask, minConfidence,
-            backgroundId, token);
+        var idle = context.ParallelRoot is { } root && StudioSettings.Current.KeepTensorRtWarm &&
+            device.StartsWith("tensorrt", StringComparison.OrdinalIgnoreCase)
+            ? root.GetOrCreateResource("tensor-rt-idle", static () => new TensorRtIdleWarmup()) : null;
+        HalconDlResult result = null;
+        idle?.BeginInference();
+        try
+        {
+            result = session.Inference.Run(session.Runtime, model, preprocess, device, precision, source, mask, minConfidence,
+                backgroundId, token);
+        }
+        finally
+        {
+            idle?.EndInference(result == null || token.IsCancellationRequested ? null : session.Runtime);
+        }
         Mat ownedImage = result.MarkedImage;
         try
         {

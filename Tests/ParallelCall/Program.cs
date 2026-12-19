@@ -1,6 +1,7 @@
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Models;
 using AiVisionStudio.Services;
+using System.IO;
 using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
@@ -15,6 +16,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Contains("--idle-timeout")) { CheckWorkerLifetime(true); return; }
         if (args.Contains("--engine-only")) { CheckEngine(); return; }
         var app = new System.Windows.Application();
         foreach (var path in new[] { "Themes/Navy.xaml", "Views/ToolEditorResources.xaml" })
@@ -74,11 +76,114 @@ internal static class Program
         Check(main.Operations.Single().State == OpState.Ok, "Editor preflight/run failed: " + vm.Status);
         vm.Dispose();
         Console.WriteLine("Editor and project round trip passed");
+        CheckWarmupSettings();
+        CheckImageSequence();
         CheckEngine();
+    }
+
+    private static void CheckWarmupSettings()
+    {
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<StudioSettings>("{}");
+        Check(!legacy.KeepTensorRtWarm, "Legacy settings enabled GPU warmup");
+        legacy.KeepTensorRtWarm = true;
+        var saved = System.Text.Json.JsonSerializer.Serialize(legacy.Copy());
+        Check(System.Text.Json.JsonSerializer.Deserialize<StudioSettings>(saved).KeepTensorRtWarm, "Lost explicit GPU warmup");
+        Console.WriteLine("TensorRT warmup opt-in and settings round trip passed");
+    }
+
+    private static void CheckImageSequence()
+    {
+        string folder = Directory.CreateTempSubdirectory("studio-sequence-").FullName;
+        var vm = new MainViewModel();
+        try
+        {
+            void Save(string name, int pixel)
+            {
+                using var mat = new Mat(8, 8, MatType.CV_16UC1, Scalar.All(pixel));
+                // Uncompressed PNG keeps the file length fixed across pixel changes.
+                Check(Cv2.ImWrite(Path.Combine(folder, name), mat,
+                    new ImageEncodingParam(ImwriteFlags.PngCompression, 0)), "Write image");
+            }
+            Save("b.png", 500);
+            Save("a.png", 400);
+            vm.NewProject();
+            var values = new YamlMappingNode { { "Target Count", "2" } };
+            var call = new Operation { Driver = "Parallel Call", Name = "Images",
+                ParametersRaw = new YamlMappingNode { { "value", values } } };
+            vm.Operations.Add(call);
+            var loaders = new List<Operation>();
+            for (int i = 0; i < 2; i++)
+            {
+                var branch = new ProgramModel { Name = "Image" + i };
+                var op = new Operation { Driver = "LoadImage", Name = "Read" + i,
+                    ParametersRaw = new YamlMappingNode { { "value", new YamlMappingNode {
+                        { "Type", "Directory" }, { "Directory", folder }, { "IM Out", i.ToString() } } } } };
+                loaders.Add(op);
+                branch.Operations.Add(op);
+                vm.Programs.Add(branch);
+                values.Add("Target" + (i + 1), new YamlMappingNode { { "Program", branch.Name },
+                    { "IM Write Permission", new YamlMappingNode { { "IM" + i, "true" } } } });
+            }
+            int updates = 0;
+            vm.ImageChanged += (_, _) => updates++;
+            void Frame(int pixel, int index, int count, bool wrapped = false)
+            {
+                updates = 0;
+                vm.RunAll();
+                Check(call.State == OpState.Ok, "Load failed: " + vm.Status + call.ErrorMessage);
+                Check(updates == 1, $"Expected one final image update, got {updates}");
+                for (int i = 0; i < loaders.Count; i++)
+                {
+                    var output = vm.LastOpOutputs[loaders[i].Uuid];
+                    Check(output.GetDouble("FileIndex") == index && output.GetDouble("FileCount") == count &&
+                        Equals(output.Get("Looped"), wrapped), "Incorrect cursor");
+                    Check(vm.Images.Get(i).At<ushort>(0, 0) == pixel, "Stale or incorrect pixels");
+                }
+            }
+            Frame(400, 1, 2);
+            Frame(500, 2, 2);
+            Frame(400, 1, 2, true);
+            Save("b.png", 600);
+            File.SetLastWriteTimeUtc(Path.Combine(folder, "b.png"), DateTime.UtcNow.AddMinutes(1));
+            var directoryStamp = Directory.GetLastWriteTimeUtc(folder);
+            Frame(600, 2, 2);
+            Save("c.png", 700);
+            // Some shares expose the same directory timestamp across multiple writes.
+            Directory.SetLastWriteTimeUtc(folder, directoryStamp);
+            Frame(700, 3, 3);
+            File.Delete(Path.Combine(folder, "a.png"));
+            Directory.SetLastWriteTimeUtc(folder, directoryStamp);
+            Frame(600, 1, 2, true);
+            // A new file precedes the already prefetched c.png. It must be read first.
+            Save("bb.png", 650);
+            Directory.SetLastWriteTimeUtc(folder, directoryStamp);
+            Frame(650, 2, 3);
+            Frame(700, 3, 3);
+            foreach (var op in loaders)
+                ((YamlMappingNode)((YamlMappingNode)op.ParametersRaw)["value"]).Add("File Filter", "c*");
+            Frame(700, 1, 1, true);
+            // The single-file loop has queued c.png again on both branches.
+            string path = Path.Combine(folder, "c.png");
+            var stamp = File.GetLastWriteTimeUtc(path);
+            long size = new FileInfo(path).Length;
+            Thread.Sleep(200); // Allow speculative decoding to finish before overwriting.
+            Save("c.png", 800);
+            File.SetLastWriteTimeUtc(path, stamp);
+            Check(new FileInfo(path).Length == size && File.GetLastWriteTimeUtc(path) == stamp,
+                "Replacement must preserve length and timestamp");
+            Frame(800, 1, 1, true);
+            Console.WriteLine("Parallel directory sequence and single frame publication passed");
+        }
+        finally
+        {
+            vm.Dispose();
+            Directory.Delete(folder, true);
+        }
     }
 
     private static void CheckEngine()
     {
+        CheckWorkerLifetime(false);
         CheckPipeline(6);
         CheckPipeline(24);
         Run(1);
@@ -98,6 +203,73 @@ internal static class Program
         Run(30, legacyLimit: -1);
     }
 
+    private static void CheckWorkerLifetime(bool waitForTimeout)
+    {
+        var threads = new Thread[4];
+        var engine = new ExecutionEngine();
+        bool stop = false;
+        OperatorRegistry.Register(new Stage("TestWorkerLifetime", (index, _) =>
+        {
+            threads[index] = Thread.CurrentThread;
+            if (stop && index == 0) engine.Stop();
+        }));
+        var values = new YamlMappingNode();
+        var call = new Operation { Driver = "Parallel Call", Name = "Lifetime",
+            ParametersRaw = new YamlMappingNode { { "value", values } } };
+        var programs = new List<ProgramModel>();
+        for (int i = 0; i < threads.Length; i++)
+        {
+            var program = new ProgramModel { Name = "Worker" + i };
+            program.Operations.Add(new Operation { Name = "Record", Driver = "TestWorkerLifetime",
+                ParametersRaw = new YamlMappingNode { { "Index", i.ToString() } } });
+            programs.Add(program);
+            values.Add("Target" + (i + 1), new YamlMappingNode { { "Program", program.Name } });
+        }
+        engine.ConfigurePrograms(programs);
+        void Frame(int count)
+        {
+            values.Children["Target Count"] = new YamlScalarNode(count.ToString());
+            engine.Run([call], (_, _) => { });
+            if (!stop) Check(call.State == OpState.Ok, "Worker run failed: " + call.ErrorMessage);
+        }
+        try
+        {
+            Frame(4);
+            var original = threads.ToArray();
+            if (waitForTimeout)
+            {
+                Thread.Sleep(15000);
+                Frame(4);
+                Check(original.SequenceEqual(threads), "Workers retired too early");
+                Thread.Sleep(17000);
+                Check(original.All(t => t.IsAlive), "Reuse did not restart idle timeout");
+                Check(SpinWait.SpinUntil(() => original.All(t => !t.IsAlive), 16000), "Idle workers leaked");
+                Frame(4);
+                Check(threads.All(t => t.IsAlive && !original.Contains(t)), "Workers did not restart");
+                Console.WriteLine("30-second idle timeout, renewal and restart passed");
+                return;
+            }
+            Frame(2);
+            Check(original.Take(2).SequenceEqual(threads.Take(2)) && original.Skip(2).All(t => !t.IsAlive),
+                "Shrinking should retire only unused workers");
+            Frame(1);
+            Check(threads[0] == Thread.CurrentThread && original.All(t => !t.IsAlive), "Inline worker leak");
+            Frame(4);
+            engine.Stop();
+            Check(threads.All(t => !t.IsAlive), "Stop left idle workers");
+            Frame(4);
+            stop = true;
+            Frame(4);
+            Check(threads.All(t => !t.IsAlive), "Stop during execution left workers");
+            stop = false;
+            Frame(4);
+            engine.Reset();
+            Check(threads.All(t => !t.IsAlive), "Reset left workers");
+            Console.WriteLine("Worker resize, stop, cancellation, restart and reset passed");
+        }
+        finally { engine.Reset(); }
+    }
+
     private sealed class Stage(string driver, Action<int, CancellationToken> execute) : IOperator
     {
         public string Driver => driver;
@@ -114,8 +286,13 @@ internal static class Program
         using var firstDetection = new ManualResetEventSlim();
         using var detections = new CountdownEvent(count);
         var captured = new bool[count];
+        var workers = new int[count];
         OperatorRegistry.Register(new Stage("TestCapture", (index, token) =>
         {
+            int thread = Environment.CurrentManagedThreadId;
+            Check(workers[index] == 0 || workers[index] == thread, "Branch worker was replaced");
+            workers[index] = thread;
+            Check(TaskScheduler.Current == TaskScheduler.Default, "Branch scheduler leaked to operator");
             captures.Signal();
             Check(captures.Wait(5000, token), "Captures queued in batches");
             // The last camera only returns once another branch is detecting.
@@ -146,8 +323,15 @@ internal static class Program
         engine.ConfigurePrograms(programs);
         try
         {
-            engine.Run([call], (s, error) => { if (error) Console.WriteLine(s); });
-            Check(call.State == OpState.Ok && detections.IsSet, "Pipeline failed: " + call.ErrorMessage);
+            for (int frame = 0; frame < 20; frame++)
+            {
+                captures.Reset();
+                firstDetection.Reset();
+                detections.Reset();
+                Array.Clear(captured);
+                engine.Run([call], (s, error) => { if (error) Console.WriteLine(s); });
+                Check(call.State == OpState.Ok && detections.IsSet, "Pipeline failed: " + call.ErrorMessage);
+            }
             Console.WriteLine($"Capture and detection overlap passed: {count} branches");
         }
         finally { engine.Reset(); }

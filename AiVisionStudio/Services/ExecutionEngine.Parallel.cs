@@ -8,6 +8,121 @@ namespace AiVisionStudio.Services;
 
 public partial class ExecutionEngine
 {
+    // Only the owning engine changes this collection, between joined batches.
+    // Child engines are frame-local, so each slot owns the workers for nested calls.
+    private sealed class WorkerScope
+    {
+        private readonly Dictionary<string, List<BranchWorker>> groups = new();
+
+        public List<BranchWorker> Prepare(string callId, int count)
+        {
+            if (!groups.TryGetValue(callId, out var workers))
+                groups.Add(callId, workers = []);
+            // A single target runs inline and needs no dedicated thread.
+            if (count == 1 && workers.Count > 1)
+            {
+                foreach (var worker in workers) worker.Dispose();
+                workers.Clear();
+            }
+            while (workers.Count > count)
+            {
+                workers[^1].Dispose();
+                workers.RemoveAt(workers.Count - 1);
+            }
+            while (workers.Count < count) workers.Add(new BranchWorker());
+            return workers;
+        }
+
+        public void Clear()
+        {
+            foreach (var group in groups.Values)
+                foreach (var worker in group) worker.Dispose();
+            groups.Clear();
+        }
+    }
+
+    private WorkerScope _workerScope;
+
+    internal void ReleaseIdleWorkers()
+    {
+        lock (_lifecycleGate)
+        {
+            RequireIdle();
+            _workerScope?.Clear();
+        }
+    }
+
+    // A slot executes one synchronous camera/algorithm pipeline per frame. Reuse
+    // its thread across frames without reserving workers for unconfigured slots.
+    private sealed class BranchWorker : TaskScheduler, IDisposable
+    {
+        public WorkerScope Children { get; } = new();
+        private readonly object gate = new();
+        private Thread thread;
+        private Task pending;
+        private bool disposed;
+
+        protected override void QueueTask(Task task)
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (pending != null) throw new InvalidOperationException("并行支路仍在等待执行");
+                if (thread == null)
+                {
+                    var worker = new Thread(Loop) { IsBackground = true, Name = "Vision branch" };
+                    // Each Task carries the caller's own execution context.
+                    worker.UnsafeStart();
+                    thread = worker;
+                }
+                pending = task;
+                Monitor.Pulse(gate);
+            }
+        }
+
+        private void Loop()
+        {
+            while (true)
+            {
+                Task task;
+                lock (gate)
+                {
+                    if (pending == null && !disposed) Monitor.Wait(gate, TimeSpan.FromSeconds(30));
+                    if (pending == null)
+                    {
+                        thread = null;
+                        return;
+                    }
+                    task = pending;
+                    pending = null;
+                }
+                TryExecuteTask(task);
+                task = null;
+            }
+        }
+
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
+        protected override IEnumerable<Task> GetScheduledTasks()
+        {
+            lock (gate) return pending == null ? [] : [pending];
+        }
+
+        public void Dispose()
+        {
+            Thread exiting;
+            lock (gate)
+            {
+                disposed = true;
+                exiting = thread;
+                Monitor.Pulse(gate);
+            }
+            // Dispose only after the batch has joined. Never hold gate while
+            // waiting for the worker to wake up and observe disposal.
+            exiting?.Join();
+            Children.Clear();
+        }
+    }
+
     private sealed record ParallelTarget(string Name, List<Operation> Program, HashSet<int> Reads, HashSet<int> Writes, bool Overlays);
     private sealed record ParallelBranch(ExecutionEngine Engine,List<Operation> Program,HashSet<int> Writes,bool Overlays,BranchLogBuffer Logs,Dictionary<string,Operation> Originals,ExecutionValueSnapshot Inputs,string CursorPrefix)
     {
@@ -99,6 +214,7 @@ public partial class ExecutionEngine
                 targets[i-1] = new(name, targetProgram, reads, writes, target.GetValueOrDefault("Show Overlays") is not false);
             }
 
+            var workers = (_workerScope ??= new WorkerScope()).Prepare(callId, count);
             int active = 0, peak = 0;
             var progressGate = new object();
             // Release all targets once their private inputs are ready. There is no
@@ -110,6 +226,7 @@ public partial class ExecutionEngine
                 int i = index + 1;
                 var (name, targetProgram, reads, writes, overlays) = targets[index];
                 var engine=new ExecutionEngine{MaxOperations=Math.Max(1,MaxOperations-_executed),_preserveOutputsOnStart=true,_parallelDepth=_parallelDepth+_frames.Count};
+                engine._workerScope = workers[index].Children;
                 engine.Trace=Trace;engine._traceScope=(traceParent??_traceScope)+"/target"+i;
                 var originals=new Dictionary<string,Operation>();
                 // A leaf target can only execute its own operations. A Call may resolve its
@@ -213,8 +330,10 @@ public partial class ExecutionEngine
                     {
                         Context.CancellationToken.ThrowIfCancellationRequested();
                         int target = index;
+                        // Nested calls have their own scope so a parent never queues
+                        // work to the same thread on which it is waiting.
                         tasks.Add(Task.Factory.StartNew(() => Work(target), CancellationToken.None,
-                            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default));
+                            TaskCreationOptions.HideScheduler | TaskCreationOptions.DenyChildAttach, workers[index]));
                     }
                 }
                 finally

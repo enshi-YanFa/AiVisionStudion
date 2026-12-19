@@ -259,6 +259,7 @@ public partial class MainViewModel
                 {
                     await OnUiAsync(() =>
                     {
+                        _engine.ReleaseIdleWorkers();
                         SetCycleState(null);
                         ClearInspectionWarning();
                         if (_disposeRequested) DisposeIdleResources();

@@ -3,9 +3,10 @@ using System.IO;
 namespace AiVisionStudio.Algorithm.Impl;
 
 /// <summary>Select the active file parameter; inactive values are retained by original projects.</summary>
-internal static class InputFileSelector
+internal static partial class InputFileSelector
 {
-    internal readonly record struct Selection(string Path,string CursorKey,int Index=0,int Count=1,bool Wrapped=false)
+    internal readonly record struct Selection(string Path,string CursorKey,int Index=0,int Count=1,bool Wrapped=false,
+        ImageSequence Sequence=null, string PrefetchPath=null)
     {
         public void Commit(OpContext context)
         {if(CursorKey!=null)context.InputFiles[CursorKey]=Path;}
@@ -33,13 +34,29 @@ internal static class InputFileSelector
         var key = (string.IsNullOrEmpty(context.OperationUuid) ? driver + "/IM" + parameters.Int("IM Out") : context.OperationUuid)
             + "|" + Path.GetFullPath(folder);
         context.InputFiles.TryGetValue(key, out var previous);
+        var sequence = driver == "LoadImage"
+            ? context.GetOrCreateScopedResource("image-sequence/" +
+                (string.IsNullOrEmpty(context.OperationUuid) ? "IM" + parameters.Int("IM Out") : context.OperationUuid),
+                () => new ImageSequence())
+            : null;
         var previousName = Path.GetFileName(previous);
         var patterns = parameters.Str("File Filter").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var supported = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
         // The directory can change between frames. Find the first file, the cursor rank
         // and its successor in one fresh pass instead of sorting a copy of the whole directory.
-        string first = null, successor = null, firstEqual = null, secondEqual = null;
+        string first = null, second = null, successor = null, following = null, firstEqual = null, secondEqual = null;
+        // Predict one image ahead without trusting directory timestamps or caching the listing.
+        void Consider(string path, ref string best, ref string runnerUp)
+        {
+            if (best == null || CompareFiles(path, best) < 0)
+            {
+                runnerUp = best;
+                best = path;
+            }
+            else if (sequence != null && (runnerUp == null || CompareFiles(path, runnerUp) < 0))
+                runnerUp = path;
+        }
         int count = 0, beforeCursor = 0;
         bool foundCursor = false;
         foreach (var path in Directory.EnumerateFiles(folder))
@@ -48,13 +65,13 @@ internal static class InputFileSelector
             var name = Path.GetFileName(path.AsSpan());
             if (!supported.Contains(Path.GetExtension(name)) || !MatchesFilter(name, patterns)) continue;
             count++;
-            if (first == null || CompareFiles(path, first) < 0) first = path;
+            Consider(path, ref first, ref second);
             if (previous == null) continue;
             int comparison = name.CompareTo(previousName.AsSpan(), StringComparison.OrdinalIgnoreCase);
             if (comparison < 0) beforeCursor++;
             else if (comparison > 0)
             {
-                if (successor == null || CompareFiles(path, successor) < 0) successor = path;
+                Consider(path, ref successor, ref following);
             }
             else
             {
@@ -70,9 +87,10 @@ internal static class InputFileSelector
             }
         }
         if (first == null) throw new FileNotFoundException("目录内没有可读取的文件（" + string.Join("、", extensions) + "）：" + folder);
-        if (!foundCursor) return new(first, key, 0, count);
+        if (!foundCursor) return new(first, key, 0, count, false, sequence, second ?? first);
         var next = secondEqual ?? successor;
-        return next == null ? new(first, key, 0, count, true) : new(next, key, beforeCursor + 1, count);
+        if (next == null) return new(first, key, 0, count, true, sequence, second ?? first);
+        return new(next, key, beforeCursor + 1, count, false, sequence, secondEqual ?? following ?? first);
     }
 
     private static int CompareFiles(string a, string b)

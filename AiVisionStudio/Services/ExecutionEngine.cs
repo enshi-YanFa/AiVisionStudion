@@ -254,6 +254,9 @@ public partial class ExecutionEngine
         get; private set;
     }
     public event Action<Operation> OperationCompleted;
+    // Intermediate previews are only safe/useful for local operations. Parallel
+    // results are already committed as a group and displayed once by FinishRun.
+    internal event Action<Operation> LocalOperationCompleted;
     public bool IsPaused
     {
         get; private set;
@@ -285,6 +288,7 @@ public partial class ExecutionEngine
             if (_parallelDepth == 0) Context.DeviceRuntime.StopAutomaticPolling();
             _pauseRequested = false;
             _cancellation.Cancel();
+            if (!_executing) _workerScope?.Clear();
             if (!_executing && IsPaused)
             {
                 foreach (var frame in _frames)
@@ -308,6 +312,7 @@ public partial class ExecutionEngine
         lock (_lifecycleGate)
         {
             RequireIdle();
+            _workerScope?.Clear();
             _pauseRequested = false;
             _frames.Clear();
             _entry = null;
@@ -762,6 +767,7 @@ public partial class ExecutionEngine
                         else
                             Context.InputSourceLabels.Remove(slot);
                     }
+                    LocalOperationCompleted?.Invoke(op);
                     OperationCompleted?.Invoke(op);
                 }
                 Trace?.End(traceTicket, op, Context);
