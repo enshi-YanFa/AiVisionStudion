@@ -102,7 +102,7 @@ public sealed class NativeCaptureOp : IOperator
             if (timeout < 0)
                 throw new ArgumentException("采集超时不能为负");
             var snapshot = device.Copy();
-            if (snapshot.Protocol == "海康 MVS")
+            if (snapshot.IsAreaCamera)
             {
                 if (ReadOverride(group, "Exposure") is { } exposure)
                 {
@@ -149,7 +149,7 @@ public sealed class NativeCaptureOp : IOperator
         CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(batch.Token);
-        var hardwareTrigger = channel.Device.Protocol is "海康 MVS" or "深视3D" && channel.Device.TriggerMode == "硬触发";
+        var hardwareTrigger = (channel.Device.IsAreaCamera || channel.Device.Protocol == "深视3D") && channel.Device.TriggerMode == "硬触发";
         if (!hardwareTrigger && channel.TimeoutMs > 0)
             timeout.CancelAfter(channel.TimeoutMs);
         try

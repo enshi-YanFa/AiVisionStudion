@@ -700,8 +700,12 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding StatusPath}" Foreground="{StaticResource TextDim}" FontSize="11"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <DockPanel>
+                    <TextBlock x:Name="OptStatusText" DockPanel.Dock="Right" MaxWidth="230" VerticalAlignment="Center"
+                               FontSize="11" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                    <TextBlock Text="{Binding StatusPath}" Foreground="{StaticResource TextDim}" FontSize="11"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
                 <TextBlock Grid.Column="1" Text="{Binding RunTimeText}" Foreground="{StaticResource TextDim}" FontSize="11"
                            VerticalAlignment="Center" Margin="12,0,0,0" />
                 <TextBlock Grid.Column="2" Text="{Binding BackendText}" Foreground="{StaticResource TextDim}" FontSize="11"

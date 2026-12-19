@@ -23,7 +23,7 @@ internal static class DeviceDiagnostics
         };
         var hint = device.Protocol switch
         {
-            "海康 MVS" => $"请检查相机供电、网线或 USB、序列号 {device.SerialNumber}，并关闭占用相机的软件",
+            "海康 MVS" or DeviceProfile.OptProtocol => $"请检查相机供电、网线或 USB、序列号 {device.SerialNumber}，并关闭占用相机的软件",
             "深视3D" => $"请检查控制器 {device.Host} 的供电、网线和网卡地址",
             "Modbus RTU 从站" => $"请检查 {device.ComPort} 和串口占用",
             "TCP 服务器" or "Modbus TCP 服务器" => $"请检查本机地址和监听端口 {device.Host}:{device.Port}",
@@ -40,7 +40,7 @@ public sealed partial class DeviceRuntime
 
     internal void WatchConnection(DeviceProfile device)
     {
-        if (device.Enabled && device.Protocol is "海康 MVS" or "深视3D" or "Modbus TCP" or "TCP 客户端")
+        if (device.Enabled && device.Protocol is "海康 MVS" or DeviceProfile.OptProtocol or "深视3D" or "Modbus TCP" or "TCP 客户端")
             _watched[device.Id] = device.Copy();
     }
 
@@ -77,6 +77,7 @@ public sealed partial class DeviceRuntime
     internal bool IsConnected(DeviceProfile device) => device.Protocol switch
     {
         "海康 MVS" => IsHikCameraConnected(device),
+        DeviceProfile.OptProtocol => IsOptCameraConnected(device),
         "深视3D" => SsznNativeSession.IsStandby(this, device),
         "Modbus TCP" => GetModbusClientEndpoint(device) != null,
         "TCP 客户端" => _nativeSessions.TryGetValue(device.Id, out var raw) && raw.Matches(device) && raw.IsTcpConnected(),

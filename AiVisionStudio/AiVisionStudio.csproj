@@ -38,6 +38,11 @@
     </Reference>
   </ItemGroup>
 
+  <Import Project="Drivers\OPT\OptCamera.props" />
+  <ItemGroup>
+    <InternalsVisibleTo Include="OptCameraProbe" />
+  </ItemGroup>
+
   <!-- Match the HDevelop XL installation; HALCON remains optional for other workstations. -->
   <PropertyGroup>
     <HalconSdkRoot Condition="'$(HalconSdkRoot)' == ''">$(HALCONROOT)</HalconSdkRoot>

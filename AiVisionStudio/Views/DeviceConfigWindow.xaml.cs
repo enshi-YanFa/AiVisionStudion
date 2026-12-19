@@ -34,8 +34,9 @@ public sealed partial class DeviceConfigWindow : Window
     private readonly MainViewModel _vm;
     private readonly object _root;
     private readonly DispatcherTimer _listenerTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
-    private IReadOnlyList<HikCameraInfo> _discoveredCameras = Array.Empty<HikCameraInfo>();
-    private Task<IReadOnlyList<HikCameraInfo>> _cameraSearch;
+    private IReadOnlyList<AreaCameraInfo> _discoveredCameras = Array.Empty<AreaCameraInfo>();
+    private Task<IReadOnlyList<AreaCameraInfo>> _cameraSearch;
+    private string _searchProtocol;
     private bool _updatingCameraChoices;
     private CancellationTokenSource _cancel;
     private bool _busy;
@@ -90,7 +91,7 @@ public sealed partial class DeviceConfigWindow : Window
             Group("I/O", "虚拟 I/O"),
             Group("Modbus", "Modbus RTU 主站", "Modbus RTU 从站", "Modbus TCP", "Modbus TCP 服务器"),
             Group("PLC", PlcSdkBridge.ProtocolTypes.Keys.ToArray()),
-            Group("相机", "海康 MVS", "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "SDK 适配器")
+            Group("相机", "海康 MVS", DeviceProfile.OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "SDK 适配器")
         ];
     }
 
@@ -208,12 +209,13 @@ public sealed partial class DeviceConfigWindow : Window
         Show(FilesSection, protocol is "图像文件" or "点云 PCD");
         Show(CaptureBudgetSection, (_list.SelectedItem as DeviceProfile)?.SupportsCaptureBudget == true);
         Show(UsbSection, protocol == "USB / DirectShow");
-        Show(HikSection, protocol == "海康 MVS");
+        Show(AreaCameraSection, device?.IsAreaCamera == true);
+        Show(OptNetworkSection, protocol == DeviceProfile.OptProtocol);
         Show(SsznSection, sszn);
         RefreshSsznParameterRows();
         _connect.Content = sszn ? "测试连接" : "连接 / 启动";
         _connect.ToolTip = sszn ? "连接控制器后立即断开。使用“采集到 IM”读取一批点云。" :
-            protocol == "海康 MVS" ? "打开相机并保持连接。点击“采集到 IM”或运行流程时取图。" : null;
+            device?.IsAreaCamera == true ? "打开相机并保持连接。点击“采集到 IM”或运行流程时取图。" : null;
         Show(_disconnect, !sszn || SsznNativeSession.IsStandby(_vm.DeviceRuntime, device));
         Show(CaptureSignalSection, protocol == "TCP 服务器");
         Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
@@ -236,8 +238,15 @@ public sealed partial class DeviceConfigWindow : Window
         Show(ModbusExchangeSection, protocol == "Modbus TCP");
         Show(ExchangeSection, protocol is "TCP 客户端" or "TCP 服务器" or "UDP" or "串口");
         RefreshListenerStatus();
-        if (protocol == "海康 MVS")
+        if (device?.IsAreaCamera == true)
         {
+            _searchCameras.Content = protocol == DeviceProfile.OptProtocol ? "搜索奥普特相机" : "搜索海康相机";
+            if (_searchProtocol != protocol)
+            {
+                _searchProtocol = protocol;
+                _cameraSearch = null;
+                _discoveredCameras = [];
+            }
             RefreshCameraChoices();
             if (IsVisible && !_closed && _cameraSearch == null)
                 _ = SearchCamerasAsync(explicitSearch: false, CancellationToken.None);
@@ -248,7 +257,7 @@ public sealed partial class DeviceConfigWindow : Window
     {
         var device = _list.SelectedItem as DeviceProfile;
         bool server = device?.Protocol is "TCP 服务器" or "Modbus TCP 服务器";
-        bool camera = device?.Protocol == "海康 MVS";
+        bool camera = device?.IsAreaCamera == true;
         bool modbusClient = device?.Protocol == "Modbus TCP";
         bool standby = device?.Protocol == "深视3D" && SsznNativeSession.IsStandby(_vm.DeviceRuntime, device);
         bool showStatus = server || camera || modbusClient || standby;
@@ -279,6 +288,15 @@ public sealed partial class DeviceConfigWindow : Window
                 heartbeat?.State == HeartbeatState.TimedOut ? "Warn" : "Text");
         }
         if (!showStatus) return;
+        ListenerStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+        if (device.Protocol == DeviceProfile.OptProtocol)
+        {
+            var (state, detail) = _vm.DeviceRuntime.OptStatus(device);
+            ListenerStatusText.Text = string.IsNullOrWhiteSpace(detail) ? state : state + "\n" + detail.Trim();
+            if (state is "已离线" or "连接失败" or "重连中" or "采集异常")
+                ListenerStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+            return;
+        }
 
         if (standby)
         {
@@ -287,7 +305,7 @@ public sealed partial class DeviceConfigWindow : Window
         }
         if (camera)
         {
-            ListenerStatusText.Text = _vm.DeviceRuntime.IsHikCameraConnected(device) ? "相机已连接" : "相机未连接";
+            ListenerStatusText.Text = _vm.DeviceRuntime.IsConnected(device) ? "相机已连接" : "相机未连接";
             return;
         }
         if (modbusClient)
@@ -322,14 +340,14 @@ public sealed partial class DeviceConfigWindow : Window
         RefreshSsznParameterRows();
     }
 
-    /// <summary>海康保持连接，深视执行连接测试；采集按钮负责取图。</summary>
+    /// <summary>面阵相机保持连接，深视执行连接测试；采集按钮负责取图。</summary>
     private void OnConnect(object sender, RoutedEventArgs e)
     {
         var protocol = (_list.SelectedItem as DeviceProfile)?.Protocol;
         Start(async (profile, token) =>
         {
             string status;
-            if (profile.Protocol == "海康 MVS")
+            if (profile.IsAreaCamera)
             {
                 await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning, testConnection: true);
                 status = _vm.Status;
@@ -343,11 +361,11 @@ public sealed partial class DeviceConfigWindow : Window
                 status = await DeviceService.TestAsync(profile, DirectoryPath(), token, _vm.DeviceRuntime, ShowCameraWarning);
             if (!token.IsCancellationRequested)
             {
-                if (profile.Protocol is "海康 MVS" or "Modbus TCP" && _vm.DeviceRuntime.IsConnected(profile))
+                if ((profile.IsAreaCamera || profile.Protocol == "Modbus TCP") && _vm.DeviceRuntime.IsConnected(profile))
                     _vm.DeviceRuntime.WatchConnection(profile);
                 _status.Text = $"{status}。如需保留修改的参数，请点击下方的“保存参数”。";
             }
-        }, protocol == "深视3D" ? "测试控制器连接" : "连接 / 启动", capture: protocol is not ("深视3D" or "海康 MVS" or "Modbus TCP"));
+        }, protocol == "深视3D" ? "测试控制器连接" : "连接 / 启动", capture: protocol is not ("深视3D" or "海康 MVS" or DeviceProfile.OptProtocol or "Modbus TCP"));
     }
 
     /// <summary>关闭设备运行时持有的协议连接。</summary>
@@ -378,12 +396,15 @@ public sealed partial class DeviceConfigWindow : Window
 
     /// <summary>在后台枚举 SDK 可见相机，停止后忽略迟到的枚举结果。</summary>
     private void OnEnumerateCameras(object sender, RoutedEventArgs e) =>
-        Start((_, token) => SearchCamerasAsync(explicitSearch: true, token), "搜索海康相机");
+        Start((_, token) => SearchCamerasAsync(explicitSearch: true, token), "搜索相机");
 
     private async Task SearchCamerasAsync(bool explicitSearch, CancellationToken token)
     {
+        var protocol = _searchProtocol;
         if (_cameraSearch == null || _cameraSearch.IsCompleted)
-            _cameraSearch = Task.Run(HikMvsService.Enumerate);
+            _cameraSearch = Task.Run<IReadOnlyList<AreaCameraInfo>>(() => protocol == DeviceProfile.OptProtocol
+                ? OptCameraSession.Enumerate()
+                : HikMvsService.Enumerate().Select(c => new AreaCameraInfo(c.Serial, c.Model, c.Address)).ToArray());
         try
         {
             var search = _cameraSearch;
@@ -391,11 +412,11 @@ public sealed partial class DeviceConfigWindow : Window
             if (_closed || token.IsCancellationRequested || search != _cameraSearch) return;
             _discoveredCameras = cameras;
             RefreshCameraChoices();
-            if (explicitSearch) _status.Text = $"海康 MVS：发现 {cameras.Count} 台相机";
+            if (explicitSearch) _status.Text = $"{protocol}：发现 {cameras.Count} 台相机";
         }
         catch (Exception error) when (!explicitSearch)
         {
-            if (!_closed && !_busy && _list.SelectedItem is DeviceProfile { Protocol: "海康 MVS" })
+            if (!_closed && !_busy && (_list.SelectedItem as DeviceProfile)?.Protocol == protocol)
                 _status.Text = $"相机搜索失败：{error.GetBaseException().Message}";
         }
     }
@@ -404,13 +425,15 @@ public sealed partial class DeviceConfigWindow : Window
 
     private void RefreshCameraChoices()
     {
-        if (_list.SelectedItem is not DeviceProfile { Protocol: "海康 MVS" } profile) return;
+        if (_list.SelectedItem is not DeviceProfile { IsAreaCamera: true } profile) return;
         var choices = _discoveredCameras;
         var selected = string.IsNullOrWhiteSpace(profile.SerialNumber) ? null :
-            choices.FirstOrDefault(camera => camera.Serial == profile.SerialNumber);
+            choices.FirstOrDefault(camera => profile.Protocol == DeviceProfile.OptProtocol
+                ? string.Equals(camera.Serial, profile.SerialNumber.Trim(), StringComparison.OrdinalIgnoreCase)
+                : camera.Serial == profile.SerialNumber);
         if (selected == null && !string.IsNullOrWhiteSpace(profile.SerialNumber))
         {
-            selected = new HikCameraInfo(profile.SerialNumber, $"已配置 · {profile.SerialNumber}", "");
+            selected = new AreaCameraInfo(profile.SerialNumber, "已配置", "");
             choices = [selected, .. choices];
         }
         _updatingCameraChoices = true;
@@ -425,13 +448,18 @@ public sealed partial class DeviceConfigWindow : Window
     /// <summary>将枚举结果的稳定序列号填入当前设备草稿。</summary>
     private void OnCameraSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (_busy || _updatingCameraChoices || _cameras.SelectedItem is not HikCameraInfo camera ||
-            _list.SelectedItem is not DeviceProfile { Protocol: "海康 MVS" } profile)
+        if (_busy || _updatingCameraChoices || _cameras.SelectedItem is not AreaCameraInfo camera ||
+            _list.SelectedItem is not DeviceProfile { IsAreaCamera: true } profile)
             return;
 
-        profile.SerialNumber = camera.Serial;
+        profile.SerialNumber = camera.Serial ?? "";
+        if (camera.Index >= 0 && string.IsNullOrWhiteSpace(camera.Serial))
+        {
+            profile.CameraIndex = camera.Index;
+            _areaCameraIndex.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+        }
         _cameraSerial.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
-        _status.Text = $"{camera.Model} / {camera.Serial} / {camera.Address}";
+        _status.Text = camera.DisplayName;
     }
 
     /// <summary>使用当前 SDK 路径搜索深视控制器；地址未填写时也允许发现设备。</summary>
@@ -620,7 +648,7 @@ public sealed partial class DeviceConfigWindow : Window
                 profile.Validate();
             cancellation = _cancel = new CancellationTokenSource();
             SetBusy(true);
-            _status.Text = capture && profile.Protocol == "海康 MVS" && profile.TriggerMode == "硬触发"
+            _status.Text = capture && profile.IsAreaCamera && profile.TriggerMode == "硬触发"
                 ? $"等待硬触发（{profile.TriggerSource} / {profile.TriggerActivation} / {profile.TriggerSelector}）；点击停止结束等待"
                 : capture && profile.Protocol == "深视3D" && profile.TriggerMode == "硬触发"
                 ? "等待深视控制器批次触发（外部 I/O）及扫描完成，点击停止结束等待"

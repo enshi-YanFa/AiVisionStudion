@@ -102,6 +102,7 @@ public partial class MainViewModel : INotifyPropertyChanged
     public MainViewModel(string settingsDirectory = null)
     {
         DeviceRuntime.HeartbeatChanged += OnHeartbeatChanged;
+        DeviceRuntime.OptCleanupWarning += message => Log(message, true);
         _recentFile = Path.Combine(settingsDirectory ?? Path.Combine(AppContext.BaseDirectory, "UserData"), "recent-projects.json");
         if (DriverCatalog.Count == 0)
             DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
@@ -1256,7 +1257,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                 var node = GetChild(values, spec.Name);
                 if (acquire && spec.Field == "basic")
                 {
-                    if (camera?.Protocol != "海康 MVS")
+                    if (camera?.IsAreaCamera != true)
                         continue;
                     node ??= new YamlScalarNode(spec.Name switch
                     {

@@ -229,7 +229,7 @@
                 <TextBox Style="{StaticResource FieldInput}" Text="{Binding CameraIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
               </DockPanel>
             </GroupBox>
-            <GroupBox x:Name="HikSection" Header="海康 MVS 相机" Style="{StaticResource DeviceSection}">
+            <GroupBox x:Name="AreaCameraSection" Header="{Binding Protocol}" Style="{StaticResource DeviceSection}">
               <StackPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="相机序列号" Style="{StaticResource FieldLabel}" />
@@ -237,7 +237,7 @@
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="备用相机索引" Style="{StaticResource FieldLabel}" />
-                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding CameraIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  <TextBox x:Name="_areaCameraIndex" Style="{StaticResource FieldInput}" Text="{Binding CameraIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="触发模式" Style="{StaticResource FieldLabel}" />
@@ -260,8 +260,20 @@
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding ExposureUs, Mode=TwoWay, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
                 </DockPanel>
                 <TextBlock Text="面阵相机硬触发持续等待外部信号，可随时点击“停止”。输入源、边沿、FrameStart 或 FrameBurstStart 应与接线及相机节点一致。" TextWrapping="Wrap" Margin="0,4,0,8" Opacity="0.8" />
-                <ComboBox x:Name="_cameras" x:FieldModifier="private" Style="{StaticResource FieldChoice}" DisplayMemberPath="Model" SelectionChanged="OnCameraSelected" />
-                <Button Content="搜索海康相机" HorizontalAlignment="Right" Margin="0,4" Click="OnEnumerateCameras" />
+                <ComboBox x:Name="_cameras" x:FieldModifier="private" Style="{StaticResource FieldChoice}" DisplayMemberPath="DisplayName" SelectionChanged="OnCameraSelected" />
+                <Button x:Name="_searchCameras" Content="搜索相机" HorizontalAlignment="Right" Margin="0,4" Click="OnEnumerateCameras" />
+                <StackPanel x:Name="OptNetworkSection" Visibility="Collapsed">
+                  <TextBlock Text="GigE 传输设置" FontWeight="SemiBold" Margin="0,8,0,4" />
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="数据包长度 (B)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding OptPacketSize, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="包间隔 (ticks)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding OptPacketDelay, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <TextBlock TextWrapping="Wrap" Opacity="0.85" Text="包长 0 时仅下调超过本机网卡 MTU 的值。两项均可填 -1 保持相机原值。多机共用网卡时可增大包间隔，单位为相机时钟周期。USB3 忽略这两项。更改后重新连接生效。" />
+                </StackPanel>
               </StackPanel>
             </GroupBox>
             <GroupBox x:Name="CaptureSignalSection" Header="连续运行 · TCP 拍照触发" Style="{StaticResource DeviceSection}">

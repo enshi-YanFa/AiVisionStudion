@@ -472,8 +472,8 @@ public partial class MainViewModel
         IEnumerable<ParamItem> items = parallelItem == null ? Params : [parallelItem];
         var values = new YamlMappingNode(items.Select(p => new KeyValuePair<YamlNode, YamlNode>(new YamlScalarNode(p.Name), ReadItem(p))));
         var defaults = DriverCatalog.Get(SelectedOperation.Driver)?.ParameterBind is { } template ? JsonToYaml(template) : null;
-        var hikSensors = SelectedOperation.Driver == "Capture"
-            ? ReadDevices().Where(d => d.Protocol == "海康 MVS").SelectMany(d => new[] { d.Name, d.Id }).ToHashSet()
+        var areaSensors = SelectedOperation.Driver == "Capture"
+            ? ReadDevices().Where(d => d.IsAreaCamera).SelectMany(d => new[] { d.Name, d.Id }).ToHashSet()
             : null;
         var nodes = parallelItem == null ? AllParameterNodes :
             Walk(ParameterGroups.SelectMany(g => g.Items).Where(n => n.Name == parallelItem.Name));
@@ -491,8 +491,8 @@ public partial class MainViewModel
                 node.Error = node.Path.Length == 1 ? Params.FirstOrDefault(p => p.Name == node.Name)?.Error ?? "" : "";
             }
             node.IsVisible = (node.Parent?.IsVisible ?? true) && MatchDependencies(values, node.Specification?.Depends, node);
-            if (hikSensors != null && node.Path is [var channelName, "Exposure" or "Gain"])
-                node.IsVisible &= hikSensors.Contains(AtPath(values, [channelName, "Sensor"])?.ToString());
+            if (areaSensors != null && node.Path is [var channelName, "Exposure" or "Gain"])
+                node.IsVisible &= areaSensors.Contains(AtPath(values, [channelName, "Sensor"])?.ToString());
             var bindPath = BindingPath(node);
             var binding = AtPath(GetChild(SelectedOperation.ParametersRaw as YamlMappingNode, "bind"), bindPath) as YamlMappingNode;
             var declared = AtPath(defaults, bindPath) as YamlMappingNode;

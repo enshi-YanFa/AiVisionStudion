@@ -941,6 +941,12 @@ public partial class MainWindow : Window
         {
             try
             {
+                var opt = _vm.DeviceRuntime.OptSummary();
+                OptStatusText.Text = opt.Summary;
+                OptStatusText.Visibility = opt.Summary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                OptStatusText.ToolTip = opt.Details;
+                OptStatusText.SetResourceReference(TextBlock.ForegroundProperty,
+                    opt.Summary.Contains("离线") || opt.Summary.Contains("失败") || opt.Summary.Contains("异常") ? "Warn" : "TextDim");
                 using var p = System.Diagnostics.Process.GetCurrentProcess();
                 var now = DateTime.Now;
                 var cpuNow = p.TotalProcessorTime;

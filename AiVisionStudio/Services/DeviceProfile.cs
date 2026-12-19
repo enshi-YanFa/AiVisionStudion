@@ -10,8 +10,11 @@ namespace AiVisionStudio.Services;
 /// <summary>可序列化的设备配置。运行前复制快照，避免编辑表单影响正在执行的采集。</summary>
 public sealed class DeviceProfile : INotifyPropertyChanged
 {
+    public const string OptProtocol = "奥普特 OPT";
+    internal bool IsAreaCamera => Protocol is "海康 MVS" or OptProtocol;
+    internal bool CanAcquire => IsAreaCamera || Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "深视3D" or "SDK 适配器";
     public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信"];
-    public static readonly string[] Protocols = ["海康 MVS", "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", .. PlcSdkBridge.ProtocolTypes.Keys];
+    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", .. PlcSdkBridge.ProtocolTypes.Keys];
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     private string _name = "设备1", _category = "相机", _protocol = "图像文件";
     public string Name
@@ -57,6 +60,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         get; set;
     }
     public string SerialNumber { get; set; } = "";
+    public int OptPacketSize { get; set; }
+    public long OptPacketDelay { get; set; } = -1;
     private string _triggerMode = "连续";
     public string TriggerMode
     {
@@ -284,14 +289,18 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     {
         if (Protocol is "图像文件" or "点云 PCD" && string.IsNullOrWhiteSpace(File))
             throw new ArgumentException("请选择采集文件");
-        if (Protocol is "USB / DirectShow" or "海康 MVS" && CameraIndex < 0)
+        if ((Protocol == "USB / DirectShow" || IsAreaCamera) && CameraIndex < 0)
             throw new ArgumentException("相机索引不能为负");
         if (!double.IsFinite(ExposureUs) || ExposureUs < 0)
             throw new ArgumentException("曝光时间须为非负有限值，0 表示保持相机当前值");
-        if (Protocol != "海康 MVS")
+        if (!IsAreaCamera)
             return;
+        if (Protocol == OptProtocol && (OptPacketSize is < -1 or > 65535 || OptPacketDelay < -1))
+            throw new ArgumentException("奥普特 GigE 包长须在 -1 到 65535 之间，包间隔不得小于 -1。");
+        if (Gain is double gain && !double.IsFinite(gain))
+            throw new ArgumentException("相机增益须为有限值");
         if (TriggerMode is not ("连续" or "软触发" or "硬触发"))
-            throw new ArgumentException("海康触发模式须为连续、软触发或硬触发");
+            throw new ArgumentException("相机触发模式须为连续、软触发或硬触发");
         if (string.IsNullOrWhiteSpace(TriggerSelector))
             throw new ArgumentException("请选择触发选择器（面阵通常使用 FrameStart 或 FrameBurstStart）");
         if (TriggerMode == "硬触发" && (string.IsNullOrWhiteSpace(TriggerSource) || string.IsNullOrWhiteSpace(TriggerActivation)))

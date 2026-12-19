@@ -17,7 +17,7 @@ public partial class MainViewModel
     }
 
     private static bool CanPreconnect(DeviceProfile d) => d.Enabled && d.Protocol is
-        "海康 MVS" or "深视3D" or "Modbus TCP" or "TCP 客户端" or "TCP 服务器" or
+        "海康 MVS" or DeviceProfile.OptProtocol or "深视3D" or "Modbus TCP" or "TCP 客户端" or "TCP 服务器" or
         "Modbus TCP 服务器" or "Modbus RTU 从站";
 
     internal Task ConnectStartupDevicesAsync() => !CanEdit || UseNativeKernel ? Task.CompletedTask :
@@ -161,8 +161,8 @@ public sealed partial class DeviceRuntime
         if (IsConnected(device)) { WatchConnection(device); return; }
         switch (device.Protocol)
         {
-            case "海康 MVS":
-                if (!await ConnectHikCameraAsync(device, token)) throw new IOException("相机连接已停止");
+            case "海康 MVS" or DeviceProfile.OptProtocol:
+                if (!await ConnectAreaCameraAsync(device, token)) throw new IOException("相机连接已停止");
                 break;
             case "深视3D":
                 await Sszn3DService.ConnectStandbyAsync(this, device, directory, token);
