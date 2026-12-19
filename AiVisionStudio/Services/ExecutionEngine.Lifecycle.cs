@@ -76,7 +76,12 @@ public partial class ExecutionEngine
         finally
         {
             if (!IsPaused) Context.Shot = null;
-            lock(_lifecycleGate)_executing=false;
+            lock (_lifecycleGate)
+            {
+                _executing = false;
+                if (_parallelDepth == 0 && (_stopRequested || token.IsCancellationRequested || Context.CancellationToken.IsCancellationRequested))
+                    _workerScope?.Clear();
+            }
         }
     }
 

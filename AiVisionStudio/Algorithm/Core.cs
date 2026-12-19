@@ -425,6 +425,7 @@ public class OpContext
     private readonly object _resourceGate=new();
     private readonly Dictionary<string,IDisposable> _resources=new(StringComparer.Ordinal);
     private OpContext _modelResourceOwner;
+    internal OpContext ParallelRoot => _modelResourceOwner;
     private string _modelResourceScope;
 
     internal void UseParallelModelScope(OpContext parent, string callId, int targetIndex)
@@ -433,9 +434,11 @@ public class OpContext
         _modelResourceScope = $"{parent._modelResourceScope}{callId}/Target{targetIndex}/";
     }
 
-    // A branch context is discarded each frame. Only reusable model resources live with
-    // the owning engine, and each concurrent target has its own model and preprocessing state.
+    // Keep reusable resources with the root engine, isolated by the full parallel call path.
     internal T GetOrCreateModelResource<T>(string key, Func<T> factory) where T : class, IDisposable
+        => GetOrCreateScopedResource(key, factory);
+
+    internal T GetOrCreateScopedResource<T>(string key, Func<T> factory) where T : class, IDisposable
         => _modelResourceOwner == null ? GetOrCreateResource(key, factory)
             : _modelResourceOwner.GetOrCreateResource("parallel-model/" + _modelResourceScope + key, factory);
 

@@ -3,9 +3,10 @@ using System.IO;
 namespace AiVisionStudio.Algorithm.Impl;
 
 /// <summary>Select the active file parameter; inactive values are retained by original projects.</summary>
-internal static class InputFileSelector
+internal static partial class InputFileSelector
 {
-    internal readonly record struct Selection(string Path,string CursorKey,int Index=0,int Count=1,bool Wrapped=false)
+    internal readonly record struct Selection(string Path,string CursorKey,int Index=0,int Count=1,bool Wrapped=false,
+        ImageSequence Sequence=null)
     {
         public void Commit(OpContext context)
         {if(CursorKey!=null)context.InputFiles[CursorKey]=Path;}
@@ -33,6 +34,13 @@ internal static class InputFileSelector
         var key = (string.IsNullOrEmpty(context.OperationUuid) ? driver + "/IM" + parameters.Int("IM Out") : context.OperationUuid)
             + "|" + Path.GetFullPath(folder);
         context.InputFiles.TryGetValue(key, out var previous);
+        if (driver == "LoadImage")
+        {
+            var sequence = context.GetOrCreateScopedResource("image-sequence/" +
+                (string.IsNullOrEmpty(context.OperationUuid) ? "IM" + parameters.Int("IM Out") : context.OperationUuid),
+                () => new ImageSequence());
+            return sequence.Select(folder, parameters.Str("File Filter"), extensions, key, previous, context.CancellationToken);
+        }
         var previousName = Path.GetFileName(previous);
         var patterns = parameters.Str("File Filter").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var supported = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();

@@ -177,6 +177,7 @@ public partial class MainViewModel
                 {
                     await OnUiAsync(() =>
                     {
+                        _engine.ReleaseIdleWorkers();
                         _cycleCancellation = null;
                         OnPropertyChanged(nameof(IsCycling));
                         OnPropertyChanged(nameof(CanEdit));

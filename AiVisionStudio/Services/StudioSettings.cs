@@ -14,6 +14,7 @@ public sealed class StudioSettings
     public bool RunOnStartup {get;set;}
     public int StartupDelayMs {get;set;}=1000;
     public bool FastMode {get;set;}
+    public bool KeepTensorRtWarm {get;set;} = true;
     public int DecimalPlaces {get;set;}=3;
     public static string SettingsPath=>Path.Combine(AppContext.BaseDirectory,"UserData","studio-settings.json");
     public static StudioSettings Current {get;private set;}=new();

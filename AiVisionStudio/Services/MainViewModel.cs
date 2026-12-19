@@ -106,17 +106,19 @@ public partial class MainViewModel : INotifyPropertyChanged
         _recentFile = Path.Combine(settingsDirectory ?? Path.Combine(AppContext.BaseDirectory, "UserData"), "recent-projects.json");
         if (DriverCatalog.Count == 0)
             DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
-        _engine.OperationCompleted += operation =>
+        _engine.LocalOperationCompleted += operation =>
         {
             // An externally triggered cycle publishes the complete frame in FinishRun.
             if (_engine.Context.Shot != null ||
                 (IsCycling && DeviceRuntime.ShotReceivedAt != 0 && !CaptureDiagnostics)) return;
             IEnumerable<int> slots;
-            if (operation.Driver is "LoadImage" or "LoadPointCloud")
+            // File images are shown with their final overlays in FinishRun. Never
+            // queue a UI callback holding an image the next operator can dispose.
+            if (operation.Driver == "LoadPointCloud")
             {
                 var parameters = ParamBag.FromYaml(operation.ParametersRaw as YamlNode, null, _engine.Context);
                 int source = parameters.Int("IM Out");
-                int result = operation.Driver == "LoadPointCloud" ? parameters.Int("Clear Result IM", -1) : -1;
+                int result = parameters.Int("Clear Result IM", -1);
                 slots = result >= 0 && result != source ? [source, result] : [source];
             }
             else if (operation.State == OpState.Ok && operation.Driver is ("ES Device Acquire" or "Capture")

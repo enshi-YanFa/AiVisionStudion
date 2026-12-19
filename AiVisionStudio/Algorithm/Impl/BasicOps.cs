@@ -55,7 +55,8 @@ public class LoadImageOp : IOperator
         // TIFF depth values before any downstream measurement can read them.
         Mat mat;
 
-        try { mat = Cv2.ImRead(path, ImreadModes.Unchanged); }
+        try { mat = input.Sequence?.Take(path, ctx.CancellationToken) ?? Cv2.ImRead(path, ImreadModes.Unchanged); }
+        catch (OperationCanceledException) { throw; }
         catch { if(p.Bool("Skip Failed File",true))input.Commit(ctx);throw; }
         if (mat.Empty())
         {
@@ -64,6 +65,7 @@ public class LoadImageOp : IOperator
             if(p.Bool("Skip Failed File",true))input.Commit(ctx);
             return false;
         }
+        input.Sequence?.PrefetchNext(input.Index);
         var slot = p.Int("IM Out", 0);
         ctx.SetImage(slot, mat);
         ctx.Clouds.Remove(slot);ctx.Profiles.Remove(slot);

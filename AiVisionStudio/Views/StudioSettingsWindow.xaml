@@ -44,6 +44,8 @@
                          Text="{Binding StartupDelayMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"/>
                 <CheckBox Content="极速模式（暂停主窗口图像刷新）" Style="{StaticResource SettingCheck}"
                           IsChecked="{Binding FastMode, Mode=TwoWay}"/>
+                <CheckBox Content="并行检测后保持 TensorRT 预热 5 秒（增加功耗）" Style="{StaticResource SettingCheck}"
+                          IsChecked="{Binding KeepTensorRtWarm, Mode=TwoWay}"/>
                 <TextBlock Text="结果表格小数位数（3–6，不改变计算精度）" Style="{StaticResource FieldLabel}"/>
                 <TextBox x:Name="DecimalPlacesBox" MinHeight="30"
                          Text="{Binding DecimalPlaces, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"/>

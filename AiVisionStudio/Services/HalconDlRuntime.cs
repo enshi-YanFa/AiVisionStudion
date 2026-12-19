@@ -197,6 +197,38 @@ public sealed class HalconDlRuntime : IDisposable
         return value;
     }
 
+    // Only use an already loaded model. Never reload files or retain production images.
+    internal void WarmIdleDevice()
+    {
+        if (!Monitor.TryEnter(_gate)) return;
+        try
+        {
+            if (_disposed || _model == null || !_key.DeviceKey.StartsWith("tensorrt", StringComparison.OrdinalIgnoreCase)) return;
+            using var width = ModelParam(_model, "image_width");
+            using var height = ModelParam(_model, "image_height");
+            using var channels = ModelParam(_model, "image_num_channels");
+            if (channels.I is not (1 or 3)) return;
+            HOperatorSet.GenImageConst(out var gray, "real", width, height);
+            using (gray)
+            {
+                HOperatorSet.CreateDict(out var sample);
+                using (sample)
+                using (var empty = new HTuple())
+                {
+                    if (channels.I == 3)
+                    {
+                        HOperatorSet.Compose3(gray, gray, gray, out var rgb);
+                        using (rgb) HOperatorSet.SetDictObject(rgb, sample, "image");
+                    }
+                    else HOperatorSet.SetDictObject(gray, sample, "image");
+                    HOperatorSet.ApplyDlModel(_model, sample, empty, out var result);
+                    result.Dispose();
+                }
+            }
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
     private void ReleaseModel()
     {
         _key = null;
@@ -218,3 +250,78 @@ public sealed class HalconDlRuntime : IDisposable
     public void Dispose() { }
 #endif
 }
+
+#if HALCON_DL
+// All parallel targets in a project share a single one-shot timer. Continuous
+// work postpones it, and warmup itself never extends the idle window.
+internal sealed class TensorRtIdleWarmup : IDisposable
+{
+    private const int IdleDelayMs = 80;
+    private const int PulseIntervalMs = 16;
+    private const int WindowMs = 5000;
+    private readonly object gate = new();
+    private readonly Timer timer;
+    private HalconDlRuntime runtime;
+    private long lastFrame;
+    private int active;
+    private bool warming;
+    private bool disposed;
+
+    public TensorRtIdleWarmup() => timer = new Timer(Tick);
+
+    public void BeginInference()
+    {
+        lock (gate)
+        {
+            if (++active == 1 && !disposed) timer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    public void EndInference(HalconDlRuntime loaded)
+    {
+        lock (gate)
+        {
+            if (--active != 0 || disposed || loaded == null) return;
+            runtime = loaded;
+            lastFrame = Environment.TickCount64;
+            timer.Change(IdleDelayMs, Timeout.Infinite);
+        }
+    }
+
+    private void Tick(object state)
+    {
+        HalconDlRuntime target;
+        lock (gate)
+        {
+            long idle = Environment.TickCount64 - lastFrame;
+            if (disposed || active != 0 || warming || idle >= WindowMs || !StudioSettings.Current.KeepTensorRtWarm) return;
+            if (idle < IdleDelayMs) { timer.Change(IdleDelayMs - (int)idle, Timeout.Infinite); return; }
+            warming = true;
+            target = runtime;
+        }
+        bool succeeded = false;
+        try { target.WarmIdleDevice(); succeeded = true; }
+        catch (Exception error)
+        {
+            System.Diagnostics.Trace.TraceWarning("TensorRT 空闲预热失败：" + error.Message);
+        }
+        finally
+        {
+            lock (gate)
+            {
+                warming = false;
+                if (succeeded && !disposed && active == 0) timer.Change(PulseIntervalMs, Timeout.Infinite);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            disposed = true;
+            timer.Dispose();
+        }
+    }
+}
+#endif
