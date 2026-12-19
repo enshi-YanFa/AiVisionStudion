@@ -46,6 +46,7 @@ internal static partial class StudioIcons
         ["@缺陷分割"] = new("segment", Pink),
         ["@Multi Shot"] = new("burst", Orange),
         ["@ES Devices"] = new("plug", Mint),
+        ["@Inspection Checks"] = new("checklist", Mint),
 
         ["#new"] = new("new", Aqua),
         ["#open"] = new("folder", Gold),
@@ -528,6 +529,8 @@ internal static partial class StudioIcons
         ["ES Device Acquire"] = new("camera", Sky, "down"),
         ["ES Sszn Parameter"] = new("laser", Sky, "edit"),
         ["ES Multi Shot Trigger"] = new("burst", Sky),
+        ["ES Frame Check"] = new("camera", Mint, "target"),
+        ["ES Presence Check"] = new("target", Mint, "check"),
         ["ES Shot Policy"] = new("sliders", Sky, "multi"),
         ["ES Shot Check"] = new("checklist", Sky, "search"),
         ["ES Shot Summary"] = new("bars", Sky, "check"),

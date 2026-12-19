@@ -29,7 +29,7 @@
                             </MultiBinding>
                         </Image.Source>
                     </Image>
-                    <TextBlock Text="{Binding ToolTitle}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ToolTitle}" ToolTip="{Binding ToolTitle}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Button x:Name="ControllerParametersButton" Content="相机参数…" Visibility="Collapsed"
@@ -121,12 +121,12 @@
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <Border Padding="10,2" BorderBrush="{StaticResource Text}" BorderThickness="1" CornerRadius="3" ToolTip="{Binding SelectedResult}">
-                                <TextBlock Text="result" VerticalAlignment="Center" FontSize="12" />
+                                <TextBlock Text="结果" VerticalAlignment="Center" FontSize="12" />
                             </Border>
                             <TextBlock Grid.Column="1" x:Name="TestStatus" Text="" Margin="10,0,8,0" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="TestButton" Content="测试" Click="OnTest" Style="{StaticResource ToolActionButton}" />
-                                <Button Content="保存" Click="OnSave" Style="{StaticResource ToolActionButton}" IsEnabled="{Binding CanEdit}" Margin="6,0,0,0" />
+                                <Button x:Name="TestButton" Content="测试" Click="OnTest" Style="{StaticResource ToolActionButton}" ToolTipService.ShowOnDisabled="True" />
+                                <Button Content="应用" ToolTip="应用参数后，在主窗口保存工程以写入文件" Click="OnSave" Style="{StaticResource ToolActionButton}" IsEnabled="{Binding CanEdit}" Margin="6,0,0,0" />
                                 <Button Content="关闭" Click="OnClose" Style="{StaticResource ToolActionButton}" Margin="6,0,0,0" />
                             </StackPanel>
                         </Grid>

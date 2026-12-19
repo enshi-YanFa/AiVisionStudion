@@ -37,6 +37,12 @@ public partial class ParamsWindow : Window
         _vm = vm;
         _openController = openController;
         DataContext = vm;
+        if (vm.IsMultiShotProject)
+        {
+            TestButton.IsEnabled = false;
+            TestButton.ToolTip = TestStatus.ToolTip = MainViewModel.MultiShotTestNotice;
+            TestStatus.Text = "联机测试已禁用";
+        }
         _vm.ImageChanged += OnImageChanged;
         _vm.PropertyChanged += OnViewModelChanged;
         _vm.ParameterGroups.CollectionChanged += OnParameterGroupsChanged;
@@ -76,7 +82,9 @@ public partial class ParamsWindow : Window
         if(!_vm.CanEdit||sender is not Button{DataContext:ParameterGroup group} button)return;
         var enabled=bool.TryParse(button.Tag?.ToString(),out var value)&&value;
         foreach(var node in group.Items.Concat(group.AdvancedItems).Where(n=>n.IsBoolean&&n.CanEditValue))node.BoolValue=enabled;
-        _showOverlays=true;TestStatus.Text=enabled?"结果显示选项已开启，点击测试刷新。":"结果显示选项已关闭，点击测试刷新。";
+        _showOverlays = true;
+        TestStatus.Text = enabled ? "结果显示选项已开启" : "结果显示选项已关闭";
+        if (!_vm.IsMultiShotProject) TestStatus.Text += "，点击测试刷新。";
     }
 
     private string _layoutKind;
@@ -220,12 +228,19 @@ public partial class ParamsWindow : Window
             return;
         }
         // Native tool Save accepts parameters into the current project; project Save writes the file.
-        TestStatus.Text = "参数已保存";
-        TestStatus.ToolTip = "已保存到当前工程。使用主窗口的保存按钮写入工程文件。";
+        TestStatus.Text = _vm.IsDirty ? "已应用，工程待保存" : "参数已应用";
+        TestStatus.ToolTip = "参数已应用到内存。使用主窗口的保存按钮写入工程文件。";
     }
 
     private async void OnTest(object sender, RoutedEventArgs e)
     {
+        // Ctrl+Enter also invokes this method, independently of the button's enabled state.
+        if (_vm.IsMultiShotProject)
+        {
+            TestStatus.Text = "请用离线工程调试";
+            TestStatus.ToolTip = MainViewModel.MultiShotTestNotice;
+            return;
+        }
         if (_vm.IsRunning)
         {
             if (_vm.StopCommand.CanExecute(null)) _vm.StopCommand.Execute(null);

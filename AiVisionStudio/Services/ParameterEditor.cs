@@ -17,7 +17,23 @@ public partial class MainViewModel
     private readonly Dictionary<(string Operation, string Path), (string Value, string Error)> _nodeDrafts = new();
     internal static bool IsDeepLearningInspection(string driver) => driver is "ONNX Segmentation" or "HALCON DL Inference";
 
-    public string ToolTitle => SelectedOperation == null ? "工具参数" : DriverCatalog.Translate(SelectedOperation.Driver);
+    public string ToolTitle
+    {
+        get
+        {
+            if (SelectedOperation is not { } op) return "工具参数";
+            var label = DriverCatalog.Translate(op.Driver);
+            var name = string.IsNullOrWhiteSpace(op.Name) || op.Name == label || op.Name == op.Driver
+                ? label : $"{op.Name}  ·  {label}";
+            return $"第 {op.Index + 1} 步  ·  {name}";
+        }
+    }
+
+    // TestThrough starts at step one. Even an intermediate test can release the camera
+    // handshake before the final summary. Block this path, including direct VM callers.
+    internal bool IsMultiShotProject => Operations.Any(op => op.Driver == MultiShotSession.Trigger) ||
+        Programs.Any(p => p.Operations.Any(op => op.Driver == MultiShotSession.Trigger));
+    internal const string MultiShotTestNotice = "多拍联机流程已禁用参数测试，避免触发采集和 PLC 应答。请使用离线工程调试。";
     /// <summary>Switch between the legacy editors and the parameter layout of the selected operation mode.</summary>
     public string ToolWindowKind => SelectedOperation?.Driver switch
     {
@@ -887,6 +903,12 @@ public partial class MainViewModel
     /// <summary>运行到选中算子并刷新预览，复用主运行入口的取消、日志和生命周期约束。</summary>
     public async Task TestSelectedAsync()
     {
+        if (IsMultiShotProject)
+        {
+            Status = MultiShotTestNotice;
+            Log(Status, true);
+            return;
+        }
         if (!CanEdit || SelectedOperation == null || !ApplyParameters())
             return;
         var target = SelectedOperation;

@@ -374,7 +374,8 @@ public class ShapeMatchOp : IOperator
         var requestedModel=p.Str("Model File");
         if(string.IsNullOrWhiteSpace(requestedModel))throw new ArgumentException("请先用模板创建工具绘制区域并保存，再选择模板文件或绑定其 Model File 输出");
         var modelPath = ctx.ResolvePath(requestedModel);
-        if (string.IsNullOrEmpty(modelPath) || !File.Exists(modelPath))
+        var plan = ctx.Replay?.Plan ?? ctx.Inspection?.Multi?.Plan;
+        if (plan == null && (string.IsNullOrEmpty(modelPath) || !File.Exists(modelPath)))
         {
             // 原工程里可能存的是作者机器的绝对路径，回退到当前工程目录同名文件
             var name = string.IsNullOrEmpty(modelPath) ? null : Path.GetFileName(modelPath);
@@ -388,8 +389,8 @@ public class ShapeMatchOp : IOperator
         }
 
         using var gray = Img.ToGray8(src);
-        var modelBytes = File.ReadAllBytes(modelPath);
-        using var model = DecodeTemplate(ctx, modelPath, modelBytes);
+        using var model = plan == null ? DecodeTemplate(ctx, modelPath, File.ReadAllBytes(modelPath))
+            : CheckedModel(ctx, plan.Model(modelPath));
         if (model.Empty()) { ctx.Log("形状匹配：模板解码失败", true); return false; }
         Cv2.MeanStdDev(model,out _,out var modelDeviation);
         if(modelDeviation.Val0<1e-6)throw new ArgumentException("模板没有灰度变化，无法进行相关匹配，请重新选择包含目标特征的区域");
@@ -419,7 +420,7 @@ public class ShapeMatchOp : IOperator
         ctx.Vars.Set("ShapeMatch.OffsetY", offY);
         var ok = maxVal >= minScore;
         var matched=new List<object>();
-        using var scores=result.Clone();
+        var scores=result;
         var scoreWidth=scores.Width;var scoreHeight=scores.Height;var modelWidth=model.Width;var modelHeight=model.Height;
         if(p.Bool("Use Region"))
         {
@@ -427,7 +428,13 @@ public class ShapeMatchOp : IOperator
             if(Cv2.CountNonZero(mask)==0)throw new ArgumentException("模板搜索区域没有有效像素，请重新绘制区域");
             for(var y=0;y<scoreHeight;y++){ctx.CancellationToken.ThrowIfCancellationRequested();for(var x=0;x<scoreWidth;x++)if(mask.At<byte>(y+modelHeight/2,x+modelWidth/2)==0)scores.Set<float>(y,x,-2);}
         }
-        using var modelEdges=new Mat();Cv2.Canny(model,modelEdges,50,150);Cv2.FindContours(modelEdges,out var contours,out _,RetrievalModes.List,ContourApproximationModes.ApproxSimple);
+        Point[][] contours = [];
+        if (p.Bool("Display Contours"))
+        {
+            using var modelEdges = new Mat();
+            Cv2.Canny(model, modelEdges, 50, 150);
+            Cv2.FindContours(modelEdges, out contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
+        }
         var maximum=p.Int("Num Matches",1);if(maximum<=0)maximum=1000;
         for(var index=0;index<Math.Min(1000,maximum);index++)
         {
@@ -439,6 +446,7 @@ public class ShapeMatchOp : IOperator
             if(p.Bool("Display Rect Region"))DetectionOverlay2D.Add(ctx,p,Driver,"rect2d",DetectionOverlay2D.Rect(new RotatedRect(new((float)center.X,(float)center.Y),new(model.Width,model.Height),0)),"Display Rect Region Attribute");
             if(p.Bool("Display Contours"))foreach(var contour in contours.Where(c=>c.Length>1))DetectionOverlay2D.Add(ctx,p,Driver,"trace2d",new(){{"Points",contour.Select(q=>(object)DetectionOverlay2D.XY(q.X+location.X,q.Y+location.Y)).ToArray()}},"Display Contours Attribute");
             if(index==0){cx=center.X;cy=center.Y;maxVal=score;}
+            if (index + 1 >= maximum) break;
             var overlap=Math.Clamp(p.Dbl("Max Overlap",.5),0,.99);
             for(var y=Math.Max(0,location.Y-modelHeight+1);y<Math.Min(scoreHeight,location.Y+modelHeight);y++)
                 for(var x=Math.Max(0,location.X-modelWidth+1);x<Math.Min(scoreWidth,location.X+modelWidth);x++)
@@ -466,6 +474,14 @@ public class ShapeMatchOp : IOperator
         DetectionOverlay2D.ReferencePoints(ctx,p,Driver);
         ctx.Log($"形状匹配：分数 {maxVal:0.000}，中心 ({cx:0.0},{cy:0.0})，偏移 ({offX:0.00},{offY:0.00})", !ok);
         return ok || ctx.NoDetection();
+    }
+
+    // Approved content stays fixed through the part. Only make a temporary Mat header per point.
+    private static Mat CheckedModel(OpContext ctx, (string Hash, byte[] Data) model)
+    {
+        var cached = ctx.GetOrCreateResource("approved-ncc/" + model.Hash,
+            () => Cv2.ImDecode(model.Data, ImreadModes.Grayscale));
+        return new Mat(cached, new Rect(0, 0, cached.Width, cached.Height));
     }
 
     /// <summary>

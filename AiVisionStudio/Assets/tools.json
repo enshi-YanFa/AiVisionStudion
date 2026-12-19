@@ -2275,6 +2275,14 @@
     ]
   },
   {
+    "label": "Inspection Checks",
+    "cn": "检测校验",
+    "children": [
+      { "driver": "ES Frame Check", "cn": "拍位图像校验与复核", "children": [] },
+      { "driver": "ES Presence Check", "cn": "有无综合判定", "children": [] }
+    ]
+  },
+  {
     "label": "ES Devices",
     "cn": "设备",
     "children": [

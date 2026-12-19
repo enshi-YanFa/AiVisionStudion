@@ -59,8 +59,20 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Label}" FontSize="12" Foreground="#CCDFE7"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="1" FontSize="13" FontWeight="SemiBold" Foreground="White"
-                                       TextTrimming="CharacterEllipsis"><Run Text="{Binding Value, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Unit, Mode=OneWay}" /></TextBlock>
+                            <TextBlock Grid.Column="1" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="White"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Value}" Value="OK"><Setter Property="Foreground" Value="{StaticResource Ok}"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding Value}" Value="NG"><Setter Property="Foreground" Value="{StaticResource Fail}"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding Value}" Value="异常"><Setter Property="Foreground" Value="{StaticResource Warn}"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding Value}" Value="未完成"><Setter Property="Foreground" Value="{StaticResource Warn}"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                                <Run Text="{Binding Value, Mode=OneWay}"/><Run Text=" "/><Run Text="{Binding Unit, Mode=OneWay}"/>
+                            </TextBlock>
                         </Grid>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

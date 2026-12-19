@@ -293,7 +293,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (!_engine.IsPaused)
         {
             if (StudioRunDisplaySuspended) _studioRunPanelsPending = true;
-            else if (_hikPreviewSource == null) RefreshPageResults(clear: true);
+            // An idle PLC poll must not blank the last accepted inspection.
+            else if (_hikPreviewSource == null && Operations.FirstOrDefault()?.Driver != MultiShotSession.Trigger)
+                RefreshPageResults(clear: true);
             _engine.Context.DrawTexts.Clear();
             _engine.Context.Texts.Clear();
             _engine.Context.Boxes.Clear();
@@ -309,6 +311,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (_hikPreviewSource != null) RecordHikPreviewFrame();
         _studioRunPanelsPending = true;
         RefreshDeferredStudioRunPanels();
+        if (StudioRunDisplaySuspended && (Operations.FirstOrDefault()?.Driver == MultiShotSession.Trigger ||
+            SelectedProgram?.PageResultFields.Any(f => f.Output == "Part Result") == true))
+            RefreshPageResults();
         Status = UseNativeKernel
             ? IsExecutionPaused ? $"原版内核已暂停：第 {_nativeResult.ProgramCounter} 步" : $"原版内核运行结束：OK {Programs.SelectMany(p => p.Operations).Count(o => o.State == OpState.Ok)} / NG {ExecutionFailureCount}"
             : _engine.IsPaused ? $"已暂停：{_engine.NextOperation?.Name}" : $"运行结束：OK {_engine.LastOkCount} / NG {_engine.LastFailCount}";
@@ -335,6 +340,9 @@ public partial class MainViewModel : INotifyPropertyChanged
             if (inspections.Length > 0)
                 Status = $"执行完成（工具失败 {_engine.LastFailCount}） · {string.Join(" / ", inspections)}";
         }
+        if (!UseNativeKernel && _engine.IsCompleted && _engine.Context.Inspection == null && ExecutionFailureCount == 0 &&
+            InspectionDisplay is { } display && SelectedProgram?.PageResultFields.Any(f => f.Output == "Part Result") == true)
+            Status = $"整件 {display.Decision}  ·  步骤成功 {_engine.LastOkCount}  ·  执行错误 {_engine.LastFailCount}";
         if (!UseNativeKernel && _engine.IsCompleted && _engine.Context.Inspection is { } cycle)
             Status = cycle.Accepted && cycle.Multi == null ? "检测完成，等待触发回零" : cycle.Message;
         ImageChanged?.Invoke(this, EventArgs.Empty);

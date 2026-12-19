@@ -379,6 +379,8 @@
   "ES Device Acquire": "设备图像/点云采集",
   "ES Sszn Parameter": "深视控制器参数读写",
   "ES Multi Shot Trigger": "多拍触发与采集应答",
+  "ES Frame Check": "拍位图像校验与复核",
+  "ES Presence Check": "有无综合判定",
   "ES Shot Policy": "多拍点位策略",
   "ES Shot Check": "多拍判定记录",
   "ES Shot Summary": "单拍记录与整件汇总",

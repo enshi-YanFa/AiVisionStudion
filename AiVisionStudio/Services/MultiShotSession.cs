@@ -31,8 +31,20 @@ internal sealed class MultiShotSession
     internal string CaptureId { get; private set; }
     internal string SummaryId { get; private set; }
     internal bool IsCaptured => _captured;
+    internal int CurrentPart => _part;
+    internal int ErrorCode => _error;
+    internal bool WaitWarning => _waitLogged;
+    private ShotGuards _guards;
+    internal InspectionPlanGuard Plan => _guards?.Plan;
+    private long _captureStart, _ackConfirmed, _waitStart;
+    private double _captureMs, _waitMs;
+    private string _waitReason;
+    private bool _waitLogged;
+    internal bool ProtectedPartActive => _guards != null && _part != 0 && _whole == Incomplete;
+    internal void SuspendWrites() => _canWrite = false;
     internal record Settings(string Operation, string Device, string Host, int Port, int Unit,
-        int Input, int Output, int Total, bool AllowRepeat);
+        int Input, int Output, int Total, bool AllowRepeat, string PlanFile, string ImageProfile,
+        int WaitTimeoutMs, string NgDirectory);
     internal MultiShotSession(Settings settings) => _settings = settings;
     internal bool Matches(Settings settings) => _settings == settings;
 
@@ -50,7 +62,14 @@ internal sealed class MultiShotSession
             device.MonitorsHeartbeat && (InBlock(device.HeartbeatRegister, device.Register, RequestWords)
                 || InBlock(device.HeartbeatRegister, output, ReplyWords)))
             throw new ArgumentException("多拍请求、应答及心跳地址不能重叠");
-        return new(op.Uuid, device.Id, device.Host, device.Port, device.UnitId, device.Register, output, total, p.Bool("Allow Repeat"));
+        var timeout = p.Int("Wait Timeout Ms");
+        if (timeout < 0) throw new ArgumentException("等待超时不能为负数");
+        var plan = p.Str("Plan File").Trim();
+        var profile = p.Str("Image Profile").Trim();
+        if (p.Bool("Require Guards") && (plan.Length == 0 || profile.Length == 0))
+            throw new ArgumentException("当前配方要求必检清单和拍位图像校验文件");
+        return new(op.Uuid, device.Id, device.Host, device.Port, device.UnitId, device.Register, output, total,
+            p.Bool("Allow Repeat"), plan, profile, timeout, p.Str("NG Directory").Trim());
     }
 
     private static bool InBlock(int value, int start, int size) => value >= start && value < start + size;
@@ -65,6 +84,51 @@ internal sealed class MultiShotSession
         SummaryId = operations.Last(o => o.Enabled).Uuid;
         _canWrite = false;
         Pending = false;
+    }
+
+    internal void InitializeGuards(OpContext ctx)
+    {
+        if (_guards == null && (_settings.PlanFile.Length != 0 || _settings.ImageProfile.Length != 0))
+            _guards = new ShotGuards(ctx.ProjectDir, _settings.PlanFile, _settings.ImageProfile, _settings.Total);
+    }
+
+    internal void StartCapture() => _captureStart = Stopwatch.GetTimestamp();
+
+    internal void CheckImage(OpContext ctx)
+    {
+        if (_guards == null && _settings.NgDirectory.Length == 0) return;
+        if (ctx.Vars.Get("IM Out") is not int slot || ctx.Images.Get(slot) is not { } frame || frame.Empty())
+            throw new InvalidOperationException("拍位校验及 NG 留图要求采集输出单张 2D 图像");
+        _guards?.CheckFrame(frame, _part, _position);
+        if (_settings.NgDirectory.Length > 0) ShotArchive.For(ctx).Retain(frame);
+    }
+
+    private void ResetWait()
+    {
+        _waitStart = 0;
+        _waitMs = 0;
+        _waitLogged = false;
+        _waitReason = null;
+    }
+
+    private bool Waiting(OpContext ctx, string reason)
+    {
+        if (_settings.WaitTimeoutMs <= 0) return false;
+        if (_waitReason != reason)
+        {
+            ResetWait();
+            _waitReason = reason;
+            _waitStart = Stopwatch.GetTimestamp();
+        }
+        _waitMs = Stopwatch.GetElapsedTime(_waitStart).TotalMilliseconds;
+        if (_waitMs < _settings.WaitTimeoutMs) return false;
+        var elapsed = _waitMs < 1000 ? $"{_waitMs:F0} ms" : $"{_waitMs / 1000:F1} 秒";
+        _message = $"等待超时 · {reason} · {elapsed}" +
+            (_part != 0 && _whole == Incomplete ? $" · 工件 {_part} 待拍 {Missing()}" : "") +
+            (_error == 0 ? "" : $" · 上次异常码 {_error}");
+        if (!_waitLogged) { ctx.Log(_message, true); _waitLogged = true; }
+        // Warning only. Never fake zero, issue a trigger or discard the incomplete part.
+        return false;
     }
 
     internal static void ValidateFlow(IList<Operation> operations)
@@ -116,7 +180,7 @@ internal sealed class MultiShotSession
         {
             _ready = false;
             _message = "等待首次心跳变化";
-            return false;
+            return Waiting(ctx, "等待首次心跳变化");
         }
         if (_ready && device.MonitorsHeartbeat &&
             !ReferenceEquals(_readyEpoch, ctx.DeviceRuntime.GetHeartbeatEpoch(device)))
@@ -128,6 +192,7 @@ internal sealed class MultiShotSession
         {
             if (!_ready)
             {
+                _guards?.VerifyVersion();
                 _captured = false;
                 Send(ctx, cycle, device, ready: true);
                 _ready = true;
@@ -136,6 +201,8 @@ internal sealed class MultiShotSession
             _responded = false;
             _message = _error != 0 ? $"已回零 · 上次异常码 {_error} · 等待 PLC 重新请求"
                 : _lastSummary == null ? $"多拍已就绪 · {_results.Count}/{_settings.Total}" : _lastSummary + " · 已就绪";
+            if (_part != 0 && _whole == Incomplete) return Waiting(ctx, "等待下一拍请求");
+            ResetWait();
             return false;
         }
         if (!_ready)
@@ -153,9 +220,10 @@ internal sealed class MultiShotSession
             }
             _message = _error == 1 ? "请求未回零或提前改变拍位，请回零并等待就绪后重新请求"
                 : (_lastSummary ?? "多拍") + " · 等待 PLC 请求回零";
-            return false;
+            return Waiting(ctx, "等待 PLC 请求回零");
         }
 
+        ResetWait();
         _ready = false;
         _responded = true;
         _command = words[0];
@@ -169,6 +237,7 @@ internal sealed class MultiShotSession
         if (words[0] == 2 && _part != 0 && _requestPart == _part && _position == 0)
         {
             _results.Clear();
+            _guards?.ResetImages();
             _part = _whole = _error = 0;
             _message = "已按工件号清除多拍记录，等待回零";
             Send(ctx, cycle, device);
@@ -176,6 +245,7 @@ internal sealed class MultiShotSession
         }
         if (words[0] != 1 || _requestPart == 0 || _position < 1 || _position > _settings.Total)
             throw new InvalidOperationException("多拍指令、工件号或拍位无效");
+        _guards?.VerifyVersion();
         if (_requestPart != _part)
         {
             if (_part != 0 && _whole == Incomplete)
@@ -204,6 +274,7 @@ internal sealed class MultiShotSession
         vars.Set("Shots", _settings.Total);
         vars.Set("Ready", _ready);
         vars.Set("Response", Message);
+        vars.Set("Wait Ms", _waitMs);
     }
 
     internal void Captured(OpContext ctx, InspectionCycle cycle, DeviceProfile device)
@@ -213,11 +284,14 @@ internal sealed class MultiShotSession
         _captured = true;
         try { Send(ctx, cycle, device); }
         catch { _captured = false; throw; }
+        _ackConfirmed = Stopwatch.GetTimestamp();
+        _captureMs = Stopwatch.GetElapsedTime(_captureStart, _ackConfirmed).TotalMilliseconds;
     }
 
-    internal void Record(bool pass, string defect)
+    internal void Record(bool pass, string defect, string pointId = null)
     {
         if (!Pending || !_captured) throw new InvalidOperationException("请先完成本拍采集");
+        _guards?.Record(pointId);
         _checks++;
         if (!pass) _defects.Add(string.IsNullOrWhiteSpace(defect) ? "检测 NG" : defect);
     }
@@ -228,6 +302,12 @@ internal sealed class MultiShotSession
     {
         if (!Pending || !_captured || ctx.OperationUuid != SummaryId || _checks == 0)
             throw new InvalidOperationException("本拍缺少采集或有效点位判定，禁止汇总");
+        _guards?.CompleteShot();
+        double processMs = Stopwatch.GetElapsedTime(_ackConfirmed).TotalMilliseconds;
+        var archive = "";
+        if (_settings.NgDirectory.Length != 0)
+            archive = ShotArchive.For(ctx).Finish(ctx, _settings.NgDirectory, _part, _position,
+                _defects, _guards?.Revision, _captureMs, processMs);
         _shot = _defects.Count == 0 ? Ok : Ng;
         _results[_position] = _defects.ToArray();
         var failed = _results.Where(pair => pair.Value.Length > 0).OrderBy(pair => pair.Key).ToArray();
@@ -255,6 +335,9 @@ internal sealed class MultiShotSession
         v.Set("NG Positions", string.Join(",", failed.Select(pair => pair.Key)));
         v.Set("Defects", string.Join("；", failed.SelectMany(pair => pair.Value.Select(d => $"第{pair.Key}拍 {d}"))));
         v.Set("Elapsed Ms", Stopwatch.GetElapsedTime(_started).TotalMilliseconds);
+        v.Set("Capture Ms", _captureMs);
+        v.Set("Process Ms", processMs);
+        v.Set("NG Path", archive);
     }
 
     internal void Fault(OpContext ctx, InspectionCycle cycle, DeviceProfile device)
@@ -270,6 +353,7 @@ internal sealed class MultiShotSession
 
     internal void EndContinuous(OpContext ctx, InspectionCycle cycle, DeviceProfile device)
     {
+        ResetWait();
         bool notify = _ready || Pending;
         if (Pending) _error = 5;
         _ready = _responded = Pending = false;

@@ -24,11 +24,14 @@ public partial class ExecutionEngine
         {
             if (_parallelDepth != 0 || !session.Pending || session.IsCaptured || session.CaptureId != op.Uuid)
                 throw new InvalidOperationException("多拍每次请求仅允许执行一次主流程的采集");
+            session.StartCapture();
             if (!implementation.Run(Context, p)) return false;
             Context.CancellationToken.ThrowIfCancellationRequested();
             if (op.Driver != "Capture" && (Context.Vars.Get("IM Out") is not int slot ||
                 Context.Images.Get(slot)?.Empty() != false && Context.Clouds.Get(slot) is not { Count: > 0 }))
                 throw new InvalidOperationException("未取得有效图像或点云");
+            session.CheckImage(Context);
+            Context.CancellationToken.ThrowIfCancellationRequested();
             Context.Inspection.ConfirmCapture(Context);
             return true;
         }

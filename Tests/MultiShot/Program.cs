@@ -10,7 +10,7 @@ using AiVisionStudio.Models;
 using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
-internal static class Program
+internal static partial class Program
 {
     static void Expect(bool ok, string message)
     {
@@ -126,7 +126,7 @@ internal static class Program
         }
         Console.WriteLine("PASS toolbox, editable schema, binding and registry");
         var file = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N") + ".png");
-        try { Run(file); Continuous(file, example); }
+        try { Run(file); Continuous(file, example); GuardedShots(); }
         finally { if (File.Exists(file)) File.Delete(file); }
     }
 

@@ -18,6 +18,8 @@ public static partial class OperatorRegistry
     static OperatorRegistry()
     {
         Register(new LoadImageOp());
+        Register(new FrameCheckOp());
+        Register(new PresenceCheckOp());
         Register(new DeviceAcquireOp());
         Register(new NativeCaptureOp());
         Register(new DeviceExchangeOp());
@@ -330,13 +332,17 @@ public partial class ExecutionEngine
 
     public int TestThrough(IEnumerable<Operation> operations, Operation target, Action<string, bool> log, CancellationToken cancellationToken = default)
     {
-        return Execute(operations, log, false, 0, cancellationToken, target);
+        var sequence = operations.ToList();
+        if (sequence.Any(o => o.Driver == MultiShotSession.Trigger))
+            throw new InvalidOperationException("多拍联机流程禁止局部试算，请使用离线回放工程");
+        return Execute(sequence, log, false, 0, cancellationToken, target);
     }
 
     /// <summary>驱动调用栈直到完成、单步、断点或停止；保留暂停现场并统一结算状态。</summary>
     private int ExecuteCore(List<Operation> list, Action<string, bool> log, bool singleStep, int startIndex, CancellationToken cancellationToken, Operation testTarget = null)
     {
         int testPosition = testTarget == null ? -1 : list.IndexOf(testTarget);
+        bool checkedReplay = list.Any(o => o.Enabled && o.Driver == FrameCheckOp.Id);
         var swAll = Stopwatch.StartNew();
         log ??= (_, _) => { };
         Context.Log = log;
@@ -389,6 +395,7 @@ public partial class ExecutionEngine
                         _cancellation.Cancel();
                 }
                 LastOkCount = LastFailCount = _executed = 0;
+                Context.Replay = null;
                 _breakpoint = null;
                 if ((!singleStep || startIndex == 0) && !_preserveOutputsOnStart)
                 {
@@ -486,6 +493,13 @@ public partial class ExecutionEngine
                     throw new InvalidOperationException($"运行超过 {MaxOperations} 个操作，可能存在无限跳转");
                 executingOperation = op;
                 RunOperation(frame, op, log);
+                // Preserve the first error in a checked replay. Never export a later partial verdict.
+                if (checkedReplay && op.State == OpState.Fail)
+                {
+                    _frames.Clear();
+                    aborted = true;
+                    break;
+                }
                 if (Context.Inspection is { } cycle && !Context.CancellationToken.IsCancellationRequested)
                 {
                     if (op.State == OpState.Fail)
@@ -507,6 +521,9 @@ public partial class ExecutionEngine
                 if (!Context.CancellationToken.IsCancellationRequested) executingOperation = null;
                 steps++;
             }
+            if (checkedReplay && !aborted && testTarget == null && !IsPaused &&
+                !Context.CancellationToken.IsCancellationRequested && Context.Replay?.Completed != true)
+                throw new InvalidOperationException("未完成拍位校验，请在循环后执行整件复核");
             if (_parallelDepth == 0 && !IsPaused && !Context.CancellationToken.IsCancellationRequested &&
                 Context.Inspection?.Multi is { Pending: true })
                 throw new InvalidOperationException("多拍流程未完成汇总，请检查跳转、禁用步骤和分支");
@@ -678,7 +695,7 @@ public partial class ExecutionEngine
                         ? RunMultiOperation(frame, op, implementation, p, multi)
                         : implementation.Run(Context, p);
                     op.RuntimeSummary = Context.OperationSummary;
-                    if (op.Driver == "Value Check")
+                    if (op.Driver is "Value Check" or PresenceCheckOp.Id)
                     {
                         op.JudgmentFailed = success && Context.Vars.Get("Result") is false;
                         op.FailureReasons = Context.CheckFailures;
@@ -813,6 +830,7 @@ public partial class ExecutionEngine
             IsPaused = false;
             Context.Images.Dispose();
             Context.DisposeResources();
+            Context.Replay = null;
             Context.DeviceRuntime.Reset(keepModbusClients);
             Context.Inspection = null;
             if (keepModbusClients == null) _inspectionCycle = new();

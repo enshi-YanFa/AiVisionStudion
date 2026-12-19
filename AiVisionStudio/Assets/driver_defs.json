@@ -205597,6 +205597,56 @@
     "source": { "kind": "local-source", "implementation": "Algorithm/Impl/SsznParameterOp.cs" }
   },
   {
+    "driver": "ES Frame Check",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [
+      {"field":"input","type":"im","name":"IM In","display_name":"输入图像","default":0},
+      {"field":"input","type":"int","name":"Position","display_name":"拍位号","default":1},
+      {"field":"basic","type":"int","name":"Shots","display_name":"每件总拍数","default":1},
+      {"field":"basic","type":"string","name":"Plan File","display_name":"必检清单文件","default":""},
+      {"field":"basic","type":"string","name":"Image Profile","display_name":"拍位图像校验文件","default":""},
+      {"field":"basic","type":"bool","name":"Finish","display_name":"循环后复核整件","default":false}
+    ],
+    "outputs": [
+      {"name":"Count","display_name":"已核验拍数","type":"int"},
+      {"name":"Completed","display_name":"复核完成","type":"bool"},
+      {"name":"Planned","display_name":"清单总点数","type":"int"}
+    ],
+    "parameter_values": {"IM In":0,"Position":1,"Shots":1,"Plan File":"","Image Profile":"","Finish":false},
+    "parameter_bind": {"IM In":{"_binded":false},"Position":{"_binded":false}},
+    "source": { "kind": "local-source", "implementation": "Algorithm/Impl/PresenceOps.cs" }
+  },
+  {
+    "driver": "ES Presence Check",
+    "version": 1,
+    "group": "ES|Device",
+    "window": "image",
+    "params": [
+      {"field":"input","type":"string","name":"Point ID","display_name":"点位编号","default":""},
+      {"field":"input","type":"double","name":"Score","display_name":"外形匹配分数","default":0},
+      {"field":"input","type":"double","name":"Offset X","display_name":"水平偏移 (px)","default":0},
+      {"field":"input","type":"double","name":"Offset Y","display_name":"垂直偏移 (px)","default":0},
+      {"field":"input","type":"double","name":"Contrast","display_name":"局部对比度 (标准差)","default":0},
+      {"field":"input","type":"double","name":"Gray","display_name":"中心灰度","default":0},
+      {"field":"basic","type":"double","name":"Min Score","display_name":"最低匹配分数","default":0.8},
+      {"field":"basic","type":"double","name":"Tolerance","display_name":"每轴偏移容差 (px)","default":8},
+      {"field":"basic","type":"double","name":"Min Contrast","display_name":"最低对比度","default":20},
+      {"field":"basic","type":"double","name":"Gray Min","display_name":"最低中心灰度","default":0},
+      {"field":"basic","type":"double","name":"Gray Max","display_name":"最高中心灰度","default":255}
+    ],
+    "outputs": [
+      {"name":"Pass","display_name":"是否合格","type":"bool"},
+      {"name":"Result","display_name":"判定结果","type":"bool"},
+      {"name":"Reason","display_name":"判定说明","type":"string"},
+      {"name":"Point ID","display_name":"点位编号","type":"string"}
+    ],
+    "parameter_values": {"Point ID":"","Score":0,"Offset X":0,"Offset Y":0,"Contrast":0,"Gray":0,"Min Score":0.8,"Tolerance":8,"Min Contrast":20,"Gray Min":0,"Gray Max":255},
+    "parameter_bind": {"Point ID":{"_binded":false},"Score":{"_binded":false},"Offset X":{"_binded":false},"Offset Y":{"_binded":false},"Contrast":{"_binded":false},"Gray":{"_binded":false}},
+    "source": { "kind": "local-source", "implementation": "Algorithm/Impl/PresenceOps.cs" }
+  },
+  {
     "driver": "ES Multi Shot Trigger",
     "version": 1,
     "group": "ES|Device",
@@ -205633,7 +205683,12 @@
         "name": "Allow Repeat",
         "display_name": "允许同件重拍并覆盖",
         "default": false
-      }
+      },
+      {"field":"basic","type":"string","name":"Plan File","display_name":"必检清单文件","default":""},
+      {"field":"basic","type":"string","name":"Image Profile","display_name":"拍位图像校验文件","default":""},
+      {"field":"basic","type":"bool","name":"Require Guards","display_name":"必须同时启用清单与图像校验","default":false},
+      {"field":"basic","type":"int","name":"Wait Timeout Ms","display_name":"等待报警 (ms)，0 不提示","default":0},
+      {"field":"basic","type":"string","name":"NG Directory","display_name":"NG 原图与明细目录，留空不存","default":""}
     ],
     "outputs": [
       {
@@ -205665,13 +205720,19 @@
         "name": "Response",
         "type": "string",
         "display_name": "握手状态"
-      }
+      },
+      {"name":"Wait Ms","display_name":"本次等待 (ms)","type":"double"}
     ],
     "parameter_values": {
       "Device": "",
       "Reply Address": -1,
       "Shots": 12,
-      "Allow Repeat": false
+      "Allow Repeat": false,
+      "Plan File": "",
+      "Image Profile": "",
+      "Require Guards": false,
+      "Wait Timeout Ms": 0,
+      "NG Directory": ""
     },
     "parameter_bind": {},
     "source": {
@@ -205755,6 +205816,7 @@
         "display_name": "绑定上游判定（真为合格）",
         "default": false
       },
+      {"field":"input","type":"string","name":"Point ID","display_name":"清单点号（启用清单时必填）","default":""},
       {
         "field": "basic",
         "type": "string",
@@ -205772,9 +205834,10 @@
     ],
     "parameter_values": {
       "Pass": false,
+      "Point ID": "",
       "Defect": ""
     },
-    "parameter_bind": { "Pass": { "_binded": false } },
+    "parameter_bind": { "Pass": { "_binded": false }, "Point ID": { "_binded": false } },
     "source": {
       "kind": "local-source",
       "implementation": "Algorithm/Impl/MultiShotOp.cs"
@@ -205836,7 +205899,10 @@
         "name": "Elapsed Ms",
         "type": "double",
         "display_name": "本件累计时间 (ms)"
-      }
+      },
+      {"name":"Capture Ms","display_name":"采图至应答确认 (ms)","type":"double"},
+      {"name":"Process Ms","display_name":"应答至汇总前 (ms)","type":"double"},
+      {"name":"NG Path","display_name":"NG 原图路径","type":"string"}
     ],
     "parameter_values": {},
     "parameter_bind": {},

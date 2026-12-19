@@ -14,6 +14,7 @@ internal sealed class InspectionCycle
     private DeviceProfile _device;
     private object _epoch;
     private string _fault;
+    private bool _configuring;
     private string _statusVariable;
     public bool Accepted { get; private set; }
     public bool Rearmed { get; private set; }
@@ -36,27 +37,33 @@ internal sealed class InspectionCycle
         Multi?.Fault(context, this, _device);
         _latched = true;
         Accepted = false;
-        _fault = "检测报警，等待触发回零：" + reason;
+        _fault = (_configuring ? "启动校验未通过，请检查配置：" : "检测报警，等待触发回零：") + reason;
         Status(context, _fault);
     }
 
     public void Begin(OpContext context, IList<Operation> ops)
     {
+        _configuring = true;
         Rearmed = false;
         Accepted = false;
         _epoch = null;
         var previous = Multi;
-        Multi = null;
+        // Keep the unfinished part on a preflight failure, without writing to a changed device.
+        previous?.SuspendWrites();
         var parameters = ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode);
         _statusVariable = parameters.Str("Status Variable");
         ValidateLayout(context.Devices, ops);
         if (ops[0].Driver == MultiShotSession.Trigger)
         {
             var settings = _multiSettings;
+            if (previous?.ProtectedPartActive == true && !previous.Matches(settings))
+                throw new InvalidOperationException("存在未完成工件，请恢复原多拍配置，完成或确认清件后再切换");
             var session = previous?.Matches(settings) == true ? previous : new MultiShotSession(settings);
             session.Prepare(ops);
             Multi = session;
+            session.InitializeGuards(context);
         }
+        _configuring = false;
     }
 
     private MultiShotSession.Settings _multiSettings;

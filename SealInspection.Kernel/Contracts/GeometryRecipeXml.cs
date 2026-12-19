@@ -40,9 +40,5 @@ public static class GeometryRecipeXml
                 File.Delete(temporary);}
     }
  
-
-    
-
-
-    
+  
 }

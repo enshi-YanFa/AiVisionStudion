@@ -364,6 +364,7 @@ public class OpContext
     public IReadOnlyList<AiVisionStudio.Services.DeviceProfile> Devices { get; set; } = Array.Empty<AiVisionStudio.Services.DeviceProfile>();
     public AiVisionStudio.Services.DeviceRuntime DeviceRuntime {get;internal set;}=new();
     internal AiVisionStudio.Services.InspectionCycle Inspection { get; set; }
+    internal AiVisionStudio.Services.ReplayInspection Replay { get; set; }
     internal AiVisionStudio.Services.ShotTiming Shot { get; set; }
     internal DateTimeOffset FrameStartedAt { get; set; } = DateTimeOffset.Now;
     public ImagePool Images { get; } = new();

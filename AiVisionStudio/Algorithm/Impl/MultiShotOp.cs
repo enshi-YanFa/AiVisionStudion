@@ -22,7 +22,7 @@ internal sealed class MultiShotOp(string driver) : IOperator
                 if (!p.Bindings.ContainsKey("Pass") || p.Bound("Pass") is not bool pass)
                     throw new InvalidOperationException("请绑定本拍上游工具的布尔判定结果");
                 var detail = p.Str("Defect");
-                session.Record(pass, detail);
+                session.Record(pass, detail, p.TextValue("Point ID"));
                 ctx.Vars.Set("Result", pass);
                 ctx.OperationSummary = pass ? "OK" : "NG · " + detail;
                 break;
