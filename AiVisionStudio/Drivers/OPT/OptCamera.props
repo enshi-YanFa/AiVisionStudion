@@ -1,0 +1,12 @@
+<Project>
+  <!-- The OPT installer supplies the x64 SciCamSDK runtime and transport drivers. -->
+  <PropertyGroup>
+    <OptSdkRoot Condition="'$(OptSdkRoot)' == ''">$(OPTMV_COMMON_ENV)</OptSdkRoot>
+    <OptSdkRoot Condition="'$(OptSdkRoot)' == '' and Exists('D:\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows')">D:\OPT\OPT Camera Viewer_v4.0.0.3\SDK\Development\Windows</OptSdkRoot>
+    <OptSdkRoot Condition="'$(OptSdkRoot)' == ''">$(MSBuildProgramFiles32)\OPTMV\Development\Windows</OptSdkRoot>
+    <DefineConstants Condition="Exists('$(OptSdkRoot)\DotNet\x64\SciCamera.Net.dll')">$(DefineConstants);OPT_SCICAM</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(OptSdkRoot)\DotNet\x64\SciCamera.Net.dll')">
+    <Reference Include="SciCamera.Net" HintPath="$(OptSdkRoot)\DotNet\x64\SciCamera.Net.dll" Private="true" />
+  </ItemGroup>
+</Project>

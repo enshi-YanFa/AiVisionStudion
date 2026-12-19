@@ -59,12 +59,13 @@ public sealed partial class DeviceRuntime : IDisposable
     internal Task EndCameraBatchAsync()
     {
         var batch = Interlocked.Exchange(ref _hikCameras, null);
-        return batch == null && _series.IsEmpty ? Task.CompletedTask : Task.Run(() => FinishCameraBatch(batch));
+        return batch == null && _series.IsEmpty && _optCameras.IsEmpty ? Task.CompletedTask : Task.Run(() => FinishCameraBatch(batch));
     }
     private void FinishCameraBatch(HikMvsService.CaptureBatch batch)
     {
         try
         {
+            FinishOptCaptures();
             batch?.Dispose();
             if (batch?.ReuseFreeRunDevice == true)
                 foreach (var camera in _hikConnections.Values) camera.Batch.EndExplicitCycle();
@@ -72,15 +73,25 @@ public sealed partial class DeviceRuntime : IDisposable
         finally { EndSsznSeries(); }
     }
 
-    private static bool SameHikCamera(DeviceProfile first, DeviceProfile second) =>
-        first.SerialNumber == second.SerialNumber &&
-        (!string.IsNullOrWhiteSpace(first.SerialNumber) || first.CameraIndex == second.CameraIndex);
+    internal static bool SameAreaCamera(DeviceProfile first, DeviceProfile second)
+    {
+        if (first.Protocol != second.Protocol) return false;
+        if (first.Protocol == DeviceProfile.OptProtocol)
+            return string.IsNullOrWhiteSpace(first.SerialNumber)
+                ? string.IsNullOrWhiteSpace(second.SerialNumber) && first.CameraIndex == second.CameraIndex
+                : string.Equals(first.SerialNumber.Trim(), second.SerialNumber?.Trim(), StringComparison.OrdinalIgnoreCase);
+        return first.SerialNumber == second.SerialNumber &&
+            (!string.IsNullOrWhiteSpace(first.SerialNumber) || first.CameraIndex == second.CameraIndex);
+    }
 
-    private static bool SameHikConfiguration(DeviceProfile first, DeviceProfile second) =>
-        second.Enabled && second.Protocol == "海康 MVS" && SameHikCamera(first, second) &&
+    internal static bool SameAreaConfiguration(DeviceProfile first, DeviceProfile second) =>
+        second.Enabled && SameAreaCamera(first, second) &&
+        (first.Protocol != DeviceProfile.OptProtocol || first.OptPacketSize == second.OptPacketSize &&
+            first.OptPacketDelay == second.OptPacketDelay) &&
         first.TriggerMode == second.TriggerMode && first.TriggerSelector == second.TriggerSelector &&
         first.TriggerSource == second.TriggerSource && first.TriggerActivation == second.TriggerActivation &&
-        first.ExposureUs == second.ExposureUs && first.Gain == second.Gain && first.Strobe == second.Strobe;
+        first.ExposureUs == second.ExposureUs && first.Gain == second.Gain &&
+        (first.Protocol != "海康 MVS" || first.Strobe == second.Strobe);
 
     internal bool IsHikCameraConnected(string deviceId) => !string.IsNullOrWhiteSpace(deviceId) &&
         _hikConnections.TryGetValue(deviceId, out var connection) && connection.Batch.IsCameraConnected;
@@ -93,8 +104,8 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         var ordinary = HikCameras;
         if (_hikConnections.IsEmpty) return ordinary;
-        if (!_hikConnections.TryGetValue(profile.Id, out var match) || !SameHikCamera(match.Profile, profile))
-            match = _hikConnections.Values.FirstOrDefault(camera => SameHikCamera(camera.Profile, profile) ||
+        if (!_hikConnections.TryGetValue(profile.Id, out var match) || !SameAreaCamera(match.Profile, profile))
+            match = _hikConnections.Values.FirstOrDefault(camera => SameAreaCamera(camera.Profile, profile) ||
                 camera.Batch.HasConnectedCamera(profile));
         if (match == null) return ordinary;
         match.Batch.ReuseFreeRunDevice = ordinary?.ReuseFreeRunDevice == true;
@@ -112,8 +123,8 @@ public sealed partial class DeviceRuntime : IDisposable
         lock (_hikConnectionGate)
         {
             retired = _hikConnections.Values.Where(camera =>
-                (camera.Profile.Id == snapshot.Id && !SameHikConfiguration(camera.Profile, snapshot)) ||
-                (camera.Profile.Id != snapshot.Id && (SameHikCamera(camera.Profile, snapshot) ||
+                (camera.Profile.Id == snapshot.Id && !SameAreaConfiguration(camera.Profile, snapshot)) ||
+                (camera.Profile.Id != snapshot.Id && (SameAreaCamera(camera.Profile, snapshot) ||
                     camera.Batch.HasConnectedCamera(snapshot)))).ToArray();
             foreach (var old in retired) _hikConnections.TryRemove(old.Profile.Id, out _);
             connection = _hikConnections.GetOrAdd(snapshot.Id, _ => CreateHikConnection(snapshot));
@@ -166,7 +177,7 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         lock (_hikConnectionGate)
             foreach (var camera in _hikConnections.Values.Where(camera => camera.Profile.Id == profile.Id ||
-                (profile.Protocol == "海康 MVS" && (SameHikCamera(camera.Profile, profile) || camera.Batch.HasConnectedCamera(profile)))))
+                (profile.Protocol == "海康 MVS" && (SameAreaCamera(camera.Profile, profile) || camera.Batch.HasConnectedCamera(profile)))))
                 RemoveHikConnection(camera);
     });
 
@@ -211,17 +222,18 @@ public sealed partial class DeviceRuntime : IDisposable
                     _registers.TryRemove(id, out _);
         }
         ReconcileNative(devices);
+        ReconcileOptCameras(devices);
         foreach (var (id, previous) in _watched)
             if (!devices.TryGetValue(id, out var current) || !current.Enabled ||
                 current.Protocol != previous.Protocol || current.Host != previous.Host || current.Port != previous.Port ||
-                current.Protocol == "海康 MVS" && !SameHikConfiguration(previous, current) ||
+                current.IsAreaCamera && !SameAreaConfiguration(previous, current) ||
                 current.Protocol == "深视3D" && (current.SsznDeviceId != previous.SsznDeviceId || current.SsznSdkPath != previous.SsznSdkPath))
                 ForgetConnection(id);
             else WatchConnection(current);
         SsznNativeSession.ReleaseStandby(this, keep: devices);
         lock (_hikConnectionGate)
             foreach (var camera in _hikConnections.Values)
-                if (!devices.TryGetValue(camera.Profile.Id, out var profile) || !SameHikConfiguration(camera.Profile, profile))
+                if (!devices.TryGetValue(camera.Profile.Id, out var profile) || !SameAreaConfiguration(camera.Profile, profile))
                     RemoveHikConnection(camera);
         return listenerStopped;
     }
@@ -282,6 +294,8 @@ public sealed partial class DeviceRuntime : IDisposable
     public void Stop(string id)
     {
         ForgetConnection(id);
+        var cleanupError = CloseOptCamera(id);
+        _optStatus.TryRemove(id, out _);
         SsznNativeSession.ReleaseStandby(this, id);
         StopNative(id);
         lock (_gate)
@@ -290,6 +304,7 @@ public sealed partial class DeviceRuntime : IDisposable
             StopModbusClient(id);
             if (_sessions.Remove(id, out var session)) session.Dispose();
         }
+        if (cleanupError != null) throw new IOException(cleanupError + "，请检查设备日志");
     }
     public async Task<byte[]> ExchangeAsync(DeviceProfile p,byte[] request,CancellationToken token)
     {
@@ -302,6 +317,9 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         _watched.Clear();
         _disconnects.Clear();
+        // Dispose 先通知硬触发等待退出，再等待该相机的锁。
+        foreach (var id in _optCameras.Keys) CloseOptCamera(id);
+        _optStatus.Clear();
         EndCameraBatch();
         SsznNativeSession.ReleaseStandby(this);
         lock (_hikConnectionGate)

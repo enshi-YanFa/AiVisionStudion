@@ -126,10 +126,15 @@ internal sealed class CaptureSignalGate(DeviceProfile profile, bool timed = fals
     // Called by the continuous-run loop on the UI thread. Reception continues
     // on the socket worker while a shot runs or the operator decides.
     internal async Task<(long ReceivedAt, ushort? ProgramNumber)> WaitForShotAsync(Func<CancellationToken, Task<bool>> confirm,
-        Action<string> status, CancellationToken token)
+        Action<string> status, CancellationToken token, Func<bool> interrupted = null)
     {
+        // 只唤醒等待，不产生拍照指令。普通通信流程不创建定时器。
+        using var wake = interrupted == null ? null : new System.Threading.Timer(
+            _ => _changed.Writer.TryWrite(true), null, 500, 500);
         while (true)
         {
+            token.ThrowIfCancellationRequested();
+            if (interrupted?.Invoke() == true) return default;
             CancellationTokenSource prompt = null;
             bool paused;
             lock (_sync)

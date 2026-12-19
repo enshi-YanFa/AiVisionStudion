@@ -23,7 +23,7 @@ public sealed class DeviceAcquireOp : IOperator
     internal static DeviceProfile CaptureProfile(IReadOnlyList<DeviceProfile> devices, ParamBag p)
     {
         var device = FindDevice(devices, p);
-        if (device.Protocol == "海康 MVS")
+        if (device.IsAreaCamera)
         {
             device = device.Copy();
             device.TriggerMode = p.Str("TriggerMode", device.TriggerMode);

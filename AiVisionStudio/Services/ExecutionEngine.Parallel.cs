@@ -70,7 +70,6 @@ public partial class ExecutionEngine
     private bool RunParallel(ParamBag p,Action<string,bool> log,string traceParent=null)
     {
         int count = ParallelCallSettings.ReadCount(p.Raw("Target Count"));
-        int workers = ParallelCallSettings.WorkerCount(count);
         if(_parallelDepth+_frames.Count>=128)throw new InvalidOperationException("子程序调用超过 128 层");
         var initialGlobals=Context.Globals;string callId=Context.OperationUuid;
         if(_callOutputs.Remove(callId,out var previous))foreach(var entry in previous)
@@ -102,8 +101,10 @@ public partial class ExecutionEngine
 
             int active = 0, peak = 0;
             var progressGate = new object();
-            // Validate the entire group before any device command. Each worker prepares
-            // only its current target. The parent remains read-only until all workers join.
+            // Release all targets once their private inputs are ready. There is no
+            // further rendezvous between capture and the rest of the program.
+            int preparing = count;
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void RunTarget(int index)
             {
                 int i = index + 1;
@@ -166,6 +167,9 @@ public partial class ExecutionEngine
                 child.Images.CheckWrite=slot=>CheckWrite(slot,writes);
                 child.Clouds.CheckWrite=slot=>CheckWrite(slot,writes);
                 Context.CancellationToken.ThrowIfCancellationRequested();
+                if (Interlocked.Decrement(ref preparing) == 0) start.TrySetResult(true);
+                if (!start.Task.GetAwaiter().GetResult()) return;
+                Context.CancellationToken.ThrowIfCancellationRequested();
                 lock (progressGate) peak = Math.Max(peak, ++active);
                 branch.Watch.Start();
                 try{engine.Run(branch.Program,branch.Logs.Add,Context.CancellationToken);}
@@ -188,27 +192,38 @@ public partial class ExecutionEngine
                 branch.Output.Set("Message", ok ? "" : "子程序执行失败");
             }
 
-            int next = -1;
-            void Work()
+            void Work(int index)
             {
-                try
-                {
-                    while (true)
-                    {
-                        int index = Interlocked.Increment(ref next);
-                        if (index >= count) return;
-                        Context.CancellationToken.ThrowIfCancellationRequested();
-                        RunTarget(index);
-                    }
-                }
+                try { RunTarget(index); }
                 catch
                 {
-                    Interlocked.Exchange(ref next, count);
+                    start.TrySetResult(false);
                     throw;
                 }
             }
-            if (workers == 1) Work();
-            else Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Task.Run(Work))).GetAwaiter().GetResult();
+            if (count == 1) Work(0);
+            else
+            {
+                // Camera SDKs and inference operators can block synchronously. Give
+                // each target a worker independent of thread-pool availability.
+                var tasks = new List<Task>(count);
+                try
+                {
+                    for (int index = 0; index < count; index++)
+                    {
+                        Context.CancellationToken.ThrowIfCancellationRequested();
+                        int target = index;
+                        tasks.Add(Task.Factory.StartNew(() => Work(target), CancellationToken.None,
+                            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default));
+                    }
+                }
+                finally
+                {
+                    // Even on a partial launch, join before disposing any branch.
+                    if (tasks.Count < count) start.TrySetResult(false);
+                    Task.WhenAll(tasks).GetAwaiter().GetResult();
+                }
+            }
             Context.CancellationToken.ThrowIfCancellationRequested();
             long operations=branches.Sum(branch=>(long)branch.Engine._executed);
             if(_executed+operations>MaxOperations)throw new InvalidOperationException("并行调用超过操作次数限制；分支结果未提交");
@@ -295,8 +310,8 @@ public partial class ExecutionEngine
                 OutputImages(branch.Engine.Context).Release(transferredImages);
             }
             OutputImages(Context).Replace("parallel-values:"+callId,retained,Context.Images.All.Values);
-            Context.OperationSummary = $"{count} 路 · 自动并发上限 {workers} · 峰值 {peak}";
-            Context.Vars.Set("Concurrency Limit", workers);
+            Context.OperationSummary = $"{count} 路 · 并发上限 {count} · 峰值 {peak}";
+            Context.Vars.Set("Concurrency Limit", count);
             Context.Vars.Set("Peak Concurrency", peak);
             Context.Vars.Set("Result",allSuccess&&branches.All(b=>b.Output.Get("Result") is not false));
             Context.Vars.Set("Warning",ambiguous.Count>0||branches.Any(b=>b.Output.Get("Warning") is true));

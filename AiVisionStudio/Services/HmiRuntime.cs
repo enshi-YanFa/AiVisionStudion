@@ -158,22 +158,29 @@ public partial class MainViewModel
             }
             StartConfiguredHeartbeats(devices, signalDevice);
             HasRunCurrentProject = true;
+            // 自检后已排除的离线相机不能中断其余设备的拍照等待。
+            var optIds = devices.Where(d => d.Enabled && d.Protocol == DeviceProfile.OptProtocol)
+                .Select(d => d.Id).ToHashSet();
+            Func<bool> checkOpt = !UseNativeKernel && optIds.Count > 0 ? () => DeviceRuntime.CheckOptInterrupts(optIds) : null;
             while (!cancellation.IsCancellationRequested)
             {
-                if (signals != null)
+                DeviceRuntime.ClearDisconnects();
+                bool interrupted = checkOpt?.Invoke() == true;
+                if (signals != null && !interrupted)
                 {
                     ConfigureRun();
-                    var signal = await signals.WaitForShotAsync(ConfirmCaptureResume, message => Status = message, cancellation.Token);
+                    var signal = await signals.WaitForShotAsync(ConfirmCaptureResume, message => Status = message, cancellation.Token, checkOpt);
                     cancellation.Token.ThrowIfCancellationRequested();
+                    interrupted = signal.ReceivedAt == 0 || checkOpt?.Invoke() == true;
                     DeviceRuntime.ShotReceivedAt = signal.ReceivedAt;
-                    if (signal.ProgramNumber is ushort programNumber)
+                    if (!interrupted && signal.ProgramNumber is ushort programNumber)
                         DeviceRuntime.ModbusProgramCommand = (signalDevice.Id, signalDevice.Register, programNumber);
                 }
-                DeviceRuntime.ClearDisconnects();
                 multiRunning = !UseNativeKernel && Operations.FirstOrDefault()?.Driver == MultiShotSession.Trigger;
-                try { await RunInteractiveAsync(false, signals != null); }
+                try { if (!interrupted) await RunInteractiveAsync(false, signals != null); }
                 finally { DeviceRuntime.ModbusProgramCommand = null; }
                 if (IsExecutionPaused || cancellation.IsCancellationRequested) break;
+                checkOpt?.Invoke();
                 var lost = DeviceRuntime.InterruptedDevices(devices, Log);
                 if (lost.Length > 0)
                 {
@@ -317,7 +324,7 @@ public partial class MainViewModel
             var camera = CaptureInputs(op, devices, p).SingleOrDefault();
             if (camera == null) continue;
             if (camera.Enabled && camera.TriggerMode == "软触发" && !camera.SorterSoftTrigger &&
-                camera.Protocol is "海康 MVS" or "深视3D" && seen.Add(camera.Id))
+                (camera.IsAreaCamera || camera.Protocol == "深视3D") && seen.Add(camera.Id))
                 yield return camera;
         }
     }
@@ -348,6 +355,11 @@ public partial class MainViewModel
     private async Task PrepareSoftwareCameraAsync(DeviceProfile camera, CancellationToken token)
     {
         camera.Validate();
+        if (camera.Protocol == DeviceProfile.OptProtocol)
+        {
+            await Task.Run(() => DeviceRuntime.OptCamera(camera).Prepare(camera, token));
+            return;
+        }
         DeviceRuntime.BeginCameraBatch();
         var batch = DeviceRuntime.CameraBatchFor(camera);
         Status = $"正在启动 {camera.Name} 取流";
@@ -410,7 +422,7 @@ public partial class MainViewModel
             if (op.Driver == "ES Device Exchange" && p.Str("Action") == "Start / Connect" &&
                 devices.Any(d => d.IsCaptureSignalSource && (d.Id == p.Str("Device") || d.Name == p.Str("Device"))))
                 continue;
-            return CaptureInputs(op, devices, p).Where(d => d.Enabled && d.Protocol == "海康 MVS" && d.TriggerMode == "软触发")
+            return CaptureInputs(op, devices, p).Where(d => d.Enabled && d.IsAreaCamera && d.TriggerMode == "软触发")
                 .DistinctBy(d => d.Id);
         }
         return [];

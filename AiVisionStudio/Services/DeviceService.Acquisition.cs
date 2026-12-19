@@ -51,6 +51,16 @@ public static partial class DeviceService
     private static async Task<DeviceFrame> AcquireFrameAsync(DeviceProfile snapshot, string directory,
         CancellationToken token, DeviceRuntime runtime, long requestedAt, bool onCaptureWorker)
     {
+        if (snapshot.Protocol == DeviceProfile.OptProtocol)
+        {
+            DeviceFrame CaptureOpt()
+            {
+                if (runtime != null) return runtime.OptCamera(snapshot).Capture(snapshot, token);
+                using var camera = new OptCameraSession();
+                return camera.Capture(snapshot, token);
+            }
+            return onCaptureWorker ? CaptureOpt() : await Task.Run(CaptureOpt).ConfigureAwait(false);
+        }
         if (snapshot.Protocol == "海康 MVS")
         {
             var batch = runtime?.CameraBatchFor(snapshot);

@@ -54,12 +54,20 @@ public partial class MainViewModel
         var rows = devices.Select(d => d.Copy()).ToList();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>();
+        var optOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {
             row.Validate();
             if (!names.Add(row.Name.Trim()) || !ids.Add(row.Id))
                 throw new ArgumentException("设备名或标识重复：" + row.Name);
             row.Name = row.Name.Trim();
+            if (row.Enabled && row.Protocol == DeviceProfile.OptProtocol)
+            {
+                row.SerialNumber = row.SerialNumber?.Trim() ?? "";
+                var key = OptCameraLease.Key(row.SerialNumber, row.CameraIndex);
+                if (!optOwners.TryAdd(key, row.Name))
+                    throw new ArgumentException($"“{optOwners[key]}”和“{row.Name}”重复配置了奥普特相机 {key}。请为每台相机选择不同的序列号，或在多个步骤中引用同一设备。");
+            }
         }
         var old = ReadDevices();
         foreach (var program in Programs.Where(p => InspectionCycle.IsTrigger(p.Operations.FirstOrDefault())))
@@ -114,8 +122,8 @@ public partial class MainViewModel
         IsRunning = true;
         try
         {
-            Status = snapshot.Protocol == "海康 MVS" && testConnection ? $"正在连接 {snapshot.Name}"
-                : snapshot.Protocol == "海康 MVS" && snapshot.TriggerMode == "硬触发"
+            Status = snapshot.IsAreaCamera && testConnection ? $"正在连接 {snapshot.Name}"
+                : snapshot.IsAreaCamera && snapshot.TriggerMode == "硬触发"
                 ? $"{snapshot.Name}：等待硬触发 {snapshot.TriggerSource} / {snapshot.TriggerActivation}，点击停止退出"
                 : snapshot.Protocol == "深视3D" && snapshot.TriggerMode == "硬触发"
                 ? $"{snapshot.Name}：等待外部 I/O 启动一批并完成扫描，点击停止退出"
@@ -123,7 +131,7 @@ public partial class MainViewModel
             var directory = string.IsNullOrEmpty(ProjectPath)
                 ? AppContext.BaseDirectory
                 : Path.GetDirectoryName(Path.GetFullPath(ProjectPath))!;
-            if (snapshot.Protocol == "海康 MVS")
+            if (snapshot.IsAreaCamera)
             {
                 if (DeviceRuntime.HikCameras?.ManualRun == true)
                     await DeviceRuntime.EndCameraBatchAsync();
@@ -134,8 +142,9 @@ public partial class MainViewModel
                 }
                 if (testConnection)
                 {
-                    bool opened = await DeviceRuntime.ConnectHikCameraAsync(snapshot, cancellation.Token);
-                    Status = !opened ? "连接已停止" : $"{snapshot.Name} 已连接" + (snapshot.Strobe.Mode switch
+                    bool opened = await DeviceRuntime.ConnectAreaCameraAsync(snapshot, cancellation.Token);
+                    var strobeMode = snapshot.Protocol == "海康 MVS" ? snapshot.Strobe.Mode : null;
+                    Status = !opened ? "连接已停止" : $"{snapshot.Name} 已连接" + (strobeMode switch
                     {
                         HikStrobeSettings.On => $"，{snapshot.Strobe.Line} 频闪参数已核验",
                         HikStrobeSettings.Off => $"，{snapshot.Strobe.Line} 频闪已关闭",
@@ -143,7 +152,7 @@ public partial class MainViewModel
                     });
                     return;
                 }
-                DeviceRuntime.BeginCameraBatch();
+                if (snapshot.Protocol == "海康 MVS") DeviceRuntime.BeginCameraBatch();
             }
             if (testConnection)
             {
@@ -160,7 +169,7 @@ public partial class MainViewModel
             {
                 Status = $"{snapshot.Name}：{frame.FailureMessage}";
                 Log(Status, true);
-                if (snapshot.Protocol == "海康 MVS")
+                if (snapshot.IsAreaCamera)
                     onWarning?.Invoke(frame.FailureMessage);
                 return;
             }
@@ -178,17 +187,19 @@ public partial class MainViewModel
     internal async Task DisconnectDeviceAsync(DeviceProfile device)
     {
         RequireManagementEdit();
-        DeviceRuntime.Stop(device.Id);
-        if (device.Protocol == "海康 MVS" || DeviceRuntime.IsHikCameraConnected(device.Id))
+        var disconnectHik = device.Protocol == "海康 MVS" || DeviceRuntime.IsHikCameraConnected(device.Id);
+        if (device.Protocol == DeviceProfile.OptProtocol || disconnectHik)
         {
             IsRunning = true;
             try
             {
-                await DeviceRuntime.DisconnectHikCameraAsync(device.Copy());
+                await Task.Run(() => DeviceRuntime.Stop(device.Id));
+                if (disconnectHik) await DeviceRuntime.DisconnectHikCameraAsync(device.Copy());
                 if (DeviceRuntime.HikCameras?.ManualRun == true) await DeviceRuntime.EndCameraBatchAsync();
             }
             finally { await EndInteractiveRunAsync(); }
         }
+        else DeviceRuntime.Stop(device.Id);
     }
 
     /// <summary>只发布完整成功帧；转移图像所有权并使旧的算子输出失效。</summary>
@@ -215,7 +226,7 @@ public partial class MainViewModel
     /// <summary>将已保存的设备配置引用插入当前流程，配置本身不复制到算子。</summary>
     public void AddDeviceOperation(DeviceProfile device)
     {
-        var capture = device.Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "海康 MVS" or "深视3D" or "SDK 适配器";
+        var capture = device.CanAcquire;
         var action = device.Protocol switch
         {
             "TCP 服务器" or "Modbus TCP 服务器" or "Modbus RTU 从站" => "Start / Connect",

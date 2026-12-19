@@ -1,0 +1,336 @@
+using System.IO;
+using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
+using AiVisionStudio.Services;
+using OpenCvSharp;
+using YamlDotNet.RepresentationModel;
+#if OPT_SCICAM
+using SciCamera.Net;
+using Pixel = SciCamera.Net.SciCam.SciCamPixelType;
+#endif
+
+// dotnet run --project Tests/OptCamera [-- <serial> [<second-serial>]]
+// Without a serial this never opens a physical camera.
+internal static class Program
+{
+    private static void Check(bool valid, string message)
+    {
+        if (!valid) throw new InvalidOperationException(message);
+    }
+
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+        var app = new System.Windows.Application();
+        foreach (var path in new[] { "Themes/Navy.xaml", "Views/ToolEditorResources.xaml" })
+            app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+                { Source = new Uri("/AiVisionStudio;component/" + path, UriKind.Relative) });
+
+        var device = new DeviceProfile
+        {
+            Name = "奥普特1", Protocol = DeviceProfile.OptProtocol, ImageSlot = 3,
+            SerialNumber = args.Length == 0 ? Guid.NewGuid().ToString("N") : args[0],
+            TriggerMode = "软触发"
+        };
+        Check(args.Length <= 2 && !args.Any(string.IsNullOrWhiteSpace), "Pass one or two camera serials");
+        device.Validate();
+        var vm = new MainViewModel();
+        vm.NewProject();
+        TestMultiCamera(vm);
+        TestCleanup();
+        TestNetwork();
+        Task.Run(TestLinkRecovery).GetAwaiter().GetResult();
+        vm.ApplyDevices([device]);
+        var window = new DeviceConfigWindow(vm);
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var list = (System.Windows.Controls.ListBox)window.FindName("_list");
+        Check(list.Items.Count == 1, $"Bound devices: {list.Items.Count}, draft: {window.Devices.Count}");
+        list.SelectedIndex = 0;
+        Check(window.CatalogGroups.Single(g => g.Name == "相机").Entries.Any(e => e.Protocol == device.Protocol), "Camera catalog");
+        Check(((System.Windows.Controls.GroupBox)window.FindName("AreaCameraSection")).Visibility == System.Windows.Visibility.Visible, "Area camera editor");
+        Check(((System.Windows.Controls.Button)window.FindName("_searchCameras")).Content.ToString().Contains("奥普特"), "Search button");
+        Check(((System.Windows.Controls.StackPanel)window.FindName("OptNetworkSection")).Visibility == System.Windows.Visibility.Visible, "OPT network editor");
+        var strobe = (System.Windows.Controls.GroupBox)window.FindName("HikStrobeSection");
+        Check(strobe.Visibility == System.Windows.Visibility.Collapsed, "Hik strobe shown for OPT");
+        window.Devices[0].Protocol = "海康 MVS";
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Check(strobe.Visibility == System.Windows.Visibility.Visible &&
+            ((System.Windows.Controls.StackPanel)window.FindName("OptNetworkSection")).Visibility == System.Windows.Visibility.Collapsed &&
+            ((System.Windows.Controls.Button)window.FindName("_searchCameras")).Content.ToString().Contains("海康"), "Hik camera editor");
+        window.Close();
+        vm.AddDeviceOperation(device);
+        var program = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First();
+        vm.Dispose();
+        var op = program.Operations.Single();
+        var parameters = ParamBag.FromYaml((YamlNode)op.ParametersRaw);
+        var devices = NativeDeviceConfiguration.Read(program.Root);
+        var saved = DeviceAcquireOp.CaptureProfile(devices, parameters);
+        Check(op.Driver == "ES Device Acquire" && saved.SerialNumber == device.SerialNumber &&
+            saved.Protocol == device.Protocol && saved.TriggerMode == "软触发" && parameters.Int("IM Out") == 3, "Project round trip");
+        var overrides = ParamBag.FromYaml(new YamlMappingNode
+        {
+            { "Channel 0", new YamlMappingNode {
+                { "Sensor", device.Name }, { "Enable", "true" }, { "IM Out", "4" },
+                { "Exposure", new YamlMappingNode { { "Enable", "true" }, { "Value", "1200" } } },
+                { "Gain", new YamlMappingNode { { "Enable", "true" }, { "Value", "3" } } }
+            } }
+        });
+        var channel = NativeCaptureOp.CaptureProfiles(devices, overrides).Single();
+        Check(channel.ExposureUs == 1200 && channel.Gain == 3 && devices.Single().ExposureUs == 0, "Channel overrides");
+        var context = new OpContext { Devices = devices, CancellationToken = new CancellationToken(true) };
+        using var runtime = context.DeviceRuntime;
+        using var images = context.Images;
+        context.SetImage(3, new Mat(1, 1, MatType.CV_8UC1));
+        var acquire = new DeviceAcquireOp();
+        Check(!acquire.Run(context, parameters) && images.Get(3) == null, "Canceled acquisition left a stale frame");
+        Console.WriteLine("Editor, project, acquisition routing and cancellation passed.");
+#if OPT_SCICAM
+        var cameras = OptCameraSession.Enumerate();
+        Console.WriteLine($"OPT GigE/USB3 count: {cameras.Count}");
+        TestPixels();
+        context.CancellationToken = default;
+        if (args.Length == 0)
+        {
+            try { acquire.Run(context, parameters); throw new Exception("Missing camera accepted"); }
+            catch (DeviceDisconnectedException ex) when (ex.Message.Contains(device.SerialNumber)) { }
+            Check(images.Get(3) == null, "Published missing camera");
+            Check(runtime.OptStatus(saved).State == "已离线", "Missing camera not marked offline");
+            Check(runtime.InterruptedDevices(devices, (_, _) => { }).Single().Id == saved.Id, "Disconnect not reported");
+            Check(runtime.OfflineDevices().Single().Id == saved.Id, "Offline camera not watched");
+            runtime.Stop(saved.Id);
+            Check(runtime.OfflineDevices().Length == 0 && runtime.OptSummary().Summary == "", "Manual disconnect must stop automatic retries");
+            Console.WriteLine("Missing camera, recovery queue and manual disconnect passed.");
+            return;
+        }
+
+        Check(runtime.ConnectAreaCameraAsync(saved, default).GetAwaiter().GetResult(), "Open failed");
+        if (args.Length == 2)
+        {
+            var second = saved.Copy();
+            second.Name = "奥普特2";
+            second.Id = Guid.NewGuid().ToString("N");
+            second.SerialNumber = args[1];
+            Check(runtime.ConnectAreaCameraAsync(second, default).GetAwaiter().GetResult(), "Second open failed");
+            void Grab(DeviceProfile profile)
+            {
+                using var frame = DeviceService.AcquireAsync(profile, "", default, runtime).GetAwaiter().GetResult();
+                Check(frame.Image?.Empty() == false, $"Missing frame: {profile.Name}");
+            }
+            Parallel.Invoke(() => Grab(saved), () => Grab(second));
+            runtime.Stop(second.Id);
+            Check(!runtime.IsConnected(second) && runtime.IsConnected(saved), "Disconnect affected another camera");
+        }
+        foreach (var mode in new[] { "软触发", "连续" })
+        {
+            devices.Single().TriggerMode = mode;
+            for (int i = 0; i < 3; i++)
+            {
+                Check(acquire.Run(context, parameters), mode);
+                var image = images.Get(3);
+                Check(image != null && !image.Empty(), "Empty IM3");
+                Console.WriteLine($"{mode} IM3 {image.Width}x{image.Height} {image.Type()}");
+            }
+        }
+        runtime.Stop(saved.Id);
+        Check(!runtime.IsConnected(saved), "Disconnect failed");
+#else
+        Console.WriteLine("Built without OPT SDK. SDK tests skipped.");
+#endif
+    }
+
+    private static void TestNetwork()
+    {
+        static uint Ip(string address) => BitConverter.ToUInt32(System.Net.IPAddress.Parse(address).GetAddressBytes());
+        var mask = Ip("255.255.255.0");
+        var network = new OptNetwork(Ip("192.168.2.12"), mask, Ip("192.168.2.3"), mask);
+        Check(network.Address == "192.168.2.12" && !network.Mismatch, "GigE address byte order");
+        Check((network with { AdapterIp = Ip("192.168.3.10") }).Mismatch, "Mismatched subnet");
+        Check(OptNetwork.PacketSize(0, 1500, 9000, 576, 9000, 8) == 1496, "MTU alignment");
+        Check(OptNetwork.PacketSize(0, 9000, 1500, 576, 9000, 4) == 1500, "Do not enable jumbo automatically");
+        Check(OptNetwork.PacketSize(-1, 1500, 9000, 576, 9000, 4) == 9000, "Preserve packet size");
+        foreach (var invalid in new[] { 575, 1499, 9000 })
+        {
+            try { OptNetwork.PacketSize(invalid, 1500, 1024, 576, 9000, 4); throw new Exception("Invalid packet size accepted"); }
+            catch (ArgumentException) { }
+        }
+        var status = new OptCameraStatus();
+        status.Begin(new DeviceProfile());
+        status.Adapter = network.Local;
+        status.LinkSpeed = 1_000_000_000;
+        status.Record(true, 4096, 3, 4, 2);
+        status.Record(false, 0, 5, 2, 1);
+        var text = status.Describe(820);
+        Check(text.Contains("丢包 8") && text.Contains("请求重发 6") && text.Contains("已重发 3") &&
+            text.Contains("不完整帧 1") && text.Contains("80%"), "Network counters and capacity warning");
+        Check(!status.Describe(500).Contains("80%"), "Spurious capacity warning");
+        Console.WriteLine("GigE subnet, MTU, packet statistics and bandwidth warnings passed.");
+    }
+
+    private static async Task TestLinkRecovery()
+    {
+        using var runtime = new DeviceRuntime();
+        var device = new DeviceProfile { Name = "OPT", Protocol = DeviceProfile.OptProtocol };
+        Check(!runtime.IsReadyForInspection(device), "Unconnected camera passed startup check");
+        var active = new HashSet<string> { device.Id };
+        bool Interrupted() => runtime.CheckOptInterrupts(active);
+        var status = runtime.OptCamera(device).Status;
+        status.Begin(device);
+        status.Serial = "Pinned";
+        using var first = new OptCameraLink();
+        status.Link = first;
+        status.State = "等待硬触发";
+        OptCameraLink.Notify(first.Tag, false);
+        Check(first.Skipped == 1 && !Interrupted(), "Skip notification is not disconnection");
+        var gate = new CaptureSignalGate(new DeviceProfile { Protocol = "TCP 服务器" });
+        using var timeout = new CancellationTokenSource(3000);
+        var waiting = gate.WaitForShotAsync(_ => Task.FromResult(true), _ => { }, timeout.Token, Interrupted);
+        OptCameraLink.Notify(first.Tag, true);
+        Check((await waiting).ReceivedAt == 0, "Offline event should interrupt waiting without issuing a shot");
+        Check(runtime.OptStatus(device).State == "已离线", "Offline state");
+        Check(runtime.InterruptedDevices([device], (_, _) => { }).Single() == device, "Recovery target");
+        Check(!runtime.CheckOptInterrupts(new HashSet<string> { "other" }), "Excluded camera interrupted remaining devices");
+        new CaptureSignalGate.Decoder(gate).Feed("1\n"u8);
+        gate.DiscardPendingShots();
+        first.Dispose();
+        status.Link = null;
+        status.State = "已离线";
+        status.Begin(device.Copy());
+        Check(status.State == "重连中" && status.Serial == "Pinned", "Reconnect must preserve resolved serial");
+        using var next = new OptCameraLink();
+        status.Link = next;
+        status.State = "已连接";
+        OptCameraLink.Notify(first.Tag, true);
+        Check(!Interrupted() && runtime.OptSummary().Summary.Contains("已连接"), "Late callback affected new connection");
+        var pending = gate.WaitForShotAsync(_ => Task.FromResult(true), _ => { }, timeout.Token, Interrupted);
+        Check(!pending.IsCompleted, "Old command replayed on reconnect");
+        new CaptureSignalGate.Decoder(gate).Feed("1\n"u8);
+        Check((await pending).ReceivedAt > 0, "Fresh shot not accepted");
+        gate.Close();
+        Console.WriteLine("Offline notification, shot wait, serial pinning, stale callback and fresh-trigger recovery passed.");
+    }
+
+    private static void TestMultiCamera(MainViewModel vm)
+    {
+        DeviceProfile Camera(string name, string serial) => new()
+        {
+            Protocol = DeviceProfile.OptProtocol, Name = name, SerialNumber = serial
+        };
+        var left = Camera("Left", " ABC123 ");
+        var right = Camera("Right", "abc123");
+        Check(DeviceRuntime.SameAreaCamera(left, right), "Serial normalization");
+        void RejectDuplicate()
+        {
+            try { vm.ApplyDevices([left, right]); throw new Exception("Accepted duplicate OPT camera"); }
+            catch (ArgumentException ex) when (ex.Message.Contains("Left") && ex.Message.Contains("Right")) { }
+        }
+        RejectDuplicate();
+        right.Enabled = false;
+        vm.ApplyDevices([left, right]);
+        right.Enabled = true;
+        left.SerialNumber = right.SerialNumber = "";
+        RejectDuplicate();
+        right.CameraIndex = 1;
+        right.OptPacketSize = 1440;
+        right.OptPacketDelay = 300;
+        vm.ApplyDevices([left, right]);
+        Check(vm.ReadDevices().Count == 2, "Distinct indexes");
+        var stored = vm.ReadDevices().Single(d => d.Id == right.Id);
+        Check(stored.OptPacketSize == 1440 && stored.OptPacketDelay == 300, "Network settings round trip");
+        stored.OptPacketDelay = 301;
+        Check(!DeviceRuntime.SameAreaConfiguration(stored, right), "Changed packet delay must reconfigure the camera");
+        stored.OptPacketDelay = -2;
+        try { stored.Validate(); throw new Exception("Invalid delay accepted"); }
+        catch (ArgumentException) { }
+        using var noSerial = new OptCameraLease("USB", "", 0, null, "USB guid1");
+        try { using var again = new OptCameraLease("USB", null, 1, null, "USB guid1"); throw new Exception("Lost hardware ID"); }
+        catch (ArgumentException ex) when (ex.Message.Contains("占用")) { }
+
+        // Two logical devices resolved to the same serial, even with different fallback indices.
+        var owners = new System.Collections.Concurrent.ConcurrentBag<OptCameraLease>();
+        Parallel.For(0, 32, i =>
+        {
+            try { owners.Add(new OptCameraLease($"Device{i}", i % 2 == 0 ? " ABC123 " : "abc123", i, null)); }
+            catch (ArgumentException ex) when (ex.Message.Contains("占用")) { }
+        });
+        Check(owners.Count == 1, "Concurrent opens must have a single owner");
+        using var other = new OptCameraLease("Right", "DEF456", 0, null);
+        var winner = owners.Single();
+        winner.Dispose();
+        using var replacement = new OptCameraLease("Left", "ABC123", 1, null);
+        winner.Dispose();
+        foreach (string serial in new[] { "ABC123", "DEF456" })
+        {
+            try { using var duplicate = new OptCameraLease("Duplicate", serial, 0, null); throw new Exception("Lost camera owner"); }
+            catch (ArgumentException ex) when (ex.Message.Contains("占用")) { }
+        }
+        Console.WriteLine("Multi-camera configuration, concurrent ownership and independent disconnect passed.");
+    }
+
+    private static void TestCleanup()
+    {
+        var order = new List<string>();
+        var warnings = new List<string>();
+        var camera = new OptCameraLease("Test", "F01", 0, warnings.Add)
+        {
+            StopGrabbing = () => { order.Add("stop"); return 9; },
+            CloseDevice = () => { order.Add("close"); throw new IOException("close exception"); },
+            DeleteDevice = () => { order.Add("delete"); return 11; }
+        };
+        using var copy = new Mat(1, 1, MatType.CV_8UC1);
+        try
+        {
+            camera.CopyPayload(1, _ => copy, _ => { order.Add("free"); return 8; });
+            throw new Exception("Published a frame after failed FreePayload");
+        }
+        catch (IOException ex) when (ex.Message.Contains("0x00000008")) { }
+        Check(copy.IsDisposed, "Mat leaked after failed FreePayload");
+        try
+        {
+            camera.CopyPayload(2, _ => throw new InvalidDataException("bad image"),
+                _ => { order.Add("free"); throw new IOException("free exception"); });
+            throw new Exception("Missing image error");
+        }
+        catch (InvalidDataException ex) when (ex.Message == "bad image") { }
+        camera.Dispose();
+        camera.Dispose();
+        Check(order.SequenceEqual(["free", "free", "stop", "close", "delete"]), "Release order / duplicate release");
+        Check(warnings.Count == 5 && warnings.All(w => w.Contains("F01")) && warnings.Last().Contains("0x0000000B"), "Cleanup diagnostics");
+        order.Clear();
+        using (var partial = new OptCameraLease("Retry", "F01", 0, _ => throw new IOException("log failure")))
+        {
+            partial.DeleteDevice = () => { order.Add("delete"); return 7; };
+        }
+        Check(order.SequenceEqual(["delete"]), "Failed open must only release acquired resources");
+        using var reopened = new OptCameraLease("Retry", "F01", 0, null);
+        reopened.StopGrabbing = () => { order.Add("stop"); return 0; };
+        Check(reopened.Stop() && reopened.Stop() && !reopened.Streaming && order.Count == 2, "Double stop");
+        Console.WriteLine("Payload, stop, close, delete and partial-open failure handling passed.");
+    }
+
+#if OPT_SCICAM
+    private static void TestPixels()
+    {
+        var attr = new SciCam.SCI_CAM_IMAGE_ATTRIBUTE { width = 64, height = 48, pixelType = Pixel.Mono8, paddingX = 4 };
+        using var raw = new Mat(48, 68, MatType.CV_8UC1, Scalar.All(23));
+        raw.Set<byte>(1, 0, 77);
+        using var mono = OptCameraSession.CopyImage(attr, raw.Data);
+        raw.SetTo(Scalar.All(0));
+        Check(mono.At<byte>(1, 0) == 77, "Mono8 stride or ownership");
+        attr.paddingX = 0;
+        attr.pixelType = Pixel.RGB8;
+        using var rgb = new Mat(48, 64, MatType.CV_8UC3, new Scalar(5, 25, 255));
+        using var bgr = OptCameraSession.CopyImage(attr, rgb.Data);
+        Check(bgr.At<Vec3b>(0, 0) == new Vec3b(255, 25, 5), "RGB order");
+        attr.pixelType = Pixel.Mono12;
+        using var gray12 = new Mat(48, 64, MatType.CV_16UC1, Scalar.All(2048));
+        using var gray8 = OptCameraSession.CopyImage(attr, gray12.Data);
+        Check(gray8.Type() == MatType.CV_8UC1 && gray8.At<byte>(16, 16) is >= 127 and <= 129, "Mono12 scaling");
+        attr.pixelType = Pixel.BayerRG8;
+        using var bayer = new Mat(48, 64, MatType.CV_8UC1, Scalar.All(42));
+        using var color = OptCameraSession.CopyImage(attr, bayer.Data);
+        Check(color.Type() == MatType.CV_8UC3 && color.At<Vec3b>(16, 16).Item0 == 42, "Bayer conversion");
+        Console.WriteLine("Mono8, RGB8, SDK Mono12 and BayerRG8 conversions passed.");
+    }
+#endif
+}

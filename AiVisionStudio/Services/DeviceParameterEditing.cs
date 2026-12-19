@@ -24,8 +24,7 @@ public partial class MainViewModel
                 continue;
             if (SelectedOperation.Driver == "ES Sszn Parameter" && device.Protocol != "深视3D")
                 continue;
-            if (SelectedOperation.Driver == "ES Device Acquire" && device.Protocol is not
-                ("图像文件" or "点云 PCD" or "USB / DirectShow" or "海康 MVS" or "深视3D" or "SDK 适配器"))
+            if (SelectedOperation.Driver == "ES Device Acquire" && !device.CanAcquire)
                 continue;
             node.Options.Add(new OptionItem
             {

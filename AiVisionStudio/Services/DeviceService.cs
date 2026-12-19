@@ -47,7 +47,7 @@ public static partial class DeviceService
             return (runtime ?? throw new InvalidOperationException("没有工程设备会话")).Start(p);
         if (p.Protocol == "深视3D")
             return (await Sszn3DService.TestConnectionAsync(p, directory, token)).Message;
-        if (p.Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "海康 MVS")
+        if (p.Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" || p.IsAreaCamera)
         {
             using var frame = await AcquireAsync(p, directory, token, runtime);
             if (frame.IsCanceled || token.IsCancellationRequested)
