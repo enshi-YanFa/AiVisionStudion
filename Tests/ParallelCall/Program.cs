@@ -13,8 +13,9 @@ internal static class Program
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Contains("--engine-only")) { CheckEngine(); return; }
         var app = new System.Windows.Application();
         foreach (var path in new[] { "Themes/Navy.xaml", "Views/ToolEditorResources.xaml" })
             app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
@@ -73,7 +74,13 @@ internal static class Program
         Check(main.Operations.Single().State == OpState.Ok, "Editor preflight/run failed: " + vm.Status);
         vm.Dispose();
         Console.WriteLine("Editor and project round trip passed");
+        CheckEngine();
+    }
 
+    private static void CheckEngine()
+    {
+        CheckPipeline(6);
+        CheckPipeline(24);
         Run(1);
         Run(2);
         Run(6);
@@ -89,6 +96,61 @@ internal static class Program
         Run(30, cancel: true);
         Run(129);
         Run(30, legacyLimit: -1);
+    }
+
+    private sealed class Stage(string driver, Action<int, CancellationToken> execute) : IOperator
+    {
+        public string Driver => driver;
+        public bool Run(OpContext context, ParamBag parameters)
+        {
+            execute(parameters.Int("Index"), context.CancellationToken);
+            return true;
+        }
+    }
+
+    private static void CheckPipeline(int count)
+    {
+        using var captures = new CountdownEvent(count);
+        using var firstDetection = new ManualResetEventSlim();
+        using var detections = new CountdownEvent(count);
+        var captured = new bool[count];
+        OperatorRegistry.Register(new Stage("TestCapture", (index, token) =>
+        {
+            captures.Signal();
+            Check(captures.Wait(5000, token), "Captures queued in batches");
+            // The last camera only returns once another branch is detecting.
+            if (index == count - 1) Check(firstDetection.Wait(5000, token), "Cross-camera wait");
+            captured[index] = true;
+        }));
+        OperatorRegistry.Register(new Stage("TestDetect", (index, token) =>
+        {
+            Check(captured[index], "Detection before local capture");
+            firstDetection.Set();
+            detections.Signal();
+            Check(detections.Wait(5000, token), "Detections queued in batches");
+        }));
+        var values = new YamlMappingNode { { "Target Count", count.ToString() } };
+        var programs = new List<ProgramModel>();
+        for (int i = 0; i < count; i++)
+        {
+            var program = new ProgramModel { Name = "Camera" + i };
+            foreach (string stage in new[] { "TestCapture", "TestDetect" })
+                program.Operations.Add(new Operation { Name = stage, Driver = stage,
+                    ParametersRaw = new YamlMappingNode { { "Index", i.ToString() } } });
+            programs.Add(program);
+            values.Add("Target" + (i + 1), new YamlMappingNode { { "Program", program.Name } });
+        }
+        var call = new Operation { Driver = "Parallel Call", Name = "Pipeline",
+            ParametersRaw = new YamlMappingNode { { "value", values } } };
+        var engine = new ExecutionEngine();
+        engine.ConfigurePrograms(programs);
+        try
+        {
+            engine.Run([call], (s, error) => { if (error) Console.WriteLine(s); });
+            Check(call.State == OpState.Ok && detections.IsSet, "Pipeline failed: " + call.ErrorMessage);
+            Console.WriteLine($"Capture and detection overlap passed: {count} branches");
+        }
+        finally { engine.Reset(); }
     }
 
     private static void CheckCountButtons(ParameterNode count, int width, bool add)
@@ -122,7 +184,7 @@ internal static class Program
         bool waitForIo = false, bool keepImage = true)
     {
         using var stop = new CancellationTokenSource();
-        int limit = count <= 8 ? count : Math.Min(count, Math.Clamp(Environment.ProcessorCount, 2, 16));
+        int limit = count;
         var probe = new Probe(cancel ? stop : null, waitForIo, keepImage);
         OperatorRegistry.Register(probe);
         var values = new YamlMappingNode { { "Target Count", count.ToString() } };
