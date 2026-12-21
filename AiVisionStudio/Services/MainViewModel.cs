@@ -614,6 +614,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         FlushLogs();
         _interactiveCancellation = null;
         IsRunning = false;
+        // 单步暂停会在本轮结果发布后选中下一行，取消运行也可能没有经过 FinishRun。
+        if ((_selectedOutputsPending || _pinnedOutputPending) && !_disposeRequested && !StudioRunDisplaySuspended)
+            RefreshSelectedOutputs(refreshPanel: _pinnedOutputPending);
         if (_disposeRequested)
             DisposeIdleResources();
     }
@@ -797,6 +800,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         _engine.Reset();
         ClearImageSourceLabels();
         InvalidateNativeExecution();
+        PinOperationOutputs(null);
         SelectedProgram = null;
         Programs.Clear();
         foreach (var p in programs)
@@ -968,6 +972,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         _engine.Reset();
         ClearImageSourceLabels();
         InvalidateNativeExecution();
+        PinOperationOutputs(null);
         SelectedProgram = null;
         Programs.Clear();
         foreach (var program in ProjectFile.Create())
@@ -1024,6 +1029,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         RefreshPageResults(clear: true);
         IsDirty = _invalidParameters.Count > 0 || _nodeDrafts.Count > 0 || ProjectFile.Serialize(Programs) != _savedDocument;
         RefreshFlowSummaries();
+        ReconcilePinnedOperation();
         System.Windows.Input.CommandManager.InvalidateRequerySuggested();
     }
 
@@ -1204,6 +1210,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         op.Enabled = !op.Enabled;
         op.State = op.Enabled ? OpState.None : OpState.Disabled;
         AfterEdit();
+        if (op == SelectedOperation || op == _pinnedOperation) RefreshSelectedOutputs(refreshPanel: op == _pinnedOperation);
     }
 
     public void ToggleBreakpoint(Operation op)
@@ -1239,10 +1246,13 @@ public partial class MainViewModel : INotifyPropertyChanged
             _selectedOp = value;
             if (_selectedOp != null)
                 _selectedOp.IsSelected = true;
+            // 运行中切换行时，不读取工作线程正在替换的变量池或图像。
+            _selectedOutputsPending = IsRunning && _selectedOp != null;
+            if (_selectedOutputsPending) SelectedOutputs.Clear();
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasSelection));
             LoadParams();
-            RefreshSelectedOutputs();
+            if (!_selectedOutputsPending) RefreshSelectedOutputs(refreshPanel: false);
         }
     }
 
@@ -1264,6 +1274,12 @@ public partial class MainViewModel : INotifyPropertyChanged
         var def = DriverCatalog.Get(_selectedOp.Driver);
         bool parallel = _selectedOp.Driver == "Parallel Call";
         if (parallel) seen.Add(ParallelCallSettings.LegacyConcurrency);
+        // Keep the old, unsupported coordinate fields in saved projects but
+        // don't present them as inputs to the length calibration tools.
+        if (_selectedOp.Driver == "2D Calib Trans")
+            seen.UnionWith(["Coordinate", "Angle", "Coordinate Type", "Refresh Signal", "Coordinate Point", "Coordinate Point Display"]);
+        if (_selectedOp.Driver == "2D Unit Conversion")
+            seen.UnionWith(["Pixel Pitch", "Pixel Correction Equivalent", "Refresh Signal"]);
         var acquire = _selectedOp.Driver == "ES Device Acquire";
         var deviceKey = GetChild(values, "Device")?.ToString();
         var camera = acquire ? ReadDevices().FirstOrDefault(d => d.Id == deviceKey || d.Name == deviceKey) : null;

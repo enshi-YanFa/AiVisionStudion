@@ -32,6 +32,9 @@
                     <TextBlock Text="{Binding ToolTitle}" ToolTip="{Binding ToolTitle}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Button x:Name="BoardGuideButton" Content="引导拍摄" Visibility="Collapsed"
+                            Style="{StaticResource ToolActionButton}" Width="95" Margin="0,0,8,0"
+                            ToolTip="实时定位圆点板，逐张保存，完成后一键标定" Click="OnBoardGuide"/>
                     <Button x:Name="ControllerParametersButton" Content="相机参数…" Visibility="Collapsed"
                             IsEnabled="{Binding CanEdit}" Style="{StaticResource ToolActionButton}" Width="95" Margin="0,0,8,0"
                             ToolTip="在线读取和修改所选深视相机的参数" Click="OnControllerParameters"/>

@@ -13,6 +13,7 @@ public partial class MainViewModel
 {
     public ObservableCollection<ParameterGroup> ParameterGroups { get; } = new();
     public ObservableCollection<VarRow> SelectedOutputs { get; } = new();
+    private bool _selectedOutputsPending;
     public bool HasParameterErrors => _invalidParameters.Count > 0 || _nodeDrafts.Count > 0;
     private readonly Dictionary<(string Operation, string Path), (string Value, string Error)> _nodeDrafts = new();
     internal static bool IsDeepLearningInspection(string driver) => driver is "ONNX Segmentation" or "HALCON DL Inference";
@@ -44,20 +45,24 @@ public partial class MainViewModel
     private string _lastParameterWindowKind;
     public bool Is3DTool => DriverCatalog.Get(SelectedOperation?.Driver)?.Is3D == true
         || (SelectedOperation?.Driver?.Contains("PointCloud", StringComparison.OrdinalIgnoreCase) ?? false);
-    public string SelectedResult => InspectionState() ?? (SelectedOperation?.State switch
+    public string SelectedResult => _selectedOutputsPending ? "等待输出" : ResultFor(SelectedOperation, SelectedOutputs.Count > 0);
+
+    private string ResultFor(Operation op, bool hasOutputs) => op?.Enabled == false ? "已禁用"
+        : InspectionState(op) ?? (op?.State switch
     {
         OpState.Ok => "OK",
-        OpState.Fail when SelectedOperation.Driver == "HALCON DL Inference" => "推理失败",
+        OpState.Fail when op.Driver == "HALCON DL Inference" => "推理失败",
         OpState.Fail => "NG",
         OpState.Running => "运行中",
         OpState.Disabled => "已禁用",
+        OpState.None when hasOutputs => "上次输出",
         _ => "未测试"
     });
-    private string InspectionState()
+    private string InspectionState(Operation op)
     {
-        if (SelectedOperation?.State is not (OpState.Ok or OpState.Fail) || !LastOpOutputs.TryGetValue(SelectedOperation.Uuid, out var report) || report.Get("InspectionCompleted") is not true)
+        if (op?.State is not (OpState.Ok or OpState.Fail) || !LastOpOutputs.TryGetValue(op.Uuid, out var report) || report.Get("InspectionCompleted") is not true)
             return null;
-        var state = (IsDeepLearningInspection(SelectedOperation.Driver) ? report.Get("State") : null) ?? report.Get("Seal.State") ?? report.Get("Weld3D.State") ?? report.Get("Weld.State");
+        var state = (IsDeepLearningInspection(op.Driver) ? report.Get("State") : null) ?? report.Get("Seal.State") ?? report.Get("Weld3D.State") ?? report.Get("Weld.State");
         return state?.ToString() == "REVIEW" ? "REVIEW · 待复核" : state?.ToString();
     }
 
@@ -177,7 +182,31 @@ public partial class MainViewModel
             Specification = spec,
             ToolTip = name == "IM Out" && DriverCatalog.Get(driver)?.HasOverlayOutput == true
                 ? "跟随输入时在原图上显示标注。另选 IM 会替换该层底图，标注不改变图像像素。"
-                : ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
+                : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
+                : driver == "2D Calib Trans" ? name switch
+                {
+                    "Full Field" => "固定相机和测量高度。小板可用顶部引导拍摄，大板可选择单张分区拟合。",
+                    "Single Board" => "适用于等间距对称圆点阵列，至少 5 行 5 列，圆心需覆盖画面九区。适合固定平面的尺寸补偿，另拍独立样本复核。",
+                    "Field Directory" => "每个相机单独建文件夹。只放同一标定板的原图，不混放其他图片。按阵列中心检查九个位置，逐区留出验证。",
+                    "File" => "使用对称圆点板原图。留空用输入图层，另选照片时可指定其他输出图层查看圆心。标定板与工件测量面应等高、平行于成像面。",
+                    "Export File" => "选择 .escal 保存位置后点一键标定。留空仅预览。每次运行都会重新标定，生成后生产流程只需保留应用控件。",
+                    "Columns" or "Rows" => "按圆心数量填写。C25-1.25 每行、每列均为 7 个点，共 49 点。",
+                    "Spacing mm" => "相邻圆心的实际距离。C25-1.25 为 2.5 mm，首尾 6 个间隔合计 15 mm。",
+                    "Diameter mm" => "单个圆点的直径，用于在原图定位亚像素边缘。C25-1.25 填 1.25 mm。",
+                    "Light Dots" => "白底黑点保持关闭。黑底白点打开。",
+                    "Max Error mm" => "0 仅报告误差。正值限制单图留点或多图分区验证最大误差，以及相邻圆心距最大误差。超出时不写文件。请另用标准件复核。",
+                    _ => null
+                } : driver == "2D Unit Conversion" ? name switch
+                {
+                    "Field Action" => "一键标定验证自动识别原图圆心，核对横纵间距和整行整列跨度。测量板外尺寸请在校正图上找线、线线测量，再用校正图长度换算。",
+                    "Check Limit" => "0 只显示误差。大于 0 时，任何相邻间距或整行整列跨度超过上限都标红并判为 NG。",
+                    "Check CSV" => "可选。每次验证完成更新同名报告。复用标定照片只能自检，实际精度请用独立标准件验证。",
+                    "Point1 Input" or "Point2 Input" => "使用原图像素坐标，可绑定上游点到点距离的原图端点。不要输入已校正的坐标。",
+                    "Allow Extrapolation" => "默认关闭。超出已识别圆心凸包时拒绝测距，校正图该区域置黑。开启后会警告，外推区域须另外验证。",
+                    "File" => "加载同一相机、镜头、工作距离及分辨率生成的 .escal 标定文件。换镜头、变焦或测量面改变后需重新标定。",
+                    "Pixel Length" => "绑定距离、宽度或直径等像素长度。输出为毫米。请勿输入面积、角度或单个坐标。",
+                    _ => null
+                } : ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
                 driver == MultiShotSession.Trigger ? name switch
                 {
                     "Device" => "仅用于首行。以设备寄存器地址为起点，连续读指令、工件号、拍位。下一步放置采集工具。",
@@ -534,6 +563,11 @@ public partial class MainViewModel
                 node.Error = node.Path.Length == 1 ? Params.FirstOrDefault(p => p.Name == node.Name)?.Error ?? "" : "";
             }
             node.IsVisible = (node.Parent?.IsVisible ?? true) && MatchDependencies(values, node.Specification?.Depends, node);
+            if (SelectedOperation.Driver == "Basic Line Find" && node.Path is ["Region"] &&
+                GetChild(values as YamlMappingNode, "Board Side")?.ToString() is "左边" or "右边" or "上边" or "下边")
+                node.IsVisible = false;
+            if (SelectedOperation.Driver == "2D Calib Trans" && node.Name is "IM In" or "IM Out"
+                && ReadBoolean(values, "Full Field") && !ReadBoolean(values,"Single Board")) node.IsVisible = false;
             if (areaSensors != null && node.Path is [var channelName, "Exposure" or "Gain"])
                 node.IsVisible &= areaSensors.Contains(AtPath(values, [channelName, "Sensor"])?.ToString());
             var bindPath = BindingPath(node);
@@ -897,7 +931,7 @@ public partial class MainViewModel
         if (!UseNativeKernel && output != input && DriverCatalog.Get(SelectedOperation?.Driver)?.Is2D == true &&
             layers.Second == null && !Images.WrittenBy(output, SelectedOperation.Uuid))
             return input;
-        var completed = SelectedOperation?.State == OpState.Ok || InspectionState() != null ||
+        var completed = SelectedOperation?.State == OpState.Ok || InspectionState(SelectedOperation) != null ||
             SelectedOperation?.State == OpState.Fail && Images.WrittenBy(output, SelectedOperation.Uuid);
         return completed && output >= 0 && (Images.Has(output) || Clouds.Get(output) != null) ? output : input;
     }
@@ -999,22 +1033,29 @@ public partial class MainViewModel
         finally { await EndInteractiveRunAsync(); }
     }
 
-    private void RefreshSelectedOutputs()
+    private void RefreshSelectedOutputs(bool refreshPanel = true)
     {
+        _selectedOutputsPending = false;
         SelectedOutputs.Clear();
-        if (UseNativeKernel && SelectedOperation != null && _nativeRawOutputs.TryGetValue(SelectedOperation.Uuid, out var raw)
+        foreach (var row in ReadOutputRows(SelectedOperation)) SelectedOutputs.Add(row);
+        OnPropertyChanged(nameof(SelectedResult));
+        if (refreshPanel && _pinnedOperation != null)
+            RefreshPinnedOutputs(SelectedOperation == _pinnedOperation ? SelectedOutputs : null);
+    }
+
+    private IEnumerable<VarRow> ReadOutputRows(Operation op)
+    {
+        if (op is not { Enabled: true, State: not OpState.Disabled }) yield break;
+        if (UseNativeKernel && _nativeRawOutputs.TryGetValue(op.Uuid, out var raw)
             && raw.TryGetProperty("outputs", out var fields))
         {
             foreach (var field in fields.EnumerateArray())
-                SelectedOutputs.Add(VarRow.FromNative(field));
-            OnPropertyChanged(nameof(SelectedResult));
-            return;
+                yield return VarRow.FromNative(field);
         }
-        if (SelectedOperation != null && _engine.Context.OpOutputs.TryGetValue(SelectedOperation.Uuid, out var output))
+        else if (_engine.Context.OpOutputs.TryGetValue(op.Uuid, out var output))
             foreach (var pair in output.All)
-                SelectedOutputs.Add(VarRow.FromOwned(pair.Key, pair.Value,
-                    signedHeight: SelectedOperation.Driver == "Seal Face Height" && pair.Key == "height_mm"));
-        OnPropertyChanged(nameof(SelectedResult));
+                yield return VarRow.FromOwned(pair.Key, pair.Value,
+                    signedHeight: op.Driver == "Seal Face Height" && pair.Key == "height_mm");
     }
 
     private static string FormatOutput(object value)

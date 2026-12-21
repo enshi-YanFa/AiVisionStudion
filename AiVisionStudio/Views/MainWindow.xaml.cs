@@ -638,11 +638,25 @@ public partial class MainWindow : Window
         _lastRunClick = null;
         if (!open) return;
         item.IsSelected = true;
+        ShowOperationOutputs(operation);
         e.Handled = true;
         OnShowParams(sender, e);
     }
 
-    private void OnRunPreviewMouseUp(object sender, MouseButtonEventArgs e) => _runDragCandidate = null;
+    private void OnRunPreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        _runDragCandidate = null;
+        // 拖动、行内按钮和执行指针跳转不改变查看对象。重复点击同一行也能从全局变量切回。
+        if (e.ChangedButton == MouseButton.Left && _lastRunClick is { } op &&
+            (e.OriginalSource == RunList || RunGestureItem(e.OriginalSource as DependencyObject)?.Content == op))
+            ShowOperationOutputs(op);
+    }
+
+    private void ShowOperationOutputs(Operation op)
+    {
+        if (_vm.PinOperationOutputs(op) && OutputsTab.IsChecked == true) ScrollVariablesToTop();
+        OutputsTab.IsChecked = true;
+    }
 
     private void OnRunMouseLeave(object sender, MouseEventArgs e)
     {
@@ -937,10 +951,13 @@ public partial class MainWindow : Window
         _vm.Status = "已恢复默认布局";
     }
     private void OnRestoreImagePanes(object sender, RoutedEventArgs e) => ImageWorkspace.RestorePanes();
-    private void OnGlobalVariables(object sender, RoutedEventArgs e)
-    { VariablesTitle.Text = "全局变量"; VariablesTree.SetBinding(ItemsControl.ItemsSourceProperty, new System.Windows.Data.Binding(nameof(MainViewModel.GlobalVars))); }
-    private void OnOperationOutputs(object sender, RoutedEventArgs e)
-    { VariablesTitle.Text = "算子输出"; VariablesTree.SetBinding(ItemsControl.ItemsSourceProperty, new System.Windows.Data.Binding(nameof(MainViewModel.SelectedOutputs))); }
+    private void OnVariablesTabChecked(object sender, RoutedEventArgs e) => ScrollVariablesToTop();
+    private void ScrollVariablesToTop()
+    {
+        // 仅切换步骤或页签时复位。同一步重新测试时保留当前阅读位置。
+        if (VariablesTree?.Template?.FindName("_tv_scrollviewer_", VariablesTree) is ScrollViewer scroll)
+            scroll.ScrollToTop();
+    }
     private void OnVariableExpanded(object sender, RoutedEventArgs e)
     { if (e.OriginalSource is TreeViewItem { DataContext: VarRow row }) row.Expand(); }
     private void OnTileImages(object sender, RoutedEventArgs e) => ImageWorkspace.TilePanes();

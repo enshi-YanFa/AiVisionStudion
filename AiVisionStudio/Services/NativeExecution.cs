@@ -28,6 +28,7 @@ public partial class MainViewModel
             //Backend = value ? "原版参照内核待连接" : "自有源码内核（校准中）";
             AuthText = value ? "原版参照" : "自有源码";
             OnPropertyChanged();
+            PinnedOutputs.Clear();
             RefreshSelectedOutputs(); RefreshGlobalVars();
             ImageChanged?.Invoke(this, EventArgs.Empty);
         }

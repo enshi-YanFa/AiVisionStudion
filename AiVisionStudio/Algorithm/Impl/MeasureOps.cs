@@ -180,6 +180,8 @@ public class P2PMeasureOp : MeasureOp
         var d = Geo.Dist(a, b);
         var ang = Geo.AngleDeg(a, b);
         Report(ctx, "P2P.Distance", d);
+        ctx.Vars.Set("原图端点1", DetectionOverlay2D.XY(a.X, a.Y));
+        ctx.Vars.Set("原图端点2", DetectionOverlay2D.XY(b.X, b.Y));
         Report(ctx, "P2P.Angle", ang);
         Report(ctx, "P2P.MidX", (a.X + b.X) / 2);
         Report(ctx, "P2P.MidY", (a.Y + b.Y) / 2);
@@ -294,6 +296,12 @@ public class L2LMeasureOp : MeasureOp
         Report(ctx, "L2L.Distance", d);
         Report(ctx, "L2L.DistanceStart", d1);
         Report(ctx, "L2L.DistanceEnd", d2);
+        if (FieldMeasurement.ScaleFor(ctx.Images.Get(p.Int("IM In"))) is double scale)
+        {
+            ctx.Vars.Set("起点间距mm", d1 * scale);
+            ctx.Vars.Set("终点间距mm", d2 * scale);
+            ctx.Vars.Set("两端间距差mm", Math.Abs(d1 - d2) * scale);
+        }
         Report(ctx,"AbsDistance",Math.Abs(d));Report(ctx,"Angle",Geo.LineAngle(a1,b1,a2,b2));
         DetectionOverlay2D.Segment(ctx,p,Driver,"Line1",a1,b1);DetectionOverlay2D.Segment(ctx,p,Driver,"Line2",a2,b2);
         if(Geometry2DMath.Intersection(a1,b1,a2,b2,out var intersection)){Report(ctx,"Intersection Point X",intersection.X);Report(ctx,"Intersection Point Y",intersection.Y);DetectionOverlay2D.Marker(ctx,p,Driver,"Intersection",intersection);}

@@ -37,6 +37,21 @@ public partial class ParamsWindow : Window
         _vm = vm;
         _openController = openController;
         DataContext = vm;
+        if (vm.SelectedOperation?.Driver == "2D Unit Conversion" &&
+            vm.AllParameterNodes.FirstOrDefault(n => n.Name == "Field Action") is {} mode)
+        {
+            TestButton.Width = 112;
+            PropertyChangedEventManager.AddHandler(mode, OnFieldActionChanged, "Value");
+            RefreshTestCaption();
+        }
+        if (vm.SelectedOperation?.Driver == "2D Calib Trans")
+        {
+            TestButton.Content = "一键标定";
+            BoardGuideButton.Visibility = Visibility.Visible;
+            BoardGuideButton.IsEnabled = !vm.IsMultiShotProject;
+            TestButton.Width = 86;
+            TestButton.ToolTip = "运行至本步。设置导出路径后写入标定文件，留空仅预览误差。";
+        }
         if (vm.IsMultiShotProject)
         {
             TestButton.IsEnabled = false;
@@ -232,6 +247,21 @@ public partial class ParamsWindow : Window
         TestStatus.ToolTip = "参数已应用到内存。使用主窗口的保存按钮写入工程文件。";
     }
 
+    private void OnFieldActionChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (!_vm.IsRunning) RefreshTestCaption();
+    }
+
+    private void RefreshTestCaption()
+    {
+        TestButton.Content = _vm.SelectedOperation?.Driver switch
+        {
+            "2D Calib Trans" => "一键标定",
+            "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "一键标定验证") => "一键标定验证",
+            _ => "测试"
+        };
+    }
+
     private async void OnTest(object sender, RoutedEventArgs e)
     {
         // Ctrl+Enter also invokes this method, independently of the button's enabled state.
@@ -278,7 +308,7 @@ public partial class ParamsWindow : Window
         }
         finally
         {
-            TestButton.Content = "测试";
+            RefreshTestCaption();
             if (_closeAfterTest) Close();
         }
     }

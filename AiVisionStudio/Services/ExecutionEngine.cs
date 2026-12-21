@@ -95,6 +95,8 @@ public static partial class OperatorRegistry
 
         // 测量
         Register(new P2PMeasureOp());
+        Register(new DotBoardCalibrationOp());
+        Register(new ApplyLengthCalibrationOp());
         Register(new P2LMeasureOp());
         Register(new P2CMeasureOp());
         Register(new P2EMeasureOp());

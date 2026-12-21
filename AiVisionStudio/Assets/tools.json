@@ -1884,12 +1884,12 @@
         "children": [
           {
             "driver": "2D Calib Trans",
-            "cn": "2D标定转换",
+            "cn": "2D生成标定文件",
             "children": []
           },
           {
             "driver": "2D Unit Conversion",
-            "cn": "2D单位转换",
+            "cn": "2D应用标定文件",
             "children": []
           }
         ]

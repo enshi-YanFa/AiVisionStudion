@@ -5934,7 +5934,7 @@
   },
   {
     "group": "2D Advanced|Computation",
-    "version": 1,
+    "version": 2,
     "window": "image",
     "driver": "2D Calib Trans",
     "params": [
@@ -5946,152 +5946,221 @@
       },
       {
         "field": "input",
+        "type": "bool",
+        "name": "Full Field",
+        "display_name": "全视野畸变补偿",
+        "default": false
+      },
+      {
+        "field": "input",
+        "type": "bool",
+        "name": "Single Board",
+        "display_name": "大板单张（覆盖九区）",
+        "default": false,
+        "depends": { "Full Field": true }
+      },
+      {
+        "field": "input",
+        "type": "opendirectory",
+        "name": "Field Directory",
+        "display_name": "多位置原图文件夹",
+        "default": "",
+        "depends": {
+          "Full Field": true,
+          "Single Board": false
+        }
+      },
+      {
+        "field": "input",
         "type": "openfile",
         "filters": [
           {
-            "name": "Support Image Files",
+            "name": "标定板照片",
             "extensions": [
-              "iwcal",
-              "txt",
-              "xml"
+              "bmp",
+              "png",
+              "jpg",
+              "jpeg",
+              "tif",
+              "tiff"
             ]
           }
         ],
         "name": "File",
+        "display_name": "标定板照片（留空用输入图层）",
+        "default": "",
+        "depends": [ { "Full Field": false }, { "Single Board": true } ]
+      },
+      {
+        "field": "input",
+        "type": "savefile",
+        "filters": [
+          {
+            "name": "ES-Vision 平面标定文件",
+            "extensions": [
+              "escal"
+            ]
+          }
+        ],
+        "name": "Export File",
+        "display_name": "导出标定文件（运行时保存）",
         "default": ""
       },
       {
         "field": "basic",
-        "type": "group",
-        "grouptype": "geometry",
-        "support": [
-          "point2d"
-        ],
-        "children": {
-          "point2d": {
-            "type": "group",
-            "children": {
-              "X": {
-                "type": "float"
-              },
-              "Y": {
-                "type": "float"
-              }
-            }
-          }
-        },
-        "name": "Coordinate",
-        "default": {
-          "point2d": {
-            "X": 0,
-            "Y": 0
-          }
-        }
+        "type": "int",
+        "name": "Columns",
+        "display_name": "每行圆点数",
+        "default": 7,
+        "min": 2,
+        "max": 100
+      },
+      {
+        "field": "basic",
+        "type": "int",
+        "name": "Rows",
+        "display_name": "每列圆点数",
+        "default": 7,
+        "min": 2,
+        "max": 100
       },
       {
         "field": "basic",
         "type": "float",
-        "name": "Angle",
-        "default": 0
-      },
-      {
-        "type": "enum",
-        "field": "basic",
-        "items": [
-          "Image Coordinates",
-          "Physical Coordinates"
-        ],
-        "name": "Coordinate Type",
-        "default": "Image Coordinates"
+        "name": "Spacing mm",
+        "display_name": "圆心距 (mm)",
+        "default": 2.5,
+        "min": 0
       },
       {
         "field": "basic",
-        "type": "string",
-        "name": "Refresh Signal",
-        "default": ""
+        "type": "float",
+        "name": "Diameter mm",
+        "display_name": "圆点直径 (mm)",
+        "default": 1.25,
+        "min": 0
+      },
+      {
+        "field": "basic",
+        "type": "bool",
+        "name": "Light Dots",
+        "display_name": "深色底亮圆点",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "type": "float",
+        "name": "Max Error mm",
+        "display_name": "误差上限 (mm，0 不限)",
+        "default": 0,
+        "min": 0
       },
       {
         "field": "render",
         "type": "bool",
-        "name": "Coordinate Point",
-        "default": false
-      },
-      {
-        "depends": {
-          "Coordinate Point": true
-        },
-        "field": "render",
-        "type": "group",
-        "children": {
-          "OK Color": {
-            "type": "color"
-          },
-          "NG Color": {
-            "type": "color"
-          },
-          "Thickness": {
-            "type": "int",
-            "min": 1,
-            "max": 10
-          }
-        },
-        "name": "Coordinate Point Display",
-        "default": {
-          "OK Color": "#00FF00",
-          "NG Color": "#FF0000",
-          "Thickness": 1
-        }
+        "name": "Show Centers",
+        "display_name": "标记圆心",
+        "default": true,
+        "depends": [ { "Full Field": false }, { "Single Board": true } ]
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "name": "毫米每像素",
+        "type": "float"
+      },
+      {
+        "name": "圆心距像素",
+        "type": "float"
+      },
+      {
+        "name": "拟合RMSmm",
+        "type": "float"
+      },
+      {
+        "name": "留点最大误差mm",
+        "type": "float"
+      },
+      {
+        "name": "最大间距误差mm",
+        "type": "float"
+      },
+      {
+        "name": "沿行方向间距px",
+        "type": "float"
+      },
+      {
+        "name": "沿列方向间距px",
+        "type": "float"
+      },
+      {
+        "name": "圆点数",
+        "type": "int"
+      },
+      {
+        "name": "标定文件",
+        "type": "string"
+      },
+      {
+        "type": "bool",
+        "name": "全视野标定"
+      },
+      {
+        "type": "int",
+        "name": "标定照片数"
+      },
+      {
+        "type": "float",
+        "name": "覆盖率百分比"
+      },
+      {
+        "type": "float",
+        "name": "分区验证最大误差mm"
+      },
+      {
+        "type": "float",
+        "name": "补偿前最大误差mm"
+      },
+      {
+        "name": "误差最大区域",
+        "type": "string"
+      },
+      {
+        "name": "各区验证误差mm",
+        "type": "group"
+      }
+    ],
     "parameter_values": {
       "IM In": 0,
       "File": "",
-      "Coordinate": {
-        "point2d": {
-          "X": 0,
-          "Y": 0
-        }
-      },
-      "Angle": 0,
-      "Coordinate Type": "Image Coordinates",
-      "Refresh Signal": "",
-      "Coordinate Point": false,
-      "Coordinate Point Display": {
-        "OK Color": "#00FF00",
-        "NG Color": "#FF0000",
-        "Thickness": 1
-      }
+      "Export File": "",
+      "Columns": 7,
+      "Rows": 7,
+      "Spacing mm": 2.5,
+      "Diameter mm": 1.25,
+      "Light Dots": false,
+      "Max Error mm": 0,
+      "Show Centers": true,
+      "Full Field": false,
+      "Single Board": false,
+      "Field Directory": ""
     },
     "parameter_bind": {
-      "Coordinate": {
-        "_binded": false,
-        "point2d": {
-          "X": {
-            "_binded": false
-          },
-          "Y": {
-            "_binded": false
-          }
-        }
-      },
-      "Angle": {
+      "Columns": {
         "_binded": false
       },
-      "Refresh Signal": {
+      "Rows": {
         "_binded": false
       },
-      "Coordinate Point Display": {
-        "Thickness": {
-          "_binded": false
-        }
+      "Spacing mm": {
+        "_binded": false
+      },
+      "Diameter mm": {
+        "_binded": false
+      },
+      "Max Error mm": {
+        "_binded": false
       }
-    },
-    "source": {
-      "sha256": "d3802890ed020f6bfb46ca6e033300f2983dfd85fabc34933aa995bc0fd08a9c",
-      "offset": 24576784,
-      "length": 1832,
-      "literal_sha256": "1c2492271af68e4236c4a83de61f531f535e126cca3dbe04138420b471e185ae"
     }
   },
   {
@@ -54100,7 +54169,7 @@
   },
   {
     "group": "2D Advanced|Computation",
-    "version": 1,
+    "version": 2,
     "window": "image",
     "driver": "2D Unit Conversion",
     "params": [
@@ -54115,60 +54184,262 @@
         "type": "openfile",
         "filters": [
           {
-            "name": "Support Image Files",
+            "name": "ES-Vision 平面标定文件",
             "extensions": [
-              "iwcal",
-              "txt",
-              "xml"
+              "escal"
             ]
           }
         ],
         "name": "File",
+        "display_name": "加载标定文件",
         "default": ""
       },
       {
         "field": "basic",
-        "type": "float",
-        "name": "Pixel Pitch",
-        "default": 0
+        "name": "Field Action",
+        "type": "enum",
+        "display_name": "应用方式",
+        "items": [
+          "单图比例换算",
+          "原图两点补偿",
+          "输出校正图",
+          "校正图长度换算",
+          "一键标定验证"
+        ],
+        "default": "单图比例换算",
+        "translate": false
       },
       {
         "field": "basic",
-        "type": "string",
-        "name": "Refresh Signal",
-        "default": ""
+        "type": "group",
+        "grouptype": "geometry",
+        "support": [
+          "point2d"
+        ],
+        "children": {
+          "point2d": {
+            "type": "group",
+            "children": {
+              "X": {
+                "type": "float"
+              },
+              "Y": {
+                "type": "float"
+              }
+            }
+          }
+        },
+        "name": "Point1 Input",
+        "default": {
+          "point2d": {
+            "X": 0,
+            "Y": 0
+          }
+        },
+        "display_name": "原图端点 1",
+        "depends": {
+          "Field Action": "原图两点补偿"
+        }
+      },
+      {
+        "field": "basic",
+        "type": "group",
+        "grouptype": "geometry",
+        "support": [
+          "point2d"
+        ],
+        "children": {
+          "point2d": {
+            "type": "group",
+            "children": {
+              "X": {
+                "type": "float"
+              },
+              "Y": {
+                "type": "float"
+              }
+            }
+          }
+        },
+        "name": "Point2 Input",
+        "default": {
+          "point2d": {
+            "X": 0,
+            "Y": 0
+          }
+        },
+        "display_name": "原图端点 2",
+        "depends": {
+          "Field Action": "原图两点补偿"
+        }
+      },
+      {
+        "field": "basic",
+        "type": "bool",
+        "name": "Allow Extrapolation",
+        "display_name": "允许在采样范围外推算",
+        "default": false,
+        "depends": {
+          "Field Action": [
+            "原图两点补偿",
+            "输出校正图",
+            "一键标定验证"
+          ]
+        }
+      },
+      {
+        "field": "basic", "type": "bool", "name": "Light Dots", "display_name": "亮圆点（深色底）",
+        "default": false, "depends": { "Field Action": "一键标定验证" }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Check Limit", "display_name": "绝对误差上限 mm（0 不判定）",
+        "default": 0, "min": 0, "depends": { "Field Action": "一键标定验证" }
+      },
+      {
+        "field": "basic", "type": "savefile", "name": "Check CSV", "display_name": "验证报告（每次更新 CSV）",
+        "filters": [ { "name": "标定验证明细", "extensions": ["csv"] } ],
+        "default": "", "depends": { "Field Action": "一键标定验证" }
+      },
+      {
+        "field": "basic", "type": "enum", "name": "Size Label", "display_name": "在校正图显示尺寸",
+        "items": ["关闭", "外宽", "外高"], "default": "关闭", "translate": false,
+        "depends": { "Field Action": "校正图长度换算" }
       },
       {
         "field": "basic",
         "type": "float",
-        "name": "Pixel Correction Equivalent",
-        "default": 1
+        "name": "Pixel Length",
+        "display_name": "像素长度 (px)",
+        "default": 0,
+        "min": 0,
+        "depends": {
+          "Field Action": [
+            "单图比例换算",
+            "校正图长度换算"
+          ]
+        }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "识别圆点数", "type": "int" },
+      { "name": "验证距离数", "type": "int" },
+      { "name": "验证最大偏差mm", "type": "float" },
+      { "name": "验证平均绝对偏差mm", "type": "float" },
+      { "name": "验证最大偏差位置", "type": "string" },
+      { "name": "横向跨度mm", "type": "string" },
+      { "name": "纵向跨度mm", "type": "string" },
+      { "name": "超限数", "type": "int" },
+      { "name": "验证报告", "type": "string" },
+      {
+        "name": "实际长度mm",
+        "type": "float"
+      },
+      {
+        "name": "像素长度",
+        "type": "float"
+      },
+      {
+        "name": "毫米每像素",
+        "type": "float"
+      },
+      {
+        "name": "圆心距像素",
+        "type": "float"
+      },
+      {
+        "name": "拟合RMSmm",
+        "type": "float"
+      },
+      {
+        "name": "留点最大误差mm",
+        "type": "float"
+      },
+      {
+        "name": "最大间距误差mm",
+        "type": "float"
+      },
+      {
+        "type": "bool",
+        "name": "全视野标定"
+      },
+      {
+        "type": "int",
+        "name": "标定照片数"
+      },
+      {
+        "type": "float",
+        "name": "覆盖率百分比"
+      },
+      {
+        "type": "float",
+        "name": "分区验证最大误差mm"
+      },
+      {
+        "type": "float",
+        "name": "补偿前最大误差mm"
+      },
+      {
+        "name": "误差最大区域",
+        "type": "string"
+      },
+      {
+        "name": "各区验证误差mm",
+        "type": "group"
+      },
+      {
+        "name": "含外推区域",
+        "type": "bool"
+      }
+    ],
     "parameter_values": {
       "IM In": 0,
       "File": "",
-      "Pixel Pitch": 0,
-      "Refresh Signal": "",
-      "Pixel Correction Equivalent": 1
+      "Pixel Length": 0,
+      "Field Action": "单图比例换算",
+      "Check Limit": 0,
+      "Check CSV": "",
+      "Light Dots": false,
+      "Size Label": "关闭",
+      "Point1 Input": {
+        "point2d": {
+          "X": 0,
+          "Y": 0
+        }
+      },
+      "Point2 Input": {
+        "point2d": {
+          "X": 0,
+          "Y": 0
+        }
+      },
+      "Allow Extrapolation": false
     },
     "parameter_bind": {
-      "Pixel Pitch": {
+      "Pixel Length": {
         "_binded": false
       },
-      "Refresh Signal": {
-        "_binded": false
+      "Point1 Input": {
+        "_binded": false,
+        "point2d": {
+          "X": {
+            "_binded": false
+          },
+          "Y": {
+            "_binded": false
+          }
+        }
       },
-      "Pixel Correction Equivalent": {
-        "_binded": false
+      "Point2 Input": {
+        "_binded": false,
+        "point2d": {
+          "X": {
+            "_binded": false
+          },
+          "Y": {
+            "_binded": false
+          }
+        }
       }
-    },
-    "source": {
-      "sha256": "d3802890ed020f6bfb46ca6e033300f2983dfd85fabc34933aa995bc0fd08a9c",
-      "offset": 24579136,
-      "length": 803,
-      "literal_sha256": "61eb5da9453a3969aba844a6ef107d144a40cf2a41753169418ccde09850a498"
     }
   },
   {
@@ -133094,6 +133365,10 @@
         "default": 0
       },
       {
+        "field": "basic", "type": "enum", "name": "Board Side", "display_name": "自动定位白板外边",
+        "items": ["关闭", "左边", "右边", "上边", "下边"], "default": "关闭", "translate": false
+      },
+      {
         "field": "basic",
         "type": "group",
         "grouptype": "region",
@@ -133501,6 +133776,7 @@
     "outputs": [],
     "parameter_values": {
       "IM In": 0,
+      "Board Side": "关闭",
       "Region": {
         "Type": "line_caliper",
         "line_caliper": {
@@ -141774,7 +142050,16 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "name": "原图端点1",
+        "type": "point2d"
+      },
+      {
+        "name": "原图端点2",
+        "type": "point2d"
+      }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Point1 Input": {

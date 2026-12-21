@@ -10,6 +10,7 @@ internal readonly record struct ImageLayerRoute(int? Input, int? Output, int? Se
     internal static ImageLayerRoute Read(DriverDef tool, ParamBag p)
     {
         if (tool?.InputLayer == null && tool?.OutputLayer == null) return default;
+        if (tool.Driver == "2D Calib Trans" && p.Bool("Full Field") && !p.Bool("Single Board")) return default;
         bool Dynamic(string key) => p.Bindings.ContainsKey(key) || p.Globals.ContainsKey(key);
         int Slot(string key, int fallback)
         {

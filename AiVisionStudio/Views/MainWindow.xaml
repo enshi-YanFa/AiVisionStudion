@@ -80,7 +80,7 @@
                 <MenuItem x:Name="ProjectPanelMenu" Header="工程列表" IsCheckable="True" IsChecked="True" Click="OnToggleProjectPanel" />
                 <MenuItem x:Name="ToolPanelMenu" Header="工具列表" IsCheckable="True" IsChecked="True" Click="OnToggleToolPanel" />
                 <MenuItem x:Name="RunPanelMenu" Header="运行列表" IsCheckable="True" IsChecked="True" Click="OnToggleRunPanel" />
-                <MenuItem x:Name="VariablesPanelMenu" Header="全局变量" IsCheckable="True" IsChecked="True" Click="OnToggleVariablesPanel" />
+                <MenuItem x:Name="VariablesPanelMenu" Header="算子输出与全局变量" IsCheckable="True" IsChecked="True" Click="OnToggleVariablesPanel" />
                 <Separator />
                 <MenuItem Header="适应图像窗口" Click="OnFitAll" />
                 <MenuItem Header="还原所有图像窗口" Click="OnRestoreImagePanes" />
@@ -732,15 +732,8 @@
                 <Border x:Name="VariablesPanel" v:ControlMetrics.Reference="760,220" Grid.Row="2" Style="{StaticResource PanelBorder}">
                     <DockPanel>
                         <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}" Background="{StaticResource VariablesZone}">
-                            <Grid>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource CaptionButton}" ToolTip="查看全局变量" Click="OnGlobalVariables">
-                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=values}"/>
-                                    </Button>
-                                    <TextBlock x:Name="VariablesTitle" Text="全局变量" Style="{StaticResource PanelTitle}" Margin="2,0,8,0" />
-                                    <Button Style="{StaticResource CaptionButton}" ToolTip="查看选中算子输出" Click="OnOperationOutputs">
-                                        <Image Width="16" Height="16" Source="{v:StudioGlyph Key=outputs}"/>
-                                    </Button>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="全局变量管理" Click="OnManageGlobals">
                                         <Image Width="16" Height="16" Source="{v:StudioGlyph Key=globals}"/>
                                     </Button>
@@ -750,13 +743,44 @@
                                     <Button Style="{StaticResource CaptionButton}" ToolTip="查看运行日志" Click="OnShowLog">
                                         <Image Width="16" Height="16" Source="{v:StudioGlyph Key=log}"/>
                                     </Button>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource CaptionButton}" ToolTip="隐藏全局变量" Click="OnHideVariablesPanel">
+                                    <Button Style="{StaticResource CaptionButton}" ToolTip="隐藏算子输出与全局变量" Click="OnHideVariablesPanel">
                                         <Image Width="16" Height="16" Source="{v:StudioGlyph Key=hide}"/>
                                     </Button>
                                 </StackPanel>
-                            </Grid>
+                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" RadioButton.Checked="OnVariablesTabChecked">
+                                    <StackPanel.Resources>
+                                        <Style TargetType="RadioButton">
+                                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="RadioButton">
+                                                        <Border x:Name="Tab" Padding="8,2,8,0" Background="Transparent" BorderThickness="0,0,0,2">
+                                                            <ContentPresenter VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Tab" Property="Background" Value="{StaticResource Hover}"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="Tab" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                                                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsEnabled" Value="False">
+                                                                <Setter Property="Foreground" Value="{StaticResource TextDim}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </StackPanel.Resources>
+                                    <RadioButton x:Name="OutputsTab" Content="算子输出" ToolTip="固定查看上次单击的算子，单击另一行切换"/>
+                                    <RadioButton x:Name="GlobalsTab" Content="全局变量" IsChecked="True"/>
+                                </StackPanel>
+                                <TextBlock x:Name="OutputTitle" Text="{Binding PinnedOutputTitle}" Style="{StaticResource PanelTitle}" Margin="10,0,4,0"
+                                           Visibility="{Binding IsChecked, ElementName=OutputsTab, Converter={StaticResource ToolBooleanVisibility}}"
+                                           TextTrimming="CharacterEllipsis" MaxHeight="20" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            </DockPanel>
                         </Border>
 
                         <Grid DockPanel.Dock="Top" Height="32" Margin="20,0,18,2">
@@ -769,8 +793,34 @@
                             <TextBlock Grid.Column="1" Text="类型" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="2" Text="值" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" />
                         </Grid>
-                        <TreeView x:Name="VariablesTree" ItemsSource="{Binding GlobalVars}" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Text}" TreeViewItem.Expanded="OnVariableExpanded"
-                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True">
+                        <TextBlock x:Name="VariablesHint" DockPanel.Dock="Top" HorizontalAlignment="Center" Margin="8,4"
+                                   Foreground="{StaticResource TextDim}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Setter Property="Text" Value="{Binding PinnedOutputHint}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasItems, ElementName=VariablesTree}" Value="False">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=GlobalsTab}" Value="True">
+                                            <Setter Property="Text" Value="暂无全局变量"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TreeView x:Name="VariablesTree" TreeViewItem.Expanded="OnVariableExpanded" VirtualizingStackPanel.IsVirtualizing="True">
+                            <TreeView.Style>
+                                <Style TargetType="TreeView" BasedOn="{StaticResource SidebarTree}">
+                                    <Setter Property="ItemsSource" Value="{Binding GlobalVars}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=OutputsTab}" Value="True">
+                                            <Setter Property="ItemsSource" Value="{Binding PinnedOutputs}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TreeView.Style>
                             <!-- 全局变量、算子输出和展开的子项使用同一套深色行样式。 -->
                             <TreeView.Resources>
                                 <Style TargetType="TreeViewItem">

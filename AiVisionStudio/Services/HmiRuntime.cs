@@ -442,6 +442,7 @@ public partial class MainViewModel
         ClearImageSourceLabels();
         InvalidateNativeExecution();
         foreach (var value in globals) _engine.Context.Globals.Set(value.Key, value.Value);
+        PinnedOutputs.Clear();
         ResetRunDisplay("运行结果已清空");
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Text.Json;
 using System.Collections;
 using System.Globalization;
@@ -7,8 +8,9 @@ using AiVisionStudio.Algorithm;
 namespace AiVisionStudio.Models;
 
 /// <summary>全局变量一行（名称/类型/值）。</summary>
-public class VarRow
+public class VarRow : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler PropertyChanged;
     public string Name { get; set; } = "";
     public string Type { get; set; } = "";
     public string Value { get; set; } = "";
@@ -19,6 +21,36 @@ public class VarRow
     private object _owned;
     private bool _hasOwned;
     internal object OwnedValue => _hasOwned ? _owned : null;
+
+    // 固定查看同一算子时复用行和已展开的子树，避免刷新值时重置滚动、选中和展开状态。
+    internal static void UpdateRows(ObservableCollection<VarRow> rows, IEnumerable<VarRow> values)
+    {
+        int index = 0;
+        foreach (var next in values)
+        {
+            if (index == rows.Count) rows.Add(next);
+            else if (rows[index].Name != next.Name || rows[index].Type != next.Type) rows[index] = next;
+            else rows[index].UpdateFrom(next);
+            index++;
+        }
+        while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
+    }
+
+    private void UpdateFrom(VarRow next)
+    {
+        if (_loaded && next.Children.Count > 0) next.Expand();
+        _native = next._native;
+        _owned = next._owned;
+        _hasOwned = next._hasOwned;
+        _loaded = next._loaded;
+        if (Value != next.Value)
+        {
+            Value = next.Value;
+            PropertyChanged?.Invoke(this, new(nameof(Value)));
+            PropertyChanged?.Invoke(this, new(nameof(IsFail)));
+        }
+        if (Children.Count != 0 || next.Children.Count != 0) UpdateRows(Children, next.Children);
+    }
 
     public static VarRow FromOwned(string name, object value) => FromOwned(name, value, false);
 
@@ -51,6 +83,10 @@ public class VarRow
         {
             int digits = AiVisionStudio.Services.StudioSettings.Current.DecimalPlaces;
             if (name == "高差绝对值 (mm)") digits = Math.Max(5, digits);
+            if (name == "毫米每像素") digits = Math.Max(9, digits);
+            if (name is "拟合RMSmm" or "留点最大误差mm" or "最大间距误差mm" or "实际长度mm" or "分区验证最大误差mm" or "补偿前最大误差mm"
+                or "验证最大偏差mm" or "验证平均绝对偏差mm" or "两端间距差mm" or "起点间距mm" or "终点间距mm")
+                digits = Math.Max(6, digits);
             string format = "F" + digits;
             if (signedHeight)
             {

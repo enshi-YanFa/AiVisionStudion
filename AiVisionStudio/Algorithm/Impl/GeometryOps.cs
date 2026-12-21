@@ -54,7 +54,14 @@ public class LineFindOp : IOperator
         var pts = new List<Point2d>();
         double x1, y1, x2, y2;
 
-        if (cal != null)
+        string side = p.Str("Board Side", "关闭");
+        if (side != "关闭")
+        {
+            var (start, end) = BoardEdge.Locate(src, blur, side, minContrast, pts, ctx.CancellationToken);
+            x1 = start.X; y1 = start.Y; x2 = end.X; y2 = end.Y;
+            ctx.Vars.Set("板外边", side);
+        }
+        else if (cal != null)
         {
             var s = cal.TryGetValue("Start", out var sv) ? sv as IReadOnlyDictionary<string, object> : null;
             var e = cal.TryGetValue("End", out var ev) ? ev as IReadOnlyDictionary<string, object> : null;
@@ -138,7 +145,7 @@ public class LineFindOp : IOperator
         ctx.Vars.Set("Length", seg.Length);
         ctx.Vars.Set("EdgePointCount", pts.Count);
         if (p.Bool("Display Segment", true))
-            DetectionOverlay2D.Add(ctx, p, Driver, "segment2d", new() { ["Start"] = DetectionOverlay2D.XY(seg.X1, seg.Y1), ["End"] = DetectionOverlay2D.XY(seg.X2, seg.Y2) });
+            DetectionOverlay2D.Add(ctx, p, Driver, "segment2d", new() { ["Start"] = DetectionOverlay2D.XY(seg.X1, seg.Y1), ["End"] = DetectionOverlay2D.XY(seg.X2, seg.Y2), ["_thickness"] = side == "关闭" ? 1 : 3 });
         if (p.Bool("Display Points")) foreach (var point in pts) DetectionOverlay2D.Point(ctx, p, Driver, point.X, point.Y);
         DetectionOverlay2D.ReferencePoints(ctx, p, Driver);
         ctx.Log($"查找线：边缘点 {pts.Count}，角度 {seg.Angle:0.000}°，长度 {seg.Length:0.0}", false);
