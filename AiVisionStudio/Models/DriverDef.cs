@@ -44,6 +44,9 @@ public class DriverDef
     public bool Is2D => Group.StartsWith("2D|") || Group.StartsWith("2D Advanced|");
     public bool Is3D => Group.StartsWith("3D|");
     public bool IsSensor => Group == "Sensor";
+    internal bool HasOverlayOutput { get; set; }
+    internal ParamSpec InputLayer { get; set; }
+    internal ParamSpec OutputLayer { get; set; }
 }
 
 /// <summary>Loads the complete declared kernel schema without dropping nested fields.</summary>
@@ -131,8 +134,44 @@ public static class DriverCatalog
                     Default = JsonSerializer.SerializeToElement(false)
                 });
             }
+            ConfigureImageLayers(definition);
             _map[definition.Driver] = definition;
         }
+    }
+
+    private static void ConfigureImageLayers(DriverDef tool)
+    {
+        if (!tool.Is2D && !tool.Group.StartsWith("AI|", StringComparison.Ordinal) && tool.Driver != "ES Device Acquire") return;
+        var input = tool.Params.Find(p => p.Name == "IM In" && p.Type == "im");
+        var output = tool.Params.Find(p => p.Name == "IM Out" && p.Type == "im");
+        if (tool.Is2D && input != null && output == null &&
+            tool.Driver is not ("Basic Channel Split" or "SaveImage" or "Save Render Image"))
+        {
+            // 创建 ROI 一直默认裁剪到 IM1。仅绘制标注的工具未指定输出时仍跟随输入。
+            tool.HasOverlayOutput = tool.Driver != "Basic Create ROI";
+            int fallback = tool.HasOverlayOutput ? -1 : 1;
+            output = new ParamSpec
+            {
+                Name = "IM Out", Type = "im", Field = "input",
+                Default = JsonSerializer.SerializeToElement(fallback), Minimum = Math.Min(0, fallback), Maximum = 31
+            };
+            tool.Params.Insert(tool.Params.IndexOf(input) + 1, output);
+        }
+        if (input != null) input.DisplayName = "输入图层";
+        if (output != null)
+        {
+            output.DisplayName = "输出图层";
+            output.Field = "input";
+            if (tool.Is2D && !tool.Outputs.Exists(p => p.Name == "IM Out"))
+                tool.Outputs.Add(new ParamSpec { Name = "IM Out", Type = "im", Field = "output", DisplayName = "输出图层" });
+            if (tool.Params.Find(p => p.Name == "IM Out Enable") is { } toggle)
+            {
+                toggle.DisplayName = "指定输出图层";
+                toggle.Field = "input";
+            }
+        }
+        tool.InputLayer = input;
+        tool.OutputLayer = output;
     }
 
     private static void LoadTranslations(string path)

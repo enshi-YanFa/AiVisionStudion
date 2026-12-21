@@ -131,11 +131,7 @@ public sealed class BlobDetectOp : IOperator
         }
         ctx.Vars.Set("Blob.Count",blobs.Count);ctx.Vars.Set("Count",blobs.Count);ctx.Vars.Set("Blobs",blobs);
         DetectionOverlay2D.ReferencePoints(ctx,p,Driver);
-        if(p.Bool("IM Out Enable"))
-        {
-            // Output pixels remain reusable by downstream algorithms. Graphics are a separate layer.
-            ctx.SetImage(displaySlot,src.Clone());ctx.Clouds.Remove(displaySlot);ctx.Profiles.Remove(displaySlot);
-        }
+        DetectionOverlay2D.PublishLayer(ctx, Driver, input, displaySlot);
         ctx.Log($"Blob分析：命中 {blobs.Count} 个；检测图形 -> IM{displaySlot}",false);
         return blobs.Count > 0 || ctx.NoDetection();
     }

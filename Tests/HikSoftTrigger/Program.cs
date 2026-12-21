@@ -23,6 +23,42 @@ internal static class Program
 
     private static void Main()
     {
+        using (var camera = new Camera(mode: "连续"))
+        {
+            using var a = camera.Call(manual: true);
+            using var b = camera.Call(manual: true);
+            Check(camera.Starts == 1 && camera.Stops == 0 && camera.Triggers == 2 && !camera.Closed &&
+                camera.TriggerMode == "On" && camera.Source == "Software" && camera.Profile.TriggerMode == "连续",
+                "Repeated single shots must share the armed camera without editing its profile");
+            Check(a.Image.At<byte>(0, 0) == 1 && b.Image.At<byte>(0, 0) == 2, "A manual shot reused an earlier frame");
+            using var normal = camera.Call();
+            Check(camera.TriggerMode == "Off" && camera.Source == "Line2" && camera.Starts == 2 &&
+                camera.Triggers == 2 && camera.Stops == 2 && !camera.Closed, "Free run did not restore its original trigger");
+            using var next = camera.Call(manual: true);
+            camera.Fault = "duplicate";
+            Reject<IOException>(() => camera.Call(manual: true));
+            Check(camera.Closed && camera.TriggerMode == "Off" && camera.Source == "Line2", "Failed shot left trigger armed");
+        }
+        using (var camera = new Camera(mode: "连续") { CancelAt = "poll" })
+        {
+            using var canceled = camera.Call(manual: true);
+            Check(canceled.IsCanceled && canceled.Image == null && camera.Closed && camera.TriggerMode == "Off" &&
+                camera.Source == "Line2", "Cancellation failed to restore original trigger");
+        }
+        using (var camera = new Camera(mode: "连续") { Fault = "burst" })
+        {
+            Reject<IOException>(() => camera.Call(manual: true));
+            Check(camera.Triggers == 0 && camera.Starts == 0, "Unexpected multi-frame exposure");
+        }
+        using (var camera = new Camera(mode: "连续"))
+        {
+            camera.Profile.CaptureBudgetMs = 100;
+            typeof(DeviceProfile).GetProperty("CaptureStarted", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(camera.Profile, System.Diagnostics.Stopwatch.GetTimestamp() - System.Diagnostics.Stopwatch.Frequency);
+            Reject<TimeoutException>(() => camera.Call(manual: true));
+            Check(camera.Triggers == 0 && camera.Closed && camera.TriggerMode == "Off" && camera.Source == "Line2",
+                "Expired manual budget should not trigger or leave the camera armed");
+        }
         using (var camera = new Camera())
         {
             using var connected = camera.Call(connect: true);
@@ -86,7 +122,7 @@ internal static class Program
             using var camera = new Camera(mode: mode);
             using var connected = camera.Call(connect: true);
             Check(camera.Starts == 0, $"Unexpected start for {mode}");
-            using var frame = camera.Call();
+            using var frame = camera.Call(manual: mode == "硬触发");
             Check(frame.Image != null && camera.Triggers == 0 && camera.Frees == 1, $"Changed {mode} capture");
         }
         Console.WriteLine("Verified soft-trigger ownership, cancellation, recovery, concurrency and full-size copy.");
@@ -104,13 +140,16 @@ internal static class Program
         private long clock;
         public string Fault, CancelAt;
         public Func<ulong, ulong> Stamp = t => t;
-        public int Starts, Triggers, Polls, Frees, Clears;
+        public int Starts, Stops, Triggers, Polls, Frees, Clears;
+        public string TriggerMode, Source;
         public bool Closed;
         public DeviceProfile Profile { get; }
 
         public Camera(int width = 97, int height = 71, string mode = "软触发")
         {
             pixels = new Mat(height, width, MatType.CV_8UC1, Scalar.Black);
+            TriggerMode = mode == "连续" ? "Off" : "On";
+            Source = mode == "软触发" ? "Software" : "Line2";
             Profile = new DeviceProfile { SerialNumber = "TEST-ONLY", Protocol = "海康 MVS", TriggerMode = mode, TriggerSelector = "FrameBurstStart" };
             var parameters = Stub.Make<IParameters>(Node);
             var stream = Stub.Make<IStreamGrabber>(Stream);
@@ -135,9 +174,9 @@ internal static class Program
             if (mode == "软触发") Set("_soft", Activator.CreateInstance(Nested("SoftTriggerSession"), device, Profile));
         }
 
-        public DeviceFrame Call(bool connect = false)
+        public DeviceFrame Call(bool connect = false, bool manual = false)
         {
-            var request = Enum.Parse(Nested("CameraRequest"), connect ? "Connect" : "Capture");
+            var request = Enum.Parse(Nested("CameraRequest"), connect ? "Connect" : manual ? "Manual" : "Capture");
             try
             {
                 return (DeviceFrame)slot.GetType().GetMethod("Capture").Invoke(slot,
@@ -155,11 +194,16 @@ internal static class Program
             string key = (string)args[0];
             switch (call)
             {
+                case "SetEnumValueByString":
+                    if (key == "TriggerMode") TriggerMode = (string)args[1];
+                    else if (key == "TriggerSource") Source = (string)args[1];
+                    else throw new NotSupportedException(key);
+                    return 0;
                 case "GetEnumValue":
                     var entry = Stub.Make<IEnumEntry>((_, _) => key switch
                     {
-                        "TriggerSelector" => Profile.TriggerSelector, "TriggerSource" => "Software",
-                        "TriggerMode" => Fault == "mode" ? "Off" : "On", "PixelFormat" => "Mono8",
+                        "TriggerSelector" => Profile.TriggerSelector, "TriggerSource" => Source,
+                        "TriggerMode" => Fault == "mode" ? "Off" : TriggerMode, "PixelFormat" => "Mono8",
                         _ => throw new NotSupportedException(key)
                     });
                     args[1] = Stub.Make<IEnumValue>((_, _) => entry);
@@ -188,7 +232,7 @@ internal static class Program
             switch (call)
             {
                 case "StartGrabbing": Starts++; return 0;
-                case "StopGrabbing": return 0;
+                case "StopGrabbing": Stops++; return 0;
                 case "ClearImageBuffer": Clears++; return Fault == "clear" ? -1 : 0;
                 case "FreeImageBuffer":
                     Frees++;

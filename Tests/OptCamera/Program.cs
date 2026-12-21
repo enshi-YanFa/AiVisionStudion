@@ -39,6 +39,7 @@ internal static class Program
         vm.NewProject();
         TestMultiCamera(vm);
         TestCleanup();
+        TestStandby();
         TestNetwork();
         Task.Run(TestLinkRecovery).GetAwaiter().GetResult();
         vm.ApplyDevices([device]);
@@ -295,6 +296,7 @@ internal static class Program
         camera.Dispose();
         camera.Dispose();
         Check(order.SequenceEqual(["free", "free", "stop", "close", "delete"]), "Release order / duplicate release");
+        Check(camera.StopFailed, "Failed stop must prevent a change to free run");
         Check(warnings.Count == 5 && warnings.All(w => w.Contains("F01")) && warnings.Last().Contains("0x0000000B"), "Cleanup diagnostics");
         order.Clear();
         using (var partial = new OptCameraLease("Retry", "F01", 0, _ => throw new IOException("log failure")))
@@ -306,6 +308,88 @@ internal static class Program
         reopened.StopGrabbing = () => { order.Add("stop"); return 0; };
         Check(reopened.Stop() && reopened.Stop() && !reopened.Streaming && order.Count == 2, "Double stop");
         Console.WriteLine("Payload, stop, close, delete and partial-open failure handling passed.");
+    }
+
+    private static void TestStandby()
+    {
+        static void Reject(Action action, string message)
+        {
+            try { action(); }
+            catch (IOException) { return; }
+            throw new InvalidOperationException(message);
+        }
+        var nodes = new Dictionary<string, string> { ["TriggerMode"] = "Off", ["TriggerSource"] = "Line1" };
+        var trigger = ManualCameraTrigger.Arm(key => nodes[key], (key, value) => nodes[key] = value);
+        Check(nodes["TriggerMode"] == "On" && nodes["TriggerSource"] == "Software", "Manual trigger not armed");
+        trigger.Restore();
+        Check(nodes["TriggerMode"] == "Off" && nodes["TriggerSource"] == "Line1", "Lost original source");
+        Reject(() => ManualCameraTrigger.Arm(key => nodes[key], (key, value) =>
+        {
+            if (value != "On") nodes[key] = value;
+        }), "Accepted unconfirmed trigger mode");
+        Check(nodes["TriggerSource"] == "Line1" && nodes["TriggerMode"] == "Off", "Failed arm did not roll back");
+        using (var runtime = new DeviceRuntime { ManualCameraCapture = true })
+        {
+            var timed = new DeviceProfile
+            {
+                Protocol = "海康 MVS", SerialNumber = "NOT-A-CAMERA-" + Guid.NewGuid().ToString("N"),
+                TriggerMode = "连续", CaptureBudgetFromRequest = true, CaptureBudgetMs = 100
+            };
+            long expired = System.Diagnostics.Stopwatch.GetTimestamp() - System.Diagnostics.Stopwatch.Frequency;
+            try
+            {
+                using var unexpected = DeviceService.AcquireAsync(timed, "", default, runtime, expired).GetAwaiter().GetResult();
+                throw new InvalidOperationException("Expired manual capture entered SDK");
+            }
+            catch (TimeoutException ex) when (ex.Message.Contains("预算")) { }
+            var draft = new DeviceProfile { Protocol = DeviceProfile.OptProtocol, SerialNumber = "DRAFT" };
+            runtime.WatchConnection(timed);
+            runtime.WatchConnection(draft);
+            runtime.ReleaseDraftCameras(new HashSet<string> { draft.Id, timed.Id }, [timed.Copy()]);
+            Check(runtime.OfflineDevices().Single().Id == timed.Id, "Discarded camera remained in the recovery queue");
+        }
+
+        var sequence = new OptCameraSession.SingleFrameSequence();
+        Reject(() => sequence.Accept(1, 1), "Unsolicited frame");
+        sequence.Begin();
+        Reject(sequence.Begin, "Two commands outstanding");
+        sequence.Accept(ushort.MaxValue, 12);
+        sequence.Begin();
+        sequence.Accept(1, 13);
+        foreach (var (id, time) in new[] { (1UL, 21UL), (3UL, 21UL), (2UL, 19UL), (2UL, 20UL) })
+        {
+            var stream = new OptCameraSession.SingleFrameSequence();
+            stream.Begin();
+            stream.Accept(1, 20);
+            stream.Begin();
+            Reject(() => stream.Accept(id, time), "Duplicate, skipped or stale frame");
+        }
+
+        foreach (bool fail in new[] { false, true })
+        {
+            var events = new List<string>();
+            using (var lease = new OptCameraLease("Standby", "F02", 0, null)
+            {
+                StopGrabbing = () => { events.Add("stop"); return 0; },
+                CloseDevice = () => { events.Add("close"); return 0; },
+                DeleteDevice = () => { events.Add("delete"); return 0; }
+            })
+            {
+                Mat Copy(IntPtr payload) => new(1, 1, MatType.CV_8UC1, Scalar.All(payload.ToInt32()));
+                uint Free(IntPtr payload)
+                {
+                    events.Add($"free{payload}");
+                    return fail && payload == 2 ? 9u : 0u;
+                }
+                using var first = lease.CopyPayload(1, Copy, Free, true);
+                Check(events.Count == 0 && lease.ReturnBuffer() && lease.ReturnBuffer(), "Early or duplicate free");
+                using var second = lease.CopyPayload(2, Copy, Free, true);
+                Check(first.At<byte>(0, 0) == 1 && second.At<byte>(0, 0) == 2, "Reused old pixels");
+                Check(lease.Stop() == !fail && !lease.StopFailed && !lease.Streaming, "Free and stop errors conflated");
+            }
+            Check(events.SequenceEqual(["free1", "free2", "stop", "close", "delete"]), "Standby release order");
+        }
+        Console.WriteLine("Standby, trigger rollback, frame identity and buffer lifetime passed.");
     }
 
 #if OPT_SCICAM
@@ -330,7 +414,21 @@ internal static class Program
         using var bayer = new Mat(48, 64, MatType.CV_8UC1, Scalar.All(42));
         using var color = OptCameraSession.CopyImage(attr, bayer.Data);
         Check(color.Type() == MatType.CV_8UC3 && color.At<Vec3b>(16, 16).Item0 == 42, "Bayer conversion");
-        Console.WriteLine("Mono8, RGB8, SDK Mono12 and BayerRG8 conversions passed.");
+        foreach (var pixel in new[] { Pixel.BayerRG8, Pixel.BayerBG8, Pixel.BayerGR8, Pixel.BayerGB8 })
+        {
+            var (w, h) = pixel == Pixel.BayerRG8 ? (5120, 5120) : (2560, 2050);
+            attr = new SciCam.SCI_CAM_IMAGE_ATTRIBUTE { width = (ulong)w, height = (ulong)h, pixelType = pixel };
+            using var input = new Mat(h, w, MatType.CV_8UC1);
+            new Random(17).NextBytes(input.AsSpan<byte>());
+            using var legacy = new Mat(h, w, MatType.CV_8UC3);
+            long bytes = (long)w * h * 3;
+            Check(SciCam.PayloadConvertImageEx(ref attr, input.Data, Pixel.RGB8, legacy.Data, ref bytes, true, 0) ==
+                SciCam.SCI_CAMERA_OK && bytes == (long)w * h * 3, $"Reference conversion {pixel}");
+            Cv2.CvtColor(legacy, legacy, ColorConversionCodes.RGB2BGR);
+            using var actual = OptCameraSession.CopyImage(attr, input.Data);
+            Check(actual.AsSpan<byte>().SequenceEqual(legacy.AsSpan<byte>()), $"Changed pixels or band seams: {pixel}");
+        }
+        Console.WriteLine("Mono8, RGB8, SDK Mono12 and all Bayer8 conversions passed.");
     }
 #endif
 }

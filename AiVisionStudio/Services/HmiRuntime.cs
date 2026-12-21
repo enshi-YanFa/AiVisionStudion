@@ -77,6 +77,8 @@ public partial class MainViewModel
             }
             if (DeviceRuntime.HikCameras?.ManualRun == true)
                 await DeviceRuntime.EndCameraBatchAsync();
+            await DeviceRuntime.RestoreManualTriggersAsync();
+            cancellation.Token.ThrowIfCancellationRequested();
             devices = ReadDevices();
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
             if (sources.Length > 1) throw new InvalidOperationException("请只启用一个连续运行拍照指令源");
@@ -440,12 +442,17 @@ public partial class MainViewModel
         ClearImageSourceLabels();
         InvalidateNativeExecution();
         foreach (var value in globals) _engine.Context.Globals.Set(value.Key, value.Value);
+        ResetRunDisplay("运行结果已清空");
+    }
+
+    private void ResetRunDisplay(string status)
+    {
         foreach (var op in Programs.SelectMany(p => p.Operations))
         { op.State = op.Enabled ? OpState.None : OpState.Disabled; op.ErrorMessage = null; op.ElapsedMs = 0; }
         RefreshGlobalVars(); RefreshSelectedOutputs();
         RunTimeMilliseconds = 0;
         RunTimeText = "运行时间:0 ms";
-        Status = "运行结果已清空";
+        Status = status;
         NotifyHmiImageChanged();
     }
 

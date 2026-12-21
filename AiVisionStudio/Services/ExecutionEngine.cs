@@ -618,6 +618,7 @@ public partial class ExecutionEngine
         bool deferred = false;
         IOperator implementation = null;
         ExecutionTraceSession.Ticket traceTicket = null;
+        Context.Images.ActiveWriter = (op.Uuid, IsImageSource(op));
         try
         {
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlDotNet.RepresentationModel.YamlNode, null, Context);
@@ -696,9 +697,31 @@ public partial class ExecutionEngine
                     break;
                 default:
                     implementation = OperatorRegistry.Resolve(op.Driver, Context, op.Uuid) ?? throw new NotSupportedException($"未实现：{op.Driver}");
+                    var tool = DriverCatalog.Get(op.Driver);
+                    var layers = ImageLayerRoute.Read(tool, p);
+                    op.Layers = layers;
+                    bool redirect = (tool?.HasOverlayOutput == true || tool?.Driver == "Basic Blob Detect") &&
+                        layers.Output != layers.Input;
+                    if (redirect)
+                    {
+                        if (layers.Output is not (>= 0 and < 32) || layers.Input is not >= 0)
+                            throw new ArgumentException("请为检测结果选择有效的图层 IM0 至 IM31。");
+                        // 本次无法执行时不能留下上次的输出，也不能误删其他工具后来写入的图。
+                        if (Context.Images.WrittenBy(layers.Output.Value, op.Uuid))
+                            Context.Images.RemoveOutput(layers.Output.Value);
+                    }
                     success = Context.Inspection?.Multi is { } multi
                         ? RunMultiOperation(frame, op, implementation, p, multi)
                         : implementation.Run(Context, p);
+                    if (redirect && !Context.Images.WrittenBy(layers.Output.Value, op.Uuid) && !Context.CancellationToken.IsCancellationRequested &&
+                        (success || Context.DetectionMiss || Context.Vars.Get("InspectionCompleted") is true))
+                        DetectionOverlay2D.PublishLayer(Context, op.Driver, layers.Input.Value, layers.Output.Value);
+                    if (op.Driver == "ES Device Acquire" && Context.Vars.Get("IM Out") is int actualSlot)
+                        op.Layers = new(null, actualSlot);
+                    else if (tool?.Is2D == true && layers.Output is >= 0 && layers.Second == null &&
+                        Context.Images.Has(layers.Output.Value) && Context.Vars.Get("IM Out") == null &&
+                        (success || Context.Vars.Get("InspectionCompleted") is true))
+                        Context.Vars.Set("IM Out", layers.Output.Value);
                     op.RuntimeSummary = Context.OperationSummary;
                     if (op.Driver is "Value Check" or PresenceCheckOp.Id)
                     {
@@ -746,6 +769,7 @@ public partial class ExecutionEngine
         }
         finally
         {
+            Context.Images.ActiveWriter = default;
             Context.Log = log;
             if (!deferred)
             {
@@ -835,34 +859,72 @@ public partial class ExecutionEngine
             _entry = null;
             IsPaused = false;
             Context.Images.Dispose();
-            Context.DisposeResources();
-            Context.Replay = null;
+            ClearOperationResults();
             Context.DeviceRuntime.Reset(keepModbusClients);
-            Context.Inspection = null;
             if (keepModbusClients == null) _inspectionCycle = new();
-            _multiCycle = new();
             Context.Clouds.Clear();
             Context.Profiles.Clear();
-            Context.OpOutputs.Clear();
-            Context.NamedOutputSources = null;
             Context.InputSourceLabels.Clear();
-            Context.Vars.Clear();
             Context.Globals.Clear();
-            Context.DrawTexts.Clear();
-            Context.Texts.Clear();
-            Context.Boxes.Clear();
-            Context.NativeOverlays.Clear();
             Context.InputFiles.Clear();
-            Context.OperationUuid = "";
-            Context.OperationVersion = 0;
-            _previousInvocations.Clear();
-            _callOutputs.Clear();
-            _outputVersions.Clear();
-            _outputVersion = 0;
             _programs.Clear();
             _cancellation.Dispose();
             _cancellation = new();
         }
+    }
+
+    private static bool IsImageSource(Operation op) =>
+        op.Driver is "ES Device Acquire" or "Capture" or SerialLightOp.DriverName or "LoadImage";
+
+    /// <summary>保留当前 IM 和仍在流程中的采集槽位绑定。单步可以继续用图，整轮运行仍从头采集。</summary>
+    internal void ClearResultsAfterDeletion(IReadOnlySet<string> removed)
+    {
+        lock (_lifecycleGate)
+        {
+            RequireIdle();
+            // 以实际写入者为准。未运行的算子和后来被其他工具或手动采图覆盖的槽位不能误删。
+            Context.Images.RemoveOutputs(removed, Context.InputSourceLabels);
+            bool HasFrame(int slot) => Context.Images.Has(slot) || Context.Clouds.Get(slot) != null;
+            var bindings = new Dictionary<string, VarPool>();
+            foreach (var op in _programs.Values.SelectMany(program => program))
+            {
+                if (!IsImageSource(op) || !Context.OpOutputs.TryGetValue(op.Uuid, out var output)) continue;
+
+                // 仅携带已发布的 IM 编号，不复制图像，也不把上次的判定、测量和耗时当作新结果。
+                var slots = new VarPool();
+                if (output.Get("IM Out") is int slot && HasFrame(slot)) slots.Set("IM Out", slot);
+                if (op.Driver == "Capture")
+                    foreach (var (name, value) in output.All)
+                        if (value is IReadOnlyDictionary<string, object> channel &&
+                            channel.GetValueOrDefault("IM Out") is int index && HasFrame(index))
+                            slots.Set(name, new Dictionary<string, object> { ["IM Out"] = index });
+                if (slots.All.Count != 0) bindings.Add(op.Uuid, slots);
+            }
+            ClearOperationResults();
+            foreach (var (id, slots) in bindings) Context.OpOutputs[id] = slots;
+        }
+    }
+
+    private void ClearOperationResults()
+    {
+        Context.DisposeResources();
+        Context.Replay = null;
+        Context.Inspection = null;
+        _multiCycle = new();
+        LastOkCount = LastFailCount = 0;
+        Context.OpOutputs.Clear();
+        Context.NamedOutputSources = null;
+        Context.Vars.Clear();
+        Context.DrawTexts.Clear();
+        Context.Texts.Clear();
+        Context.Boxes.Clear();
+        Context.NativeOverlays.Clear();
+        Context.OperationUuid = "";
+        Context.OperationVersion = 0;
+        _previousInvocations.Clear();
+        _callOutputs.Clear();
+        _outputVersions.Clear();
+        _outputVersion = 0;
     }
 
     /// <summary>前跳清除本轮绕过的输出，跳出循环时释放对应游标。Lua 和跳转工具采用同一规则。</summary>

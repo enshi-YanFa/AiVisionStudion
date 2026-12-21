@@ -26,6 +26,124 @@ internal static class Program
         CheckMenus();
         CheckParameterSave();
         HikPreviewTests.Run();
+        CheckImageLayers();
+    }
+
+    private static void CheckImageLayers()
+    {
+        var window = new AiVisionStudio.Views.MainWindow();
+        var vm = (MainViewModel)window.DataContext;
+        var list = (ListBox)window.FindName("RunList");
+        var workspace = (AiVisionStudio.Views.ImageWorkspace)window.FindName("ImageWorkspace");
+        using var hmi = new HmiRuntimeBridge(vm);
+        try
+        {
+            vm.UseNativeKernel = false;
+            vm.NewProject();
+            ParameterNode Field(string key) => vm.AllParameterNodes.Single(n => n.Path.Length == 1 && n.Name == key);
+            void Pick(string key, int index)
+            {
+                var field = Field(key);
+                field.SelectedOption = field.Options.Single(o => o.Value == index.ToString());
+                Check(!field.HasError && field.Value == index.ToString(), $"Cannot select {key} {index}: {field.Error}");
+            }
+            var bits = new ZXing.MultiFormatWriter().encode("studio-layer-test", ZXing.BarcodeFormat.QR_CODE, 232, 232);
+            var input = new OpenCvSharp.Mat(bits.Height, bits.Width, OpenCvSharp.MatType.CV_8UC1, OpenCvSharp.Scalar.White);
+            for (int y = 0; y < bits.Height; y++)
+                for (int x = 0; x < bits.Width; x++)
+                    if (bits[x, y]) input.Set<byte>(y, x, 0);
+            vm.Images.Set(3, input);
+            vm.AddTool(new ToolNode { Label = "Basic 2D Code Reader" });
+            var reader = vm.SelectedOperation;
+            Check(Field("IM In").DisplayName == "输入图层" && Field("IM Out").DisplayName == "输出图层" &&
+                Field("IM Out").SelectedOption.Label == "跟随输入" && Field("IM Out").Options.Count == 33, "Missing selector");
+            Pick("IM In", 3);
+            vm.RunAll();
+            Check(reader.IsOk && vm.Images.All.Count == 1 && vm.NativeOverlays.Any() &&
+                vm.NativeOverlays.All(mark => mark.ViewIndex == 3), "Default output should follow input: " + vm.Status);
+
+            Pick("IM Out", 31);
+            Check(reader.LayerCaption == "IM3 → IM31", "Run list route after edit: " + reader.LayerCaption);
+            var previous = new OpenCvSharp.Mat(12, 12, OpenCvSharp.MatType.CV_8UC1, OpenCvSharp.Scalar.Black);
+            vm.Images.Set(31, previous);
+            Check(vm.GetSelectedPreviewIndex() == 3, "Output choice alone must not preview an unrelated picture");
+            vm.RunAll();
+            var output = vm.Images.Get(31);
+            Check(reader.IsOk && previous.IsDisposed && output != null && output.Data != input.Data &&
+                input.AsSpan<byte>().SequenceEqual(output.AsSpan<byte>()), "Output must contain independent, clean pixels");
+            Check(vm.NativeOverlays.Count != 0 && vm.NativeOverlays.All(mark => mark.ViewIndex == 31) &&
+                hmi.NativeOverlays(3).Count == 0 && hmi.NativeOverlays(31).Count > 0 &&
+                vm.LastOpOutputs[reader.Uuid].Get("IM Out") is 31, "Misplaced QR overlays or output binding");
+            Check(vm.GetSelectedPreviewIndex() == 31, "Preview did not follow output");
+            var restored = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First().Operations.Single();
+            Check(AiVisionStudio.Algorithm.ParamBag.FromYaml((YamlDotNet.RepresentationModel.YamlNode)restored.ParametersRaw)
+                .Int("IM Out") == 31, "Lost custom output after reload");
+            Layout(list);
+            var button = Children<Button>(list).Single(b => b.Name == "ShowLayers" && b.DataContext == reader);
+            workspace.ClosePane(31);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(((ComboBox)window.FindName("ImageSlotSelector")).SelectedIndex == 31 && workspace.Viewers[31].HasImage &&
+                workspace.Viewers[31].Parent is FrameworkElement, "Run list did not reopen the output layer");
+            output.Set<byte>(0, 0, 0);
+            Check(input.At<byte>(0, 0) == 255, "Downstream change modified the input");
+            input.SetTo(OpenCvSharp.Scalar.White);
+            vm.RunAll();
+            Check(reader.IsFail && vm.GetSelectedPreviewIndex() == 31 && output.IsDisposed &&
+                vm.Images.Get(31)?.At<byte>(0, 0) == 255 &&
+                vm.NativeOverlays.All(mark => mark.ViewIndex == 31), "NG showed a stale frame or the wrong layer");
+            vm.RemoveOperation(reader);
+            Check(!input.IsDisposed && !vm.Images.Has(31), "Delete left a stale output or lost the original");
+            vm.AddTool(new ToolNode { Label = "Basic Create ROI" });
+            Check(Field("IM Out").SelectedOption.Label == "IM1" && Field("IM Out").Options.Count == 32, "Missing ROI output default");
+            Pick("IM Out", 5);
+            Check(vm.SelectedOperation.LayerCaption == "IM0 → IM5", "ROI layer did not update");
+            vm.NewProject();
+            var disk = new OpenCvSharp.Mat(128, 128, OpenCvSharp.MatType.CV_8UC1, OpenCvSharp.Scalar.Black);
+            OpenCvSharp.Cv2.Circle(disk, new OpenCvSharp.Point(64, 64), 32, OpenCvSharp.Scalar.White, -1);
+            vm.Images.Set(4, disk);
+            Operation Tool(string driver, string settings)
+            {
+                vm.AddTool(new ToolNode { Label = driver });
+                var tool = vm.SelectedOperation;
+                vm.SelectedOperation = null;
+                var yaml = new YamlDotNet.RepresentationModel.YamlStream();
+                yaml.Load(new StringReader("value: {" + settings + "}"));
+                tool.ParametersRaw = yaml.Documents[0].RootNode;
+                return vm.SelectedOperation = tool;
+            }
+            var circle = Tool("Basic Circle Find", "IM In: 4, IM Out: 2, Display Circle: true, Region: " +
+                "{circle_caliper: {Center: {X: 64, Y: 64}, Radius: 32, Caliper Count: 30, Caliper Height: 14}}");
+            vm.RunAll();
+            Check(circle.IsOk && vm.GetSelectedPreviewIndex() == 2 && vm.Images.Has(2) &&
+                vm.NativeOverlays.Any(m => m.Type == "circle2d" && m.ViewIndex == 2) &&
+                !vm.NativeOverlays.Any(m => m.ViewIndex == 4), "Circle location: " + vm.Status);
+            var blob = Tool("Basic Blob Detect", "IM In: 4, IM Out Enable: true, IM Out: 2, Center Display: true");
+            vm.RunAll();
+            Check(blob.IsOk && blob.LayerCaption == "IM4 → IM2" && vm.NativeOverlays.Any() &&
+                vm.NativeOverlays.All(m => m.ViewIndex == 2 && Equals(m.Values["_owned_operation"], blob.Uuid)),
+                "Overwriting a layer mixed the old circle with the blob marks: " + vm.Status);
+            var display = Tool("2D Display Data", "IM In: 4, IM Out: 2, data0: {Display: true, Content: sample}");
+            vm.RunAll();
+            Check(display.IsOk && vm.NativeOverlays.Count == 1 && vm.NativeOverlays[0].Type == "text2d" &&
+                vm.NativeOverlays[0].ViewIndex == 2 && vm.Images.Get(2).AsSpan<byte>().SequenceEqual(disk.AsSpan<byte>()),
+                "Display data left previous marks or modified pixels: " + vm.Status);
+            vm.RemoveOperation(display);
+            vm.RemoveOperation(blob);
+            vm.SelectedOperation = circle;
+            disk.SetTo(OpenCvSharp.Scalar.Black);
+            vm.RunAll();
+            Check(circle.IsFail && vm.GetSelectedPreviewIndex() == 2 && vm.Images.Get(2)?.At<byte>(64, 64) == 0 &&
+                vm.NativeOverlays.Count == 0, "No circle should show this frame without an old circle");
+            vm.Images.Remove(4);
+            vm.RunAll();
+            Check(circle.IsFail && !vm.Images.Has(2), "Missing input left an old detection layer");
+            var other = new OpenCvSharp.Mat(60, 60, OpenCvSharp.MatType.CV_8UC1, OpenCvSharp.Scalar.White);
+            vm.Images.Set(2, other);
+            vm.RunAll();
+            Check(ReferenceEquals(vm.Images.Get(2), other) && !other.IsDisposed, "Missing input removed another layer owner");
+            Console.WriteLine("2D layers: QR, circle, NG, missing input, IM31 navigation, default ROI, save/reload and delete passed");
+        }
+        finally { vm.NewProject(); window.Close(); }
     }
 
     private static void Layout(FrameworkElement element)

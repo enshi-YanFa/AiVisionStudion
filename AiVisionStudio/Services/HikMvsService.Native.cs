@@ -90,7 +90,7 @@ public static partial class HikMvsService
                 : "USB")).ToArray();
     }
 
-    private enum CameraRequest { Capture, Preview, PrepareStream, Connect }
+    private enum CameraRequest { Capture, Preview, PrepareStream, Connect, Manual }
 
     /// <summary>同一批次复用设备枚举、硬触发流以及每条软触发命令只产生一帧的相机流。</summary>
     internal sealed class CaptureBatch : IDisposable
@@ -186,6 +186,11 @@ public static partial class HikMvsService
         internal DeviceFrame CapturePreview(DeviceProfile profile, CancellationToken token)
             => Execute(profile, token, null, CameraRequest.Preview);
 
+        internal DeviceFrame CaptureManual(DeviceProfile profile, CancellationToken token)
+            => Execute(profile, token, null, CameraRequest.Manual);
+        internal void EndManualStandby() => _connectedSlot?.EndManualStandby(this);
+        internal bool IsManualStandby => _connectedSlot?.IsManualStandby(this) == true;
+
         internal DeviceFrame Connect(DeviceProfile profile, CancellationToken token)
             => Execute(profile, token, null, CameraRequest.Connect);
 
@@ -207,8 +212,9 @@ public static partial class HikMvsService
                 // A user stopping a preview can leave the explicit connection open.
                 // EndExplicitCycle disarms it once this last request has finished.
                 // 只取消尚未取得相机锁的软触发请求时，不能拆除前一条请求正在使用的连接。
-                bool canceledWhileQueued = frame.IsCanceled && ExplicitConnection && profile.TriggerMode == "软触发"
-                    && _connectedSlot?.IsOwnedBy(this) == true;
+                bool canceledWhileQueued = frame.IsCanceled && ExplicitConnection &&
+                    (profile.TriggerMode == "软触发" || request == CameraRequest.Manual && profile.TriggerMode == "连续") &&
+                    _connectedSlot?.IsOwnedBy(this) == true;
                 succeeded = frame.FailureMessage == null && (!frame.IsCanceled || request == CameraRequest.Preview || canceledWhileQueued);
                 return frame;
             }
@@ -320,6 +326,44 @@ public static partial class HikMvsService
         private bool _grabbing, _reuseStream, _manualHardwareCanRestart, _clearOnRestart, _reopenBeforeFrame;
         private DeviceProfile _settings;
         private SoftTriggerSession _soft;
+        private volatile ManualCameraTrigger _temporaryTrigger;
+
+        internal bool IsManualStandby(CaptureBatch batch) => _owner == batch && _temporaryTrigger != null;
+
+        private void ArmManualTrigger(DeviceProfile profile)
+        {
+            if (_temporaryTrigger != null) return;
+            if (!SingleFrameTrigger(_device, profile.TriggerSelector))
+                throw new IOException("海康单次采集需要 FrameStart 或每次仅一帧的 FrameBurstStart。");
+            if (_grabbing && !StopAndClearBetweenShots())
+                throw new IOException("海康未能停止上一次采集，无法切换单次软触发。");
+            string Read(string key) => _device.Parameters.GetEnumValue(key, out var node) == MvError.MV_OK
+                ? node?.CurEnumEntry?.Symbolic : null;
+            _temporaryTrigger = ManualCameraTrigger.Arm(Read, (key, value) => SetEnum(_device, key, value));
+            _soft = new SoftTriggerSession(_device, profile);
+            _reuseStream = true;
+            _clearOnRestart = false;
+        }
+
+        private void RestoreManualTrigger()
+        {
+            if (_temporaryTrigger == null) return;
+            if (_grabbing) Check(_device.StreamGrabber.StopGrabbing(), "停止单次软触发取流");
+            _grabbing = false;
+            _temporaryTrigger.Restore();
+            _temporaryTrigger = null;
+            _soft = null;
+            _reuseStream = false;
+        }
+
+        internal void EndManualStandby(CaptureBatch batch)
+        {
+            if (!IsManualStandby(batch)) return;
+            _gate.Wait();
+            try { if (_owner == batch) RestoreManualTrigger(); }
+            catch { Close(); throw; }
+            finally { _gate.Release(); }
+        }
 
         internal bool IsOwnedBy(CaptureBatch batch) => _owner == batch;
         internal bool IsConnected(CaptureBatch batch)
@@ -365,12 +409,14 @@ public static partial class HikMvsService
             {
                 var hardware = profile.TriggerMode == "硬触发";
                 var software = profile.TriggerMode == "软触发";
-                if (software && (batch.IsClosing || token.IsCancellationRequested))
+                bool temporary = request == CameraRequest.Manual && profile.TriggerMode == "连续";
+                if (!temporary && _owner == batch) RestoreManualTrigger();
+                if ((software || temporary) && (batch.IsClosing || token.IsCancellationRequested))
                 {
                     keepDevice = true;
                     return DeviceFrame.Canceled();
                 }
-                if (software && batch.ExplicitConnection && request != CameraRequest.Connect && _owner != batch)
+                if ((software || temporary) && batch.ExplicitConnection && request != CameraRequest.Connect && _owner != batch)
                 {
                     // 等待相机锁时，上一条请求可能已失败或连接已被替换。不能重开或关闭别人的连接。
                     keepDevice = true;
@@ -380,7 +426,7 @@ public static partial class HikMvsService
                 if (request != CameraRequest.Connect && _reopenBeforeFrame) Close();
                 // During a free-running preview, discard frames queued during a slow UI
                 // refresh without restarting the sensor. Never use a queued frame on resume.
-                if (request != CameraRequest.Connect && (_clearOnRestart || (preview && _grabbing))
+                if (!temporary && request != CameraRequest.Connect && (_clearOnRestart || (preview && _grabbing))
                     && _owner == batch && SameTriggerSettings(profile))
                 {
                     if (token.IsCancellationRequested) return Cancel();
@@ -451,6 +497,11 @@ public static partial class HikMvsService
                     keepDevice = true;
                     return new DeviceFrame();
                 }
+                if (temporary)
+                {
+                    ArmManualTrigger(profile);
+                    software = true;
+                }
                 StartStream();
                 if (token.IsCancellationRequested) return Cancel();
                 if (request == CameraRequest.PrepareStream)
@@ -507,7 +558,7 @@ public static partial class HikMvsService
                 {
                     if (hardware && (batch.ManualRun || (batch.ExplicitConnection && !batch.ReuseFreeRunDevice)))
                         keepDevice = _manualHardwareCanRestart && StopAndClearBetweenShots();
-                    else if (profile.TriggerMode == "连续" && (batch.ManualRun || batch.ReuseFreeRunDevice || batch.ExplicitConnection))
+                    else if (!software && profile.TriggerMode == "连续" && (batch.ManualRun || batch.ReuseFreeRunDevice || batch.ExplicitConnection))
                         keepDevice = StopAndClearBetweenShots();
                     else
                         keepDevice = _reuseStream;
@@ -606,7 +657,8 @@ public static partial class HikMvsService
 
         private void Close()
         {
-            ReleaseDevice(_device, _opened, _grabbing, _settings?.Strobe);
+            ReleaseDevice(_device, _opened, _grabbing, _settings?.Strobe, _temporaryTrigger);
+            _temporaryTrigger = null;
             _device = null;
             _soft = null;
             _settings = null;
@@ -809,7 +861,8 @@ public static partial class HikMvsService
     }
 
     /// <summary>即使某一步清理失败也继续关闭其他资源；清理诊断不会覆盖原始采集异常或正常停止。</summary>
-    private static void ReleaseDevice(IDevice device, bool opened, bool grabbing, HikStrobeSettings strobe = null)
+    private static void ReleaseDevice(IDevice device, bool opened, bool grabbing, HikStrobeSettings strobe = null,
+        ManualCameraTrigger temporaryTrigger = null)
     {
         if (device == null)
             return;
@@ -819,7 +872,13 @@ public static partial class HikMvsService
             catch (Exception error) { Trace.TraceWarning("海康资源清理：" + error.Message); }
         }
         if (grabbing)
-            Cleanup(() => Check(device.StreamGrabber.StopGrabbing(), "停止取流"));
+            Cleanup(() =>
+            {
+                Check(device.StreamGrabber.StopGrabbing(), "停止取流");
+                grabbing = false;
+            });
+        if (!grabbing && opened && temporaryTrigger != null)
+            Cleanup(temporaryTrigger.Restore);
         if (opened && strobe?.Mode == HikStrobeSettings.On)
             Cleanup(() => DisableStrobe(device.Parameters, strobe.Line));
         if (opened)
@@ -835,6 +894,9 @@ public static partial class HikMvsService
         internal bool ExplicitConnection { get; init; }
         internal Action<CaptureBatch> ConnectionFailed { get; init; }
         internal bool IsCameraConnected => false;
+        internal bool IsManualStandby => false;
+        internal void EndManualStandby() { }
+        internal DeviceFrame CaptureManual(DeviceProfile profile, CancellationToken token) => Capture(profile, token, null);
         internal bool HasConnectedCamera(DeviceProfile profile) => false;
         internal void EndExplicitCycle() { }
         internal DeviceFrame Connect(DeviceProfile profile, CancellationToken token)

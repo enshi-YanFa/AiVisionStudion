@@ -136,7 +136,9 @@ internal sealed partial class OptCameraSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_camera != null && DeviceRuntime.SameAreaCamera(_configured, profile))
         {
-            if (!IsOnline()) throw new DeviceDisconnectedException("奥普特相机已掉线");
+            // 待命流已有离线事件和定时探测，下面还会读取触发就绪信号。避免逐张争用 SDK 取流锁。
+            if (Status.Link?.Offline != false || _singleFrames == null && !IsOnline())
+                throw new DeviceDisconnectedException("奥普特相机已掉线");
             return;
         }
         Close();
@@ -243,7 +245,7 @@ internal sealed partial class OptCameraSession : IDisposable
                 if (_camera != null && !IsOnline()) Close();
                 EnsureConfigured(profile, token);
                 _connection = profile;
-                Status.State = _lease.Streaming ? "取流中" : "已连接";
+                Status.State = _singleFrames != null ? "软触发待命" : _lease.Streaming ? "取流中" : "已连接";
                 return true;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { Close(); return false; }
@@ -256,22 +258,29 @@ internal sealed partial class OptCameraSession : IDisposable
         token.ThrowIfCancellationRequested();
         Open(profile, token);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_configured == null || !DeviceRuntime.SameAreaConfiguration(_configured, profile)) Configure(profile);
+        if (_configured == null || !DeviceRuntime.SameAreaConfiguration(_configured, profile))
+        {
+            EndManualStandby();
+            Configure(profile);
+        }
         if (Status.Link.Offline) throw new DeviceDisconnectedException("奥普特相机配置期间掉线");
         token.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
-    internal void Prepare(DeviceProfile profile, CancellationToken token)
+    internal void Prepare(DeviceProfile profile, CancellationToken token, bool manual = false)
     {
         lock (_gate)
         {
             try
             {
                 EnsureConfigured(profile, token);
+                if (manual) ArmSingleFrame(profile);
+                else EndManualStandby();
                 if (_lease.Streaming) return;
                 Check(_camera.StartGrabbing(), "开始取流");
                 _lease.StopGrabbing = _camera.StopGrabbing;
+                if (_singleFrames != null) Check(_camera.ClearPayloadBuffer(), "清除切换模式前的缓存");
                 RegisterEvents(true);
                 Status.State = "取流中";
             }
@@ -285,24 +294,35 @@ internal sealed partial class OptCameraSession : IDisposable
         }
     }
 
-    internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token)
+    internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token, bool manual = false)
     {
         while (!Monitor.TryEnter(_gate, 50))
             if (token.IsCancellationRequested || _disposed) return DeviceFrame.Canceled();
+        Mat destination = null;
         try
         {
             if (token.IsCancellationRequested || _disposed) return DeviceFrame.Canceled();
             try
             {
-                Prepare(profile, token);
+                Prepare(profile, token, manual);
                 Status.State = profile.TriggerMode == "硬触发" ? "等待硬触发" : "采集中";
                 if (Status.Link.Offline) throw new DeviceDisconnectedException("奥普特相机已掉线");
+                if (_singleFrames != null) WaitForTriggerReady(profile.TimeoutMs, token);
                 var started = Stopwatch.GetTimestamp();
-                if (profile.TriggerMode == "软触发")
+                if (_singleFrames != null || profile.TriggerMode == "软触发")
                 {
-                    Check(_camera.ClearPayloadBuffer(), "清除上次触发缓存");
+                    if (_singleFrames == null) Check(_camera.ClearPayloadBuffer(), "清除上次触发缓存");
                     token.ThrowIfCancellationRequested();
+                    _singleFrames?.Begin();
                     Check(_camera.SetCommandValueEx(Camera, "TriggerSoftware"), "发送软触发");
+                    if (_singleFrames != null)
+                    {
+                        // SDK 的归还动作会阻塞下一条触发命令。在本次新帧传输期间完成归还和内存准备。
+                        if (!_lease.ReturnBuffer()) throw new IOException(_lease.LastError);
+                        token.ThrowIfCancellationRequested();
+                        VerifySingleFrame(profile);
+                        if (_bayerWidth > 0) destination = new Mat(_bayerHeight, _bayerWidth, MatType.CV_8UC3, Scalar.Black);
+                    }
                 }
                 while (!token.IsCancellationRequested && !_disposed)
                 {
@@ -317,22 +337,37 @@ internal sealed partial class OptCameraSession : IDisposable
                     }
                     Check(result, "取图");
                     long ready = Stopwatch.GetTimestamp();
-                    var image = _lease.CopyPayload(payload, ReadImage, _camera.FreePayload);
+                    var image = _lease.CopyPayload(payload, source =>
+                    {
+                        if (_singleFrames != null && Stopwatch.GetElapsedTime(started, ready).TotalMilliseconds >= profile.TimeoutMs)
+                            throw new TimeoutException($"奥普特软触发超时（{profile.TimeoutMs} ms），已丢弃迟到帧。");
+                        return ReadImage(source, destination);
+                    }, _camera.FreePayload, _singleFrames != null && _multipleBuffers);
+                    if (ReferenceEquals(image, destination)) destination = null;
                     if (Status.Link.Offline)
                     {
                         image.Dispose();
                         throw new DeviceDisconnectedException("奥普特相机掉线，本帧已丢弃");
                     }
-                    Status.State = "取流中";
                     if (!token.IsCancellationRequested && !_disposed)
+                    {
+                        if (manual) _connection = profile;
+                        Status.State = _singleFrames == null ? "取流中" : "软触发待命";
                         return new DeviceFrame { Image = image, Timing = new(started, ready, Stopwatch.GetTimestamp()) };
+                    }
                     image.Dispose();
                     break;
                 }
-                StopStream();
+                if (_singleFrames != null) Close();
+                else StopStream();
                 return DeviceFrame.Canceled();
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { StopStream(); return DeviceFrame.Canceled(); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                if (_singleFrames != null) Close();
+                else StopStream();
+                return DeviceFrame.Canceled();
+            }
             catch (Exception error)
             {
                 if (_lease == null) throw;
@@ -348,23 +383,30 @@ internal sealed partial class OptCameraSession : IDisposable
                 throw;
             }
         }
-        finally { Monitor.Exit(_gate); }
+        finally
+        {
+            destination?.Dispose();
+            Monitor.Exit(_gate);
+        }
     }
 
-    private Mat ReadImage(IntPtr payload)
+    private Mat ReadImage(IntPtr payload, Mat prepared)
     {
         var frame = new SciCam.SCI_CAM_PAYLOAD_ATTRIBUTE();
         Check(SciCam.PayloadGetAttribute(payload, ref frame), "读取帧信息");
         RecordFrame(payload, frame);
         if (!frame.isComplete || frame.payloadMode != SciCam.SciCamPayloadMode.SciCam_PayloadMode_2D)
             throw new InvalidDataException($"奥普特第 {frame.frameID} 帧不完整或非二维图像");
+        _singleFrames?.Accept(frame.frameID, frame.timeStamp);
         IntPtr source = IntPtr.Zero;
         Check(SciCam.PayloadGetImage(payload, ref source), "获取图像数据");
-        return CopyImage(frame.imgAttr, source);
+        return CopyImage(frame.imgAttr, source, prepared);
     }
 
     // SDK 缓冲区只在 FreePayload 前有效。返回独立的灰度或 OpenCV BGR 图像。
-    internal static Mat CopyImage(SciCam.SCI_CAM_IMAGE_ATTRIBUTE attr, IntPtr source)
+    internal static Mat CopyImage(SciCam.SCI_CAM_IMAGE_ATTRIBUTE attr, IntPtr source) => CopyImage(attr, source, null);
+
+    private static Mat CopyImage(SciCam.SCI_CAM_IMAGE_ATTRIBUTE attr, IntPtr source, Mat prepared)
     {
         int width = checked((int)attr.width), height = checked((int)attr.height);
         if (source == IntPtr.Zero || width == 0 || height == 0)
@@ -378,22 +420,69 @@ internal sealed partial class OptCameraSession : IDisposable
         }
 
         bool mono = attr.pixelType.ToString().StartsWith("Mono", StringComparison.Ordinal);
-        var target = mono ? Pixel.Mono8 : Pixel.RGB8;
+        // 直接写到 OpenCV 的 BGR 缓冲区，省去整幅彩色图的原地换序及其临时副本。
+        bool bayer8 = attr.pixelType is Pixel.BayerRG8 or Pixel.BayerGR8 or Pixel.BayerGB8 or Pixel.BayerBG8;
+        var target = mono ? Pixel.Mono8 : bayer8 ? Pixel.BGR8 : Pixel.RGB8;
         long bytes = 0;
-        Check(SciCam.PayloadConvertImageEx(ref attr, source, target, IntPtr.Zero, ref bytes, true, 0),
-            $"查询像素转换大小 {attr.pixelType}");
+        var result = SciCam.PayloadConvertImageEx(ref attr, source, target, IntPtr.Zero, ref bytes, true, 0);
+        if (result != SciCam.SCI_CAMERA_OK && target == Pixel.BGR8)
+        {
+            target = Pixel.RGB8;
+            bytes = 0;
+            result = SciCam.PayloadConvertImageEx(ref attr, source, target, IntPtr.Zero, ref bytes, true, 0);
+        }
+        Check(result, $"查询像素转换大小 {attr.pixelType}");
         long expected = checked((long)width * height * (mono ? 1 : 3));
         if (bytes != expected) throw new InvalidDataException($"奥普特图像转换长度异常：{bytes} / {expected}");
-        var output = new Mat(height, width, mono ? MatType.CV_8UC1 : MatType.CV_8UC3);
+        var output = prepared != null && bayer8 && prepared.Width == width && prepared.Height == height
+            ? prepared : new Mat(height, width, mono ? MatType.CV_8UC1 : MatType.CV_8UC3);
         try
         {
-            Check(SciCam.PayloadConvertImageEx(ref attr, source, target, output.Data, ref bytes, true, 0),
-                $"转换像素格式 {attr.pixelType}");
-            if (bytes != expected) throw new InvalidDataException("奥普特像素转换结果不完整");
-            if (!mono) Cv2.CvtColor(output, output, ColorConversionCodes.RGB2BGR);
+            int bands = target == Pixel.BGR8 && attr.paddingX == 0 && attr.paddingY == 0 &&
+                attr.offsetX == 0 && attr.offsetY == 0 && width % 2 == 0 && height % 2 == 0 && expected <= int.MaxValue
+                ? Math.Min(Math.Min(8, Environment.ProcessorCount / 2), Math.Min(height / 64, width * height / (2 * 1024 * 1024)))
+                : 0;
+            if (bands > 1) ConvertBayerBands(attr, source, output, bands);
+            else ConvertPixels(attr, source, target, output.Data, expected);
+            if (target == Pixel.RGB8) Cv2.CvtColor(output, output, ColorConversionCodes.RGB2BGR);
             return output;
         }
         catch { output.Dispose(); throw; }
+    }
+
+    private static void ConvertPixels(SciCam.SCI_CAM_IMAGE_ATTRIBUTE attr, IntPtr source, Pixel target,
+        IntPtr output, long expected)
+    {
+        long bytes = expected;
+        Check(SciCam.PayloadConvertImageEx(ref attr, source, target, output, ref bytes, true, 0),
+            $"转换像素格式 {attr.pixelType}");
+        if (bytes != expected) throw new InvalidDataException("奥普特像素转换结果不完整");
+    }
+
+    private static void ConvertBayerBands(SciCam.SCI_CAM_IMAGE_ATTRIBUTE attr, IntPtr source, Mat output, int count)
+    {
+        int width = output.Width, height = output.Height, stride = width * 3;
+        // 偶数行起点保持 Bayer 相位。各段直接写入独立区域，全部完成后才归还 SDK 帧。
+        int Row(int i) => (int)((long)(height / 2) * i / count) * 2;
+        void Convert(int first, int rows, IntPtr destination)
+        {
+            var part = attr;
+            part.height = (ulong)rows;
+            ConvertPixels(part, source + first * width, Pixel.BGR8, destination, rows * stride);
+        }
+        Parallel.For(0, count, i =>
+        {
+            int first = Row(i);
+            Convert(first, Row(i + 1) - first, output.Ptr(first));
+        });
+        // SDK 会特殊处理图像首尾行。用交界处真实的上下文重新插值，避免分段边缘色差。
+        using var border = new Mat(16, width, MatType.CV_8UC3);
+        for (int i = 1; i < count; i++)
+        {
+            int middle = Row(i);
+            Convert(middle - 8, 16, border.Data);
+            border.AsSpan<byte>().Slice(4 * stride, 8 * stride).CopyTo(output.AsSpan<byte>()[((middle - 4) * stride)..]);
+        }
     }
 
     internal void StopStream()
@@ -410,11 +499,31 @@ internal sealed partial class OptCameraSession : IDisposable
     {
         var lease = _lease;
         var link = Status.Link;
+        bool wasStreaming = lease?.Streaming == true;
         _poll?.Dispose();
         _poll = null;
+        if (_singleFrames != null || _temporaryTrigger != null)
+        {
+            try
+            {
+                lease?.Stop();
+                // 停流失败时不能把运行中的相机切到自由曝光。归还图像失败仍应尝试恢复参数。
+                if (lease?.StopFailed == true) throw new IOException(lease.LastError);
+                RestoreTrigger();
+            }
+            catch (Exception restoreError)
+            {
+                CleanupError = "奥普特恢复触发设置失败：" + restoreError.Message;
+                Trace.TraceWarning(CleanupError);
+                try { Warning?.Invoke(CleanupError); }
+                catch (Exception warning) { Trace.TraceWarning(warning.Message); }
+            }
+            _temporaryTrigger = null;
+            _singleFrames = null;
+        }
         if (error is DeviceDisconnectedException || link?.Offline == true) Status.State = "已离线";
         else if (error != null && error is not OperationCanceledException)
-            Status.State = lease?.Streaming == true ? "采集异常" : "连接失败";
+            Status.State = wasStreaming ? "采集异常" : "连接失败";
         else if (lease != null || Status.State is "连接中" or "重连中") Status.State = "未连接";
         if (error != null && error is not OperationCanceledException) Status.Error = error.Message;
         link?.Dispose();
@@ -427,7 +536,7 @@ internal sealed partial class OptCameraSession : IDisposable
         _configured = null;
         if (lease == null) return;
         lease.Dispose();
-        CleanupError = lease.LastError;
+        CleanupError ??= lease.LastError;
     }
 
     public void Dispose()
@@ -441,8 +550,8 @@ internal sealed partial class OptCameraSession : IDisposable
     internal DeviceProfile Connection => null;
     internal static IReadOnlyList<AreaCameraInfo> Enumerate() => throw MissingSdk();
     internal bool Connect(DeviceProfile profile, CancellationToken token) => throw MissingSdk();
-    internal void Prepare(DeviceProfile profile, CancellationToken token) => throw MissingSdk();
-    internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token) => throw MissingSdk();
+    internal void Prepare(DeviceProfile profile, CancellationToken token, bool manual = false) => throw MissingSdk();
+    internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token, bool manual = false) => throw MissingSdk();
     internal void StopStream() { }
     public void Dispose() { }
 #endif

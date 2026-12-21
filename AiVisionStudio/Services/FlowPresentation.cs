@@ -122,6 +122,9 @@ public partial class MainViewModel
         bool dynamicMarks = FlowLabels.Available(Operations).Any(FlowLabels.IsBound);
         foreach (var op in Operations)
         {
+            var tool = DriverCatalog.Get(op.Driver);
+            if (tool?.InputLayer != null || tool?.OutputLayer != null)
+                op.Layers = ImageLayerRoute.Read(tool, Algorithm.ParamBag.FromYaml(op.ParametersRaw as YamlNode));
             if (op.Driver is not ("Call" or "Parallel Call" or "Jump" or "SwitchRecipe" or "Mark" or "Delay" or "Loop" or "Value Check")) continue;
             var values = ValuesOf(op);
             string Field(string key, string fallback = "") => GetChild(values, key)?.ToString() ?? fallback;

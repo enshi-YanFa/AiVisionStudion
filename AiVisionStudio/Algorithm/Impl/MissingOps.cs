@@ -81,7 +81,8 @@ public class DisplayDataOp : IOperator
         var src = ctx.Images.Get(p.Int("IM In", 0));
         if (src == null) { ctx.Log("数据显示：输入为空", true); return false; }
 
-        var output=p.Int("IM Out",p.Int("IM In"));
+        int input = p.Int("IM In"), output = p.Int("IM Out", -1);
+        if (output == -1) output = input;
         var keys = p.StringList("_input_list");
         if (keys.Count == 0) keys = new List<string> { "data0", "data1", "data2", "data3" };
 
@@ -121,7 +122,7 @@ public class DisplayDataOp : IOperator
             drawn++;
         }
 
-        if(output!=p.Int("IM In"))ctx.SetImage(output,src.Clone());
+        DetectionOverlay2D.PublishLayer(ctx, Driver, input, output);
         ctx.Vars.Set("DisplayedCount",drawn);
         ctx.Log($"显示数据：{drawn} 项", false);
         return drawn > 0;

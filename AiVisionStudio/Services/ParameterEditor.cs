@@ -175,7 +175,9 @@ public partial class MainViewModel
             Kind = kind,
             DisplayName = string.IsNullOrEmpty(spec?.DisplayName) ? DriverCatalog.Translate(name, SelectedOperation.Driver) : spec.DisplayName,
             Specification = spec,
-            ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
+            ToolTip = name == "IM Out" && DriverCatalog.Get(driver)?.HasOverlayOutput == true
+                ? "跟随输入时在原图上显示标注。另选 IM 会替换该层底图，标注不改变图像像素。"
+                : ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
                 driver == MultiShotSession.Trigger ? name switch
                 {
                     "Device" => "仅用于首行。以设备寄存器地址为起点，连续读指令、工件号、拍位。下一步放置采集工具。",
@@ -229,8 +231,14 @@ public partial class MainViewModel
                 node.Options.Add(new OptionItem { Value = device.Name, Label = device.Name + " · " + device.Protocol });
         node.IsFreeformEnum = kind == "enum" && node.Options.Count == 0 && !deviceSelector;
         if (kind == "im")
+        {
+            var tool = DriverCatalog.Get(driver);
+            if (name == "IM Out" && tool?.HasOverlayOutput == true)
+                node.Options.Add(new OptionItem { Value = "-1", Label = "跟随输入" });
+            bool showLayer = tool?.InputLayer != null || tool?.OutputLayer != null;
             for (var i = 0; i < 32; i++)
-                node.Options.Add(new OptionItem { Value = i.ToString(), Label = IsDeepLearningInspection(driver) ? $"IM{i}" : i.ToString() });
+                node.Options.Add(new OptionItem { Value = i.ToString(), Label = showLayer ? $"IM{i}" : i.ToString() });
+        }
         if (node.IsEnum && node.Options.All(o => o.Value != node.Value) && !string.IsNullOrEmpty(node.Value))
             node.Options.Add(new OptionItem { Value = node.Value, Label = translateOptions ? DriverCatalog.Translate(node.Value, SelectedOperation.Driver) : node.Value });
         if (value is YamlMappingNode mapping)
@@ -858,8 +866,7 @@ public partial class MainViewModel
     internal (int Slot, OpenCvSharp.Mat Image) SelectedPreviewInput()
     {
         var bag = Algorithm.ParamBag.FromYaml(SelectedOperation?.ParametersRaw as YamlNode);
-        if (!IsDeepLearningInspection(SelectedOperation?.Driver) ||
-            !bag.Bindings.ContainsKey("IM In") && !bag.Globals.ContainsKey("IM In"))
+        if (!bag.Bindings.ContainsKey("IM In") && !bag.Globals.ContainsKey("IM In"))
             return (bag.Int("IM In"), null);
         bag.Context = _engine.Context;
         try
@@ -884,8 +891,15 @@ public partial class MainViewModel
             && LastOpOutputs.TryGetValue(SelectedOperation.Uuid, out var report) && report.Get("InspectionCompleted") is true
             && report.Get("Image") is OpenCvSharp.Mat { IsDisposed: false })
             return bag.Int("IM Out", 1);
-        var output = bag.Int("IM Out", input);
-        return (SelectedOperation?.State == OpState.Ok || InspectionState() != null) && (Images.Has(output) || Clouds.Get(output) != null) ? output : input;
+        var layers = SelectedOperation?.Layers ?? default;
+        var output = layers.Output ?? bag.Int("IM Out", input);
+        // 修改输出选择并不会马上执行。目标层可能仍是另一工具的图，不能把它当成当前检测结果。
+        if (!UseNativeKernel && output != input && DriverCatalog.Get(SelectedOperation?.Driver)?.Is2D == true &&
+            layers.Second == null && !Images.WrittenBy(output, SelectedOperation.Uuid))
+            return input;
+        var completed = SelectedOperation?.State == OpState.Ok || InspectionState() != null ||
+            SelectedOperation?.State == OpState.Fail && Images.WrittenBy(output, SelectedOperation.Uuid);
+        return completed && output >= 0 && (Images.Has(output) || Clouds.Get(output) != null) ? output : input;
     }
 
     public void DiscardInvalidParameterEdits()

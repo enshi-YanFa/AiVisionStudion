@@ -279,6 +279,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (IsCycling && HasInspectionWarning)
             foreach (var device in _engine.Context.Devices)
                 device.InspectionOffline = _inspectionOffline.ContainsKey(device.Id);
+        DeviceRuntime.ManualCameraCapture = !UseNativeKernel && !IsCycling && !InspectionCycle.IsTrigger(Operations.FirstOrDefault());
         if (!IsCycling) StartConfiguredHeartbeats(_engine.Context.Devices);
         if (!UseNativeKernel && _engine.Context.Devices.Any(d => d.Enabled && !d.InspectionOffline && d.Protocol == "海康 MVS"))
         {
@@ -609,6 +610,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 
     private void CompleteInteractiveRun()
     {
+        DeviceRuntime.ManualCameraCapture = false;
         FlushLogs();
         _interactiveCancellation = null;
         IsRunning = false;
@@ -1166,8 +1168,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         foreach (var key in _nodeDrafts.Keys.Where(k => ids.Contains(k.Operation)).ToArray())
             _nodeDrafts.Remove(key);
         Renumber();
-        ClearHmiResults();
         AfterEdit();
+        _engine.ClearResultsAfterDeletion(ids);
+        ResetRunDisplay($"已删除算子：{op.Name}");
     }
 
     public void DuplicateOperation(Operation op)

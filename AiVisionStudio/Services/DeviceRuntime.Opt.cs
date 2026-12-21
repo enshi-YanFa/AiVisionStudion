@@ -71,12 +71,12 @@ public sealed partial class DeviceRuntime
         return camera.CleanupError;
     }
 
-    // 单次/循环运行结束后停流。只有显式连接或启动预连接的相机保留句柄。
+    // 常连接只允许已核验的单帧软触发流待命，连续和硬触发都要停流。
     private void FinishOptCaptures()
     {
         foreach (var (id, camera) in _optCameras)
             if (camera.Connection == null) CloseOptCamera(id);
-            else camera.StopStream();
+            else camera.FinishBatch();
     }
 
     private void ReconcileOptCameras(IReadOnlyDictionary<string, DeviceProfile> devices)

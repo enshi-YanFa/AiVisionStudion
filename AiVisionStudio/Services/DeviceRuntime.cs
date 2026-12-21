@@ -26,6 +26,13 @@ public sealed partial class DeviceRuntime : IDisposable
     private readonly Dictionary<string, (long Count, double MaxMs)> _operationTimings = new();
     private bool _standaloneCaptureSeries;
     internal bool IsHikPreview { get; private set; }
+    // 只由本次手动操作设置。连续运行、启动自检和外部信号触发均使用工程配置。
+    internal bool ManualCameraCapture { get; set; }
+    internal Task RestoreManualTriggersAsync() => Task.Run(() =>
+    {
+        foreach (var session in _optCameras.Values) session.EndManualStandby();
+        foreach (var connection in _hikConnections.Values) connection.Batch.EndManualStandby();
+    });
     internal bool TracksCaptureSeries => _standaloneCaptureSeries || ShotReceivedAt != 0;
 
     internal void BeginStandaloneCaptureSeries(bool hikPreview)
@@ -100,6 +107,9 @@ public sealed partial class DeviceRuntime : IDisposable
         (HikCameras?.HasConnectedCamera(profile) == true ||
          _hikConnections.Values.Any(camera => camera.Batch.HasConnectedCamera(profile)));
 
+    internal bool IsHikManualStandby(DeviceProfile profile) =>
+        _hikConnections.Values.Any(c => c.Batch.IsManualStandby && c.Batch.HasConnectedCamera(profile));
+
     internal HikMvsService.CaptureBatch CameraBatchFor(DeviceProfile profile)
     {
         var ordinary = HikCameras;
@@ -171,6 +181,19 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         if (_hikConnections.TryRemove(new KeyValuePair<string, HikConnection>(camera.Profile.Id, camera)))
             camera.Batch.Dispose();
+    }
+
+    internal void ReleaseDraftCameras(IReadOnlySet<string> tested, IReadOnlyList<DeviceProfile> saved)
+    {
+        bool Discarded(DeviceProfile camera) => tested.Contains(camera.Id) &&
+            !saved.Any(p => p.Id == camera.Id && p.Enabled && SameAreaCamera(p, camera));
+        foreach (var (id, session) in _optCameras)
+            if (session.Connection is { } profile && Discarded(profile)) CloseOptCamera(id);
+        lock (_hikConnectionGate)
+            foreach (var camera in _hikConnections.Values)
+                if (Discarded(camera.Profile)) RemoveHikConnection(camera);
+        foreach (var (id, profile) in _watched)
+            if (profile.IsAreaCamera && Discarded(profile)) ForgetConnection(id);
     }
 
     internal Task DisconnectHikCameraAsync(DeviceProfile profile) => Task.Run(() =>

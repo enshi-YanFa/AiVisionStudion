@@ -37,6 +37,7 @@ public sealed partial class DeviceConfigWindow : Window
 
     private readonly MainViewModel _vm;
     private readonly object _root;
+    private readonly HashSet<string> _testedCameras = new(StringComparer.Ordinal);
     private readonly DispatcherTimer _listenerTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     private IReadOnlyList<AreaCameraInfo> _discoveredCameras = Array.Empty<AreaCameraInfo>();
     private Task<IReadOnlyList<AreaCameraInfo>> _cameraSearch;
@@ -349,7 +350,8 @@ public sealed partial class DeviceConfigWindow : Window
         }
         if (camera)
         {
-            ListenerStatusText.Text = _vm.DeviceRuntime.IsConnected(device) ? "相机已连接" : "相机未连接";
+            ListenerStatusText.Text = !_vm.DeviceRuntime.IsConnected(device) ? "相机未连接" :
+                _vm.DeviceRuntime.IsHikManualStandby(device) ? "软触发待命" : "相机已连接";
             return;
         }
         if (modbusClient)
@@ -454,6 +456,7 @@ public sealed partial class DeviceConfigWindow : Window
             if (profile.IsAreaCamera)
             {
                 if (profile.Protocol == "海康 MVS" && OutputLineError(profile, KnownCameraModel(profile)) is { } error) throw new ArgumentException(error);
+                _testedCameras.Add(profile.Id);
                 await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning, testConnection: true);
                 status = _vm.Status;
             }
@@ -490,6 +493,7 @@ public sealed partial class DeviceConfigWindow : Window
         {
             if (profile.Protocol == "海康 MVS" && OutputLineError(profile, KnownCameraModel(profile)) is { } error)
                 throw new ArgumentException(error);
+            if (profile.IsAreaCamera) _testedCameras.Add(profile.Id);
             await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning);
             if (!token.IsCancellationRequested)
                 _status.Text = _vm.Status;
@@ -823,5 +827,8 @@ public sealed partial class DeviceConfigWindow : Window
         _listenerTimer.Stop();
         _cancel?.Dispose();
         _cancel = null;
+        // 仅在草稿里试拍、未加入工程的相机，关窗后不能继续占用。
+        if (_testedCameras.Count > 0 && ReferenceEquals(_root, _vm.SelectedProgram?.Root))
+            _vm.DeviceRuntime.ReleaseDraftCameras(_testedCameras, _vm.ReadDevices());
     }
 }

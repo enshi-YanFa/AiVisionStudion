@@ -13,6 +13,36 @@ internal static class DetectionOverlay2D
         ctx.NativeOverlays.RemoveAll(o => o.Values.TryGetValue("_owned_operation", out var value) && Equals(value, owner));
         ctx.Texts.RemoveAll(t => t.Owner == owner);
     }
+
+    // 只有显式选了其他输出层才创建独立底图。标注始终单独绘制，不改变输入及下游读取的像素。
+    internal static void PublishLayer(OpContext ctx, string driver, int input, int output)
+    {
+        if (input == output) return;
+        var source = ctx.Images.Get(input);
+        if (source == null || source.IsDisposed || source.Empty())
+            throw new InvalidOperationException($"输入图层 IM{input} 没有可用图像");
+        ctx.Images.CheckWrite?.Invoke(output);
+        var copy = source.Clone();
+        try
+        {
+            ctx.CancellationToken.ThrowIfCancellationRequested();
+            ctx.SetImage(output, copy);
+        }
+        catch { copy.Dispose(); throw; }
+        ctx.InputSourceLabels.Remove(output);
+        // Blob 和数据显示可直接在目标层生成标注，其余工具先在输入层生成。
+        var owner = string.IsNullOrEmpty(ctx.OperationUuid) ? driver : ctx.OperationUuid;
+        bool Owned(NativeOverlay3D mark) => Equals(mark.Values.GetValueOrDefault("_owned_operation"), owner);
+        ctx.NativeOverlays.RemoveAll(mark => mark.ViewIndex == output && !Owned(mark));
+        ctx.Texts.RemoveAll(text => text.ViewIndex == output && text.Owner != owner);
+        ctx.Boxes.RemoveAll(box => box.ViewIndex == output);
+        foreach (var mark in ctx.NativeOverlays)
+            if (mark.ViewIndex == input && Owned(mark))
+                mark.ViewIndex = output;
+        foreach (var text in ctx.Texts)
+            if (text.ViewIndex == input && text.Owner == owner) text.ViewIndex = output;
+    }
+
     public static void Add(OpContext ctx, ParamBag p, string driver, string type, Dictionary<string, object> values,
         string attribute = null, bool ok = true, int? view = null)
     {

@@ -947,12 +947,40 @@ public partial class MainWindow : Window
     private void OnSwitchImagePane(object sender, RoutedEventArgs e)
     {
         if (ImageSlotSelector.SelectedIndex < 0) return;
-        RefreshImageViews(); ImageWorkspace.FocusPane(ImageSlotSelector.SelectedIndex);
+        ShowImageLayer(ImageSlotSelector.SelectedIndex);
+    }
+    private void ShowImageLayer(int slot)
+    {
+        if (slot is < 0 or > 255) return;
+        if (slot < ImageSlotSelector.Items.Count) ImageSlotSelector.SelectedIndex = slot;
+        // 运行中只切换已有视图，由下一次完整帧发布来更新像素，避免与工作线程释放图像竞争。
+        if (_vm.CanEdit) RefreshImageViews(slot);
+        ImageWorkspace.FocusPane(slot);
+    }
+    private void OnShowLayers(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: Operation op } button) return;
+        var route = op.Layers;
+        if (route.Second == null)
+        {
+            if ((route.Output ?? route.Input) is int slot && slot >= 0) ShowImageLayer(slot);
+            else _vm.Status = "图层由参数绑定决定，请先执行该工具。";
+            return;
+        }
+        var menu = new ContextMenu { PlacementTarget = button };
+        foreach (var slot in new[] { route.Output, route.Second, route.Third }.OfType<int>().Where(i => i >= 0).Distinct())
+        {
+            var item = new MenuItem { Header = PaneTitle(_vm.SelectedProgram?.LayoutOwner, slot) };
+            item.Click += (_, _) => ShowImageLayer(slot);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.IsOpen = true;
+        else _vm.Status = "图层由参数绑定决定，请先执行该工具。";
     }
     private void OnOpenImagePane(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = sender as FrameworkElement };
-        for (var i = 0; i < 16; i++)
+        for (var i = 0; i < ImageSlotSelector.Items.Count; i++)
         {
             var index = i; var item = new MenuItem { Header = "IM" + index };
             item.Click += (_, _) => { ImageWorkspace.OpenPane(index); RefreshImageViews(); }; menu.Items.Add(item);

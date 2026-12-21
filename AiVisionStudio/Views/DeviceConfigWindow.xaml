@@ -290,7 +290,8 @@
                   <TextBlock Text="曝光 (μs，0保持)" Style="{StaticResource FieldLabel}" />
                   <TextBox x:Name="_hikExposure" Style="{StaticResource FieldInput}" Text="{Binding ExposureUs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
                 </DockPanel>
-                <TextBlock Text="面阵相机硬触发持续等待外部信号，可随时点击“停止”。输入源、边沿、FrameStart 或 FrameBurstStart 应与接线及相机节点一致。" TextWrapping="Wrap" Margin="0,4,0,8" Opacity="0.8" />
+                <TextBlock Text="单步、单次运行和“采集到 IM”会保持相机连接。连续模式下，手动拍照临时用软触发，开始连续运行时恢复原模式。要换用相机客户端，请先点“断开设备”。" TextWrapping="Wrap" Margin="0,4,0,4" Opacity="0.8" />
+                <TextBlock Text="硬触发仍等待外部信号，可点击“停止”。输入源、边沿和触发选择器应与接线及相机节点一致。" TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" />
                 <ComboBox x:Name="_cameras" x:FieldModifier="private" Style="{StaticResource FieldChoice}" SelectionChanged="OnCameraSelected">
                   <ComboBox.ItemTemplate>
                     <DataTemplate>

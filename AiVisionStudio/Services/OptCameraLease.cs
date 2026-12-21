@@ -18,6 +18,7 @@ internal sealed class OptCameraLease : IDisposable
     internal Func<uint> CloseDevice { private get; set; }
     internal Func<uint> StopGrabbing { private get; set; }
     internal bool Streaming => StopGrabbing != null;
+    internal bool StopFailed { get; private set; }
     internal string LastError { get; private set; }
 
     internal static string Key(string serial, int index) =>
@@ -55,22 +56,39 @@ internal sealed class OptCameraLease : IDisposable
         return false;
     }
 
-    internal Mat CopyPayload(IntPtr payload, Func<IntPtr, Mat> copy, Func<IntPtr, uint> free)
+    // 多缓冲单帧流允许保留一个待归还的 SDK 句柄。仅保留释放动作，不能再读取该帧。
+    private Func<uint> _returnBuffer;
+
+    internal bool ReturnBuffer()
+    {
+        var release = _returnBuffer;
+        _returnBuffer = null;
+        return release == null || Release("归还图像缓存", release);
+    }
+
+    internal Mat CopyPayload(IntPtr payload, Func<IntPtr, Mat> copy, Func<IntPtr, uint> free, bool deferReturn = false)
     {
         Mat image;
-        bool released;
+        if (_returnBuffer != null)
+        {
+            Release("归还图像缓存", () => free(payload));
+            throw new InvalidOperationException("奥普特上一帧尚未归还。");
+        }
+        _returnBuffer = () => free(payload);
         try { image = copy(payload); }
-        finally { released = Release("归还图像缓存", () => free(payload)); }
-        if (released) return image;
+        catch { ReturnBuffer(); throw; }
+        if (deferReturn || ReturnBuffer()) return image;
         image.Dispose();
         throw new IOException(LastError);
     }
 
     internal bool Stop()
     {
+        bool returned = ReturnBuffer();
         var stop = StopGrabbing;
         StopGrabbing = null;
-        return stop == null || Release("停止取流", stop);
+        if (stop != null) StopFailed = !Release("停止取流", stop);
+        return !StopFailed && returned;
     }
 
     public void Dispose()

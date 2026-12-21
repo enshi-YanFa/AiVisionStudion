@@ -9,6 +9,9 @@ namespace AiVisionStudio.Algorithm;
 public class ImagePool : IDisposable
 {
     internal Action<int> CheckWrite { get; set; }
+    internal (string Id, bool IsSource) ActiveWriter { get; set; }
+    private readonly Dictionary<int, (string Id, bool IsSource)> _writers = new();
+    private readonly Dictionary<int, (string Id, Mat Image)> _covered = new();
     private readonly Dictionary<int, Mat> _images = new();
     private readonly Dictionary<int, DepthImageGeometry> _depthGeometry = new();
     public DepthImageGeometry GetDepthGeometry(int index)
@@ -26,19 +29,68 @@ public class ImagePool : IDisposable
     {
         CheckWrite?.Invoke(index);
         _depthGeometry.Remove(index);
-        if (_images.TryGetValue(index, out var old) && !ReferenceEquals(old, mat)) old.Dispose();
+        var old = Get(index);
+        if (ActiveWriter.IsSource || ActiveWriter.Id == null)
+            ForgetSource(index);
+        else if (_writers.TryGetValue(index, out var previous) && previous.IsSource &&
+                 old != null && !old.IsDisposed && !old.Empty())
+        {
+            // 工具写回相机所在的 IM 时只保留这一张原图的像素引用，不复制整帧，也不保留中间图历史。
+            _covered[index] = (previous.Id, new Mat(old, new Rect(0, 0, old.Width, old.Height)));
+        }
+        if (!ReferenceEquals(old, mat)) old?.Dispose();
         _images[index] = mat;
+        if (ActiveWriter != default) _writers[index] = ActiveWriter;
+        else _writers.Remove(index);
+    }
+
+    internal void MarkManualCapture(int index) => _writers[index] = (null, true);
+    internal bool WrittenBy(int index, string id) => id != null &&
+        _writers.TryGetValue(index, out var writer) && writer.Id == id;
+
+    private void ForgetSource(int index)
+    {
+        if (_covered.Remove(index, out var source)) source.Image.Dispose();
+    }
+
+    internal void RemoveOutput(int index)
+    {
+        if (!_covered.TryGetValue(index, out var source))
+        {
+            Remove(index);
+            return;
+        }
+        CheckWrite?.Invoke(index);
+        _covered.Remove(index);
+        _depthGeometry.Remove(index);
+        Get(index)?.Dispose();
+        _images[index] = source.Image;
+        _writers[index] = (source.Id, true);
+    }
+
+    internal void RemoveOutputs(IReadOnlySet<string> removed, Dictionary<int, string> labels)
+    {
+        foreach (var (index, source) in _covered.ToArray())
+            if (source.Id != null && removed.Contains(source.Id)) ForgetSource(index);
+        foreach (var (index, writer) in _writers.ToArray())
+        {
+            if (writer.Id == null || !removed.Contains(writer.Id)) continue;
+            labels.Remove(index);
+            RemoveOutput(index);
+        }
     }
 
     public bool Has(int index) => _images.ContainsKey(index) && _images[index] != null;
     public void Remove(int index)
-    {if(_images.ContainsKey(index))CheckWrite?.Invoke(index);_depthGeometry.Remove(index);if(_images.Remove(index,out var image))image?.Dispose();}
+        => Detach(index)?.Dispose();
 
     /// <summary>Transfer ownership to another pool without an extra full-frame copy.</summary>
     internal Mat Detach(int index)
     {
         if(_images.ContainsKey(index))CheckWrite?.Invoke(index);
         _depthGeometry.Remove(index);
+        _writers.Remove(index);
+        ForgetSource(index);
         return _images.Remove(index,out var image)?image:null;
     }
 
@@ -48,6 +100,9 @@ public class ImagePool : IDisposable
     {
         foreach (var m in _images.Values) m?.Dispose();
         _images.Clear();
+        _writers.Clear();
+        foreach (var source in _covered.Values) source.Image.Dispose();
+        _covered.Clear();
         _depthGeometry.Clear();
     }
 }

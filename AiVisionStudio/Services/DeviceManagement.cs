@@ -152,6 +152,7 @@ public partial class MainViewModel
                     });
                     return;
                 }
+                DeviceRuntime.ManualCameraCapture = true;
                 if (snapshot.Protocol == "海康 MVS") DeviceRuntime.BeginCameraBatch();
             }
             if (testConnection)
@@ -208,6 +209,7 @@ public partial class MainViewModel
         if (frame.Image != null)
         {
             _engine.Context.SetImage(device.ImageSlot, frame.Image);
+            if (device.IsAreaCamera) _engine.Context.Images.MarkManualCapture(device.ImageSlot);
             frame.Image = null;
         }
         else

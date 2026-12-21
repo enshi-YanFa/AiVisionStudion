@@ -562,6 +562,11 @@
                                             <DockPanel VerticalAlignment="Center">
                                                 <Button x:Name="FoldButton" Visibility="Collapsed" DockPanel.Dock="Left" Content="{Binding FoldGlyph}"
                                                     VerticalAlignment="Center" Padding="2,0" MinWidth="18" Margin="0,0,3,0" ToolTip="折叠或展开流程块" Click="OnFoldBlock" />
+                                                <Button x:Name="ShowLayers" DockPanel.Dock="Right" Style="{StaticResource CaptionButton}"
+                                                    Width="Auto" Height="23" VerticalAlignment="Center" Margin="4,0,2,0"
+                                                    Cursor="Hand" ToolTip="{Binding LayerHint}" Click="OnShowLayers">
+                                                    <TextBlock Text="{Binding LayerCaption}" Foreground="{StaticResource Accent}" FontSize="11" Margin="4,0" />
+                                                </Button>
                                                 <StackPanel VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{StaticResource Text}" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock x:Name="Summary" Text="{Binding RowSummary}" Foreground="{StaticResource TextDim}" FontSize="11" TextTrimming="CharacterEllipsis" />
@@ -587,6 +592,7 @@
                                         </Grid>
                                     </Grid>
                                     <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding LayerCaption}" Value=""><Setter TargetName="ShowLayers" Property="Visibility" Value="Collapsed" /></DataTrigger>
                                         <DataTrigger Binding="{Binding RowSummary}" Value=""><Setter TargetName="Summary" Property="Visibility" Value="Collapsed" /></DataTrigger>
                                         <DataTrigger Binding="{Binding HasFailureDetails}" Value="True"><Setter TargetName="CheckDetails" Property="Visibility" Value="Visible" /></DataTrigger>
                                         <DataTrigger Binding="{Binding IsBlockStart}" Value="True"><Setter TargetName="FoldButton" Property="Visibility" Value="Visible" /></DataTrigger>

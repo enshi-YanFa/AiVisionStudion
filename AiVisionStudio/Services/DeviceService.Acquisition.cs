@@ -55,7 +55,7 @@ public static partial class DeviceService
         {
             DeviceFrame CaptureOpt()
             {
-                if (runtime != null) return runtime.OptCamera(snapshot).Capture(snapshot, token);
+                if (runtime != null) return runtime.OptCamera(snapshot).Capture(snapshot, token, runtime.ManualCameraCapture);
                 using var camera = new OptCameraSession();
                 return camera.Capture(snapshot, token);
             }
@@ -63,20 +63,29 @@ public static partial class DeviceService
         }
         if (snapshot.Protocol == "海康 MVS")
         {
+            var manual = runtime?.ManualCameraCapture == true;
+            if (snapshot.CaptureBudgetMs > 0)
+            {
+                var received = runtime?.CaptureBudgetReceivedAt ?? 0;
+                snapshot.CaptureStarted = snapshot.TimesCaptureRequest ? requestedAt
+                    : received > 0 ? received : System.Diagnostics.Stopwatch.GetTimestamp();
+                // 首次连接、发令和取图共用原有预算。等待超时后仍由预算管理器收回迟到的帧。
+                return await CaptureBudget.RunAsync(snapshot, ct => manual
+                    ? Task.Run(() => CaptureManualHikAsync(snapshot, runtime, ct))
+                    : HikMvsService.AcquireAsync(snapshot, ct, null, runtime?.CameraBatchFor(snapshot)), token).ConfigureAwait(false);
+            }
+            if (manual)
+                return await (onCaptureWorker ? CaptureManualHikAsync(snapshot, runtime, token)
+                    : Task.Run(() => CaptureManualHikAsync(snapshot, runtime, token))).ConfigureAwait(false);
             var batch = runtime?.CameraBatchFor(snapshot);
-            if (onCaptureWorker && batch != null && snapshot.CaptureBudgetMs == 0)
+            if (onCaptureWorker && batch != null)
             {
                 if (snapshot.TriggerMode == "连续" && runtime.IsHikPreview)
                     return batch.CapturePreview(snapshot, token);
                 if (snapshot.TriggerMode is "软触发" or "连续")
                     return batch.Capture(snapshot, token, null);
             }
-            if (snapshot.CaptureBudgetMs == 0)
-                return await HikMvsService.AcquireAsync(snapshot, token, null, batch).ConfigureAwait(false);
-            var received = runtime?.CaptureBudgetReceivedAt ?? 0;
-            snapshot.CaptureStarted = snapshot.TimesCaptureRequest ? requestedAt
-                : received > 0 ? received : System.Diagnostics.Stopwatch.GetTimestamp();
-            return await CaptureBudget.RunAsync(snapshot, ct => HikMvsService.AcquireAsync(snapshot, ct, null, batch), token).ConfigureAwait(false);
+            return await HikMvsService.AcquireAsync(snapshot, token, null, batch).ConfigureAwait(false);
         }
         if (snapshot.Protocol == "深视3D")
             return await (runtime?.SsznSeries(snapshot.Id)?.CaptureAsync(snapshot, token, onCaptureWorker)
@@ -86,6 +95,21 @@ public static partial class DeviceService
 
         // 不向 Task.Run 传取消令牌：取消由任务内部返回正常状态，避免生成取消异常任务。
         return await Task.Run(() => AcquireLocal(snapshot, directory, token)).ConfigureAwait(false);
+    }
+
+    private static async Task<DeviceFrame> CaptureManualHikAsync(DeviceProfile snapshot, DeviceRuntime runtime, CancellationToken token)
+    {
+        if (token.IsCancellationRequested) return DeviceFrame.Canceled();
+        var connected = runtime.CameraBatchFor(snapshot);
+        if (connected?.ExplicitConnection != true || !connected.HasConnectedCamera(snapshot))
+        {
+            if (!await runtime.ConnectHikCameraAsync(snapshot, token).ConfigureAwait(false))
+                return DeviceFrame.Canceled();
+            connected = runtime.CameraBatchFor(snapshot);
+        }
+        if (connected?.ExplicitConnection != true)
+            throw new DeviceDisconnectedException($"海康相机 {snapshot.Name} 未连接。");
+        return connected.CaptureManual(snapshot, token);
     }
 
     /// <summary>隔离第三方适配器的取消约定，并检查结果恰好包含一种有效数据。</summary>
