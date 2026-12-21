@@ -12,6 +12,17 @@ public class VarRow : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler PropertyChanged;
     public string Name { get; set; } = "";
+    private string _outputDriver;
+    private string _displayName;
+    public string DisplayName => _displayName ?? Name;
+    public string NameHint => DisplayName == Name ? Name : $"{DisplayName}\n原始字段  {Name}";
+
+    internal VarRow ForOutput(string driver, bool member = false)
+    {
+        _outputDriver = driver;
+        _displayName = DriverCatalog.OutputLabel(driver, Name, member);
+        return this;
+    }
     public string Type { get; set; } = "";
     public string Value { get; set; } = "";
     public bool IsFail => Value != null && (Value.Contains("NG") || Value.Contains("False"));
@@ -39,6 +50,13 @@ public class VarRow : INotifyPropertyChanged
     private void UpdateFrom(VarRow next)
     {
         if (_loaded && next.Children.Count > 0) next.Expand();
+        _outputDriver = next._outputDriver;
+        if (_displayName != next._displayName)
+        {
+            _displayName = next._displayName;
+            PropertyChanged?.Invoke(this, new(nameof(DisplayName)));
+            PropertyChanged?.Invoke(this, new(nameof(NameHint)));
+        }
         _native = next._native;
         _owned = next._owned;
         _hasOwned = next._hasOwned;
@@ -83,7 +101,11 @@ public class VarRow : INotifyPropertyChanged
         {
             int digits = AiVisionStudio.Services.StudioSettings.Current.DecimalPlaces;
             if (name == "高差绝对值 (mm)") digits = Math.Max(5, digits);
-            if (name == "毫米每像素") digits = Math.Max(9, digits);
+            if (name is "毫米每像素" or "相对最低层比例" or "高度补偿系数") digits = Math.Max(9, digits);
+            if (name is "补偿前长度mm" or "板面至物料高差mm" or "原始层验证最大误差mm") digits = Math.Max(6, digits);
+            if (name is "实际面积mm²" or "面积补偿量mm²" or "最低层参考面积mm²" or "补偿前面积mm²") digits = Math.Max(6, digits);
+            if (name is "长度补偿量mm" or "最低层参考长度mm" or "被测面高度mm" or "图案面高度mm"
+                or "相邻层验证最大误差mm" or "相邻层最大间距误差mm") digits = Math.Max(6, digits);
             if (name is "拟合RMSmm" or "留点最大误差mm" or "最大间距误差mm" or "实际长度mm" or "分区验证最大误差mm" or "补偿前最大误差mm"
                 or "验证最大偏差mm" or "验证平均绝对偏差mm" or "两端间距差mm" or "起点间距mm" or "终点间距mm")
                 digits = Math.Max(6, digits);
@@ -125,7 +147,14 @@ public class VarRow : INotifyPropertyChanged
 
     public void Expand()
     {
-        if(_loaded)return;
+        if (_loaded) return;
+        LoadChildren();
+        if (_outputDriver != null)
+            foreach (var child in Children) child.ForOutput(_outputDriver, member: true);
+    }
+
+    private void LoadChildren()
+    {
         if(_hasOwned)
         {
             _loaded=true;Children.Clear();

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.IO;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenCvSharp;
 
@@ -16,6 +15,15 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
     internal const string FieldVersion = "ES-Vision.DotGrid.PlanarField/2";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PlanarField Field { get; init; }
+    // Legacy single-plane files do not specify a datum. Zero is a real height.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? LiftMm { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ThicknessMm { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string CameraSource { get; init; }
+    [JsonIgnore] public bool IsHeightInterpolation { get; init; }
+    [JsonIgnore] public bool IsHeightEstimate { get; init; }
     [JsonIgnore] public double Scale => SpacingMm / PitchPx;
 
     public static LengthCalibration Fit(Size size, int cols, int rows, double spacing, double diameter, Point2d[] points)
@@ -61,6 +69,9 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
 
     public void Check()
     {
+        if (LiftMm.HasValue != ThicknessMm.HasValue || LiftMm < 0 || ThicknessMm < 0 ||
+            !double.IsFinite((LiftMm + ThicknessMm) ?? 0))
+            throw new InvalidDataException("标定板垫高与有效厚度必须同时填写，且为非负有限数。");
         if (Format != (Field == null ? Version : FieldVersion) || Width <= 0 || Height <= 0 || Columns is < 2 or > 100 || Rows is < 2 or > 100 ||
             !(DiameterMm > 0 && DiameterMm < SpacingMm) || !(PitchPx > 0 && ColumnPitchPx > 0 && RowPitchPx > 0) ||
             !(Scale > 0 && double.IsFinite(Scale)) || !(RmsMm >= 0 && (Field != null || MaxLeaveOneOutMm >= RmsMm) && MaxStepErrorMm >= 0) ||
@@ -71,45 +82,54 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
 
     public static LengthCalibration Load(string file)
     {
-        if (string.IsNullOrWhiteSpace(file) || !file.EndsWith(".escal", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("请选择“2D生成标定文件”导出的 .escal 文件。");
-        try
-        {
-            using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            var data = JsonSerializer.Deserialize<LengthCalibration>(stream,
-                ReadOptions) ?? throw new InvalidDataException("标定文件为空。");
-            data.Check();
-            return data;
-        }
-        catch (JsonException e) { throw new InvalidDataException("标定文件内容不完整或版本不兼容。", e); }
+        if (HeightCalibration.LoadAny(file, out var single) != null)
+            throw new InvalidDataException("这是多高度文件，请单独选择单层标定文件。");
+        return single;
     }
-
-    private static readonly JsonSerializerOptions ReadOptions = new() { RespectRequiredConstructorParameters = true };
 
     public void Save(string file)
     {
-        if (!file.EndsWith(".escal", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("导出标定文件请使用 .escal 扩展名。");
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
-        if (File.Exists(file))
+        Check();
+        if (IsHeightInterpolation || IsHeightEstimate)
+            throw new InvalidOperationException("不能将插值结果另存为实拍标定层。");
+        bool replace = File.Exists(file);
+        if (replace)
         {
             var previous = Load(file);
             if (previous.Format != Format) throw new InvalidOperationException("单图比例与全视野标定请分别保存，原文件已保留。");
+            if (previous.LiftMm != LiftMm || previous.ThicknessMm != ThicknessMm)
+                throw new InvalidOperationException("该文件的垫高或板厚信息不同，请另选文件名，原文件已保留。");
             if (previous == this) return;
         }
-        var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temp, file, true);
-        }
-        finally { File.Delete(temp); }
+        HeightCalibration.Write(file, this, replace);
     }
 
     public void Publish(OpContext ctx)
     {
+        if (LiftMm is double lift && ThicknessMm is double thickness)
+        {
+            ctx.Vars.Set("标定板厚度mm",thickness);
+            ctx.Vars.Set("标定板垫高mm",lift);
+            ctx.Vars.Set("图案面高度mm",lift+thickness);
+        }
         ctx.Vars.Set("毫米每像素", Scale);
         ctx.Vars.Set("圆心距像素", PitchPx);
+        if (IsHeightEstimate)
+        {
+            ctx.Vars.Set("全视野标定", Field != null);
+            if (Field != null) ctx.Vars.Set("覆盖率百分比",Field.CoveragePercent);
+            ctx.Vars.Set("原始层验证最大误差mm",Field?.RegionMaxMm ?? MaxLeaveOneOutMm);
+            return;
+        }
+        if (IsHeightInterpolation)
+        {
+            // The interpolated plane has not been independently observed.
+            ctx.Vars.Set("全视野标定", Field != null);
+            if (Field != null) ctx.Vars.Set("覆盖率百分比", Field.CoveragePercent);
+            ctx.Vars.Set("相邻层验证最大误差mm", Field?.RegionMaxMm ?? MaxLeaveOneOutMm);
+            ctx.Vars.Set("相邻层最大间距误差mm", MaxStepErrorMm);
+            return;
+        }
         ctx.Vars.Set("拟合RMSmm", RmsMm);
         if (Field == null) ctx.Vars.Set("留点最大误差mm", MaxLeaveOneOutMm);
         else Field.Publish(ctx);
@@ -122,7 +142,16 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
         if (!p.Has(key)) return fallback;
         if (!double.TryParse(Convert.ToString(p.Raw(key), CultureInfo.InvariantCulture), NumberStyles.Float,
             CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value) || value < 0)
-            throw new ArgumentException(Models.DriverCatalog.Translate(key, "2D Calib Trans") + " 必须是非负有限数值。");
+            throw new ArgumentException((key switch
+            {
+                "Product Height" => "物料高度",
+                "Product Lift" => "物料垫高",
+                "Board Thickness" => "标定板厚度",
+                "Board Lift" => "标定板垫高",
+                "Pixel Area" => "像素面积",
+                "Pixel Length" => "像素长度",
+                _ => Models.DriverCatalog.Translate(key,"2D Calib Trans")
+            }) + " 必须是非负有限数值。");
         return value;
     }
 }
@@ -134,14 +163,22 @@ internal sealed class ApplyLengthCalibrationOp : IInspectionOperator
     {
         p.Context ??= ctx;
         DetectionOverlay2D.Begin(ctx, Driver);
-        var data = LengthCalibration.Load(ctx.ResolvePath(p.Str("File")));
+        var profile = HeightCalibration.LoadAny(ctx.ResolvePath(p.Str("File")), out var single);
         var image = ctx.Images.Get(p.Int("IM In"));
         if (image == null || image.Empty()) throw new ArgumentException("请选择测量图层，需核对标定分辨率。");
+        return HeightCompensation.Apply(ctx,p,image,profile,single,
+            (data,height) => Measure(ctx,p,image,data,height));
+    }
+
+    private static bool Measure(OpContext ctx, ParamBag p, Mat image, LengthCalibration data, HeightCompensation height)
+    {
         if (image.Width != data.Width || image.Height != data.Height)
             throw new ArgumentException($"标定为 {data.Width}×{data.Height}，测量图为 {image.Width}×{image.Height}，请用相同相机和分辨率重新标定。");
         if (p.Str("Field Action") == "一键标定验证")
             return BoardVerification.Run(ctx, p, data, image);
-        if (data.Field != null) return FieldMeasurement.Run(ctx, p, data, image);
+        if (DirectMeasurement.IsDirect(p.Str("Field Action")))
+            return DirectMeasurement.Run(ctx, p, data, image);
+        if (data.Field != null) return FieldMeasurement.Run(ctx, p, data, image, height);
         if (FieldMeasurement.IsRectified(image)) throw new ArgumentException("校正图请使用生成该图的全视野文件。");
         if (p.Str("Field Action", "单图比例换算") != "单图比例换算")
             throw new ArgumentException("当前文件只有单图比例，请先用九宫格多位置原图生成全视野标定文件。");

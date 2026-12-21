@@ -35,6 +35,18 @@ internal sealed class DotBoardCalibrationOp : IOperator
         var data = largeBoard
             ? PlanarFieldFit.Fit([points], gray.Size(), cols, rows, spacing, diameter, token, true)
             : LengthCalibration.Fit(gray.Size(), cols, rows, spacing, diameter, points);
+        Services.BoardCapturePlan plan = null;
+        if (photo != null && File.Exists(Path.Combine(Path.GetDirectoryName(photo)!,Services.BoardCapturePlan.Manifest)))
+        {
+            var group = Services.BoardCapturePlan.Read(Path.GetDirectoryName(photo)!);
+            if (Enumerable.Range(0,group.Count).Any(i => string.Equals(group.Name(i),Path.GetFileName(photo),StringComparison.OrdinalIgnoreCase)))
+            {
+                if (group.Pattern != Services.DotPattern.Read(p))
+                    throw new InvalidDataException("图像所属拍摄组的圆点规格与当前参数不一致，请核对圆心距和直径。");
+                plan = group;
+            }
+        }
+        data = BoardElevation.Attach(data,p,plan);
         data.Check();
         token.ThrowIfCancellationRequested();
         double error = data.Field?.RegionMaxMm ?? data.MaxLeaveOneOutMm;
@@ -78,7 +90,7 @@ internal sealed class DotBoardCalibrationOp : IOperator
         var files = Directory.EnumerateFiles(folder)
             .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".bmp" or ".jpg" or ".jpeg" or ".png" or ".tif" or ".tiff")
             .Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        Services.BoardCapturePlan.CheckSet(folder,files,new Services.DotPattern(cols,rows,spacing,diameter,p.Bool("Light Dots")));
+        var plan = Services.BoardCapturePlan.CheckSet(folder,files,new Services.DotPattern(cols,rows,spacing,diameter,p.Bool("Light Dots")));
         if (files.Length < 9) throw new ArgumentException($"找到 {files.Length} 张照片，全视野标定至少需要九宫格每区一张。");
         var samples = new List<Point2d[]>();
         Size size = default;
@@ -100,6 +112,7 @@ internal sealed class DotBoardCalibrationOp : IOperator
             { throw new InvalidDataException(Path.GetFileName(path) + "：" + e.Message, e); }
         }
         var data = PlanarFieldFit.Fit(samples, size, cols, rows, spacing, diameter, token);
+        data = BoardElevation.Attach(data,p,plan);
         data.Check();
         var field = data.Field;
         if (limit > 0 && Math.Max(field.RegionMaxMm, data.MaxStepErrorMm) > limit)

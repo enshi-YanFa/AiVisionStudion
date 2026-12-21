@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Services;
 using AiVisionStudio.Views;
 using OpenCvSharp;
@@ -55,7 +56,9 @@ internal static class GuideTests
         }
         var file=Path.Combine(path,"test.escal");
         Console.WriteLine(BoardGuideWindow.Generate(plan,path,file,0,default));
-        var data=AiVisionStudio.Algorithm.Impl.LengthCalibration.Load(file);
+        var data=LengthCalibration.Load(file);
+        Require(data.LiftMm==plan.Elevation?.LiftMm && data.ThicknessMm==plan.Elevation?.ThicknessMm,
+            "capture and exported elevation mismatch");
         Require(data.Field.PhotoCount==plan.Count && data.Field.RegionMaxMm<.05,"fit");
         Require(Math.Abs(data.Scale*pitch-plan.Pattern.Spacing)<.003,"scale");
         Console.WriteLine($"PASS {plan.Across}x{plan.Down}, {plan.Count} lossless frames, archive, manifest, fit");
@@ -65,6 +68,8 @@ internal static class GuideTests
         Require(!Directory.Exists(directory),"Use a new directory");
         var plan=new BoardCapturePlan(new DotPattern(7,7,2.5,1.25,false),5,5,.12,"离线原图",1000,900,(int)MatType.CV_8UC3);
         Group(Path.Combine(directory,"25"),plan,24);
+        var raised=plan with { Across=3, Down=3, Elevation=new BoardElevation(10.5,1.25) };
+        Group(Path.Combine(directory,"raised"),raised,26);
         var big=plan with { Across=1, Down=1, Pattern=new DotPattern(11,9,5,2.5,false) };
         Group(Path.Combine(directory,"single"),big,86);
         using(var small=Image(plan,12,24))
@@ -85,6 +90,60 @@ internal static class GuideTests
         thread.Start();thread.Join();
         if(problem!=null) throw new Exception("WPF",problem);
     }
+    private static void HeightProfile(MainViewModel vm,string dir)
+    {
+        var oldPath=Path.Combine(dir,"25","test.escal");
+        var raisedPath=Path.Combine(dir,"raised","test.escal");
+        var original=File.ReadAllBytes(oldPath);
+        var window=new HeightCalibrationWindow(vm,ParamBag.FromYaml(new YamlMappingNode()));
+        try
+        {
+            var panel=(FrameworkElement)window.Content;
+            var size=new System.Windows.Size(1040,710);
+            void Layout()
+            {
+                panel.Measure(size);
+                panel.Arrange(new System.Windows.Rect(size));
+                panel.UpdateLayout();
+            }
+            Layout();
+            Require(window.Layers.ActualWidth>0 && window.Thickness.ActualHeight>0 && window.Lift.ActualHeight>0,
+                "height controls not laid out");
+            window.AddFiles(new[]{oldPath});
+            window.Layers.SelectedIndex=0;
+            Require(!window.ExportButton.IsEnabled,"one layer must not enable export");
+            window.Thickness.Text="1.25";
+            window.Lift.Text="0.5";
+            window.ApplySelected();
+            window.AddFiles(new[]{raisedPath});
+            window.Probe.Text="6.75";
+            Layout();
+            Require(window.Layers.Items.Count==2 && window.ExportButton.IsEnabled,
+                "height layers not ready: "+window.Summary.Text);
+            Require(window.ProbeResult.Text.Contains("插值"),"height preview");
+            var preview=new RenderTargetBitmap(1040,710,96,96,PixelFormats.Pbgra32);
+            var backdrop=new DrawingVisual();
+            using (var dc=backdrop.RenderOpen()) dc.DrawRectangle(window.Background,null,new System.Windows.Rect(size));
+            preview.Render(backdrop);
+            preview.Render(panel);
+            var png=new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(preview));
+            using (var view=File.Create(Path.Combine(dir,"heights.png"))) png.Save(view);
+            var path=Path.Combine(dir,"多高度.escal");
+            window.SaveProfile(path);
+            var profile=HeightCalibration.Load(path);
+            Require(profile.Layers.Length==2 && profile.MinHeightMm==1.75 && profile.MaxHeightMm==11.75,
+                "height range after reopening");
+            var middle=profile.At(6.75,out var low,out var high);
+            Require(low.LiftMm==.5 && low.ThicknessMm==1.25 && high.LiftMm==10.5 && high.ThicknessMm==1.25 &&
+                middle.Field!=null && middle.Scale<low.Calibration.Scale && middle.Scale>high.Calibration.Scale,
+                "height inputs or field interpolation");
+            Require(original.SequenceEqual(File.ReadAllBytes(oldPath)),"legacy layer overwritten");
+            Console.WriteLine("PASS: WPF height editor, legacy + recorded field layers, export and interpolation");
+        }
+        // A dirty list prompts on Close. If setup failed, let the test STA exit instead.
+        finally { if(window.ExportedFile!=null) window.Close(); }
+    }
     private static void LayoutAndPreview(string dir)
     {
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
@@ -96,6 +155,7 @@ internal static class GuideTests
         vm.AddTool(new AiVisionStudio.Models.ToolNode { Label="2D Calib Trans" });
         var parameters=new ParamsWindow(vm);
         Require(parameters.BoardGuideButton.Visibility==Visibility.Visible,"guide entry");
+        Require(parameters.HeightGuideButton.Visibility==Visibility.Visible,"height guide entry");
         foreach(bool single in new[]{true,false})
         {
             var input=single?Path.Combine(dir,"single","P001.png"):Path.Combine(dir,"25");
@@ -105,8 +165,16 @@ internal static class GuideTests
             Require(bag.Bool("Full Field") && bag.Bool("Single Board")==single &&
                 bag.Str("Export File")==output && bag.Str(single?"File":"Field Directory")==input,"guide settings");
         }
+        void Set(string key,string value) => vm.AllParameterNodes.First(n=>n.Name==key).Value=value;
+        Set("Record Height","true");
+        Set("Board Thickness","1.25");
+        Set("Board Lift","0.5");
+        Require(vm.ApplyParameters(),"height parameter editing");
+        var config=ParamBag.FromYaml((YamlNode)vm.SelectedOperation.ParametersRaw);
+        Require(BoardElevation.Read(config)==new BoardElevation(.5,1.25),"guide height configuration");
         parameters.Close();
-        var window=new BoardGuideWindow(vm,ParamBag.FromYaml(new YamlMappingNode()));
+        HeightProfile(vm,dir);
+        var window=new BoardGuideWindow(vm,config);
         var panel=(FrameworkElement)window.Content;
         var size=new System.Windows.Size(1080,730);
         panel.Measure(size);
@@ -155,6 +223,8 @@ internal static class GuideTests
             Pump(window.SaveFrameAsync());
             Require(window.Progress.Text.Contains($" {i} /") && window.CalibrateButton.IsEnabled==(i==25),"capture state "+i);
         }
+        Require(BoardCapturePlan.Read(window.InputPath).Elevation==new BoardElevation(.5,1.25),
+            "WPF guide did not persist configured lift and thickness");
         Console.WriteLine("PASS: WPF all 25 frames saved and advanced, calibration enabled only at 25/25");
         void Render()
         {
@@ -166,6 +236,27 @@ internal static class GuideTests
         using(var output=File.Create(Path.Combine(dir,"guide.png"))) encoder.Save(output);
         }
         window.Close();
+        vm.AddTool(new AiVisionStudio.Models.ToolNode { Label="2D Unit Conversion" });
+        var apply=new ParamsWindow(vm);
+        bool Shown(string key)=>vm.AllParameterNodes.Single(n=>n.Name==key).IsVisible;
+        Require(!Shown("Board Height") && !Shown("Product Height"),"inactive height inputs");
+        Set("Field Action","输出校正图");
+        Set("Height Compensation","true");
+        Require(Shown("Product Height") && !Shown("Board Height") &&
+            vm.AllParameterNodes.Single(n=>n.Name=="Product Height").CanBind,"dynamic product height");
+        Set("Height Method","单层有效物距估算");
+        Require(Shown("Effective Distance") && Shown("Board Height") && !Shown("Scale Rate"),"distance inputs");
+        Set("Board Height","1.25");
+        Set("Product Height","4.13");
+        Set("Effective Distance","300");
+        Require(vm.ApplyParameters(),"estimated conversion editing");
+        Set("Height Method","单层实测变化率");
+        Set("Scale Rate","-0.251");
+        Require(vm.ApplyParameters() && Shown("Scale Rate") && !Shown("Effective Distance"),"signed rate editing");
+        Set("Field Action","校正图长度换算");
+        Require(!Shown("Height Compensation") && !Shown("Board Height") && !Shown("Product Height"),"inherit applied height");
+        apply.Close();
+        Console.WriteLine("PASS WPF height mode switching, active fields and product binding");
         vm.Dispose();
         cts.Dispose();
         Console.WriteLine("PASS WPF layout, switching, simulated preview, detection and stop");

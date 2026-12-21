@@ -180,6 +180,7 @@ public class P2PMeasureOp : MeasureOp
         var d = Geo.Dist(a, b);
         var ang = Geo.AngleDeg(a, b);
         Report(ctx, "P2P.Distance", d);
+        new PixelGeometry.Segment(a, b).Attach(ctx, p, "Distance", "P2P.Distance");
         ctx.Vars.Set("原图端点1", DetectionOverlay2D.XY(a.X, a.Y));
         ctx.Vars.Set("原图端点2", DetectionOverlay2D.XY(b.X, b.Y));
         Report(ctx, "P2P.Angle", ang);
@@ -190,6 +191,51 @@ public class P2PMeasureOp : MeasureOp
         if(p.Bool("End Point"))DetectionOverlay2D.Point(ctx,p,Driver,b.X,b.Y,"End Point Attribute");
         summary = $"距离 {d:0.000}，角度 {ang:0.000}°";
         return true;
+    }
+}
+
+/// <summary>2D 高级工具的点点测量。沿用该控件的点输入、判定字段和显示设置。</summary>
+internal sealed class PointDistance2DOp : MeasureOp
+{
+    public override string Driver => "2D P2P Measure";
+
+    protected override bool Measure(OpContext ctx, ParamBag p, out string summary)
+    {
+        var start = ReadPoint("Point1", "起点");
+        var end = ReadPoint("Point2", "终点");
+        double distance = Geo.Dist(start, end);
+        if (!double.IsFinite(distance)) throw new ArgumentException("两点距离超出有效范围。");
+        double angle = Geo.AngleDeg(start, end);
+        // 半周范围按直线方向折算，反向连线的角度相差 180°。
+        if (p.Str("Output Angle Range") == "-90°-90°")
+        {
+            if (angle > 90) angle -= 180;
+            else if (angle < -90) angle += 180;
+        }
+
+        // 高级版的中点判定键在 X、Y 前没有空格，需与工程中的 Result Judgement 一致。
+        ctx.Vars.Set("Distance", distance);
+        new PixelGeometry.Segment(start, end).Attach(ctx, p, "Distance");
+        ctx.Vars.Set("Angle", angle);
+        ctx.Vars.Set("Mid PointX", (start.X + end.X) / 2);
+        ctx.Vars.Set("Mid PointY", (start.Y + end.Y) / 2);
+        ctx.Vars.Set("原图端点1", DetectionOverlay2D.XY(start.X, start.Y));
+        ctx.Vars.Set("原图端点2", DetectionOverlay2D.XY(end.X, end.Y));
+
+        DetectionOverlay2D.Segment(ctx, p, Driver, "Segment result", start, end);
+        DetectionOverlay2D.Marker(ctx, p, Driver, "Start Point", start);
+        DetectionOverlay2D.Marker(ctx, p, Driver, "End Point", end);
+        summary = $"两点距离 {distance:0.###} 像素，角度 {angle:0.###}°";
+        return true;
+
+        Point2d ReadPoint(string key, string label)
+        {
+            try { return Geo.Point(p, key); }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+            {
+                throw new ArgumentException($"{label}没有有效的二维点。请检查上游是否找到了圆，并绑定中心点，或直接设置坐标。{ex.Message}", ex);
+            }
+        }
     }
 }
 
@@ -205,6 +251,8 @@ public class P2LMeasureOp : MeasureOp
         Report(ctx, "P2L.FootX", foot.X);
         Report(ctx, "P2L.FootY", foot.Y);
         Report(ctx,"Farthest Distance",Math.Max(Geo.Dist(pt,a),Geo.Dist(pt,b)));
+        new PixelGeometry.Segment(pt, foot).Attach(ctx, p, "Distance", "P2L.Distance");
+        new PixelGeometry.Segment(pt, Geo.Dist(pt, a) >= Geo.Dist(pt, b) ? a : b).Attach(ctx, p, "Farthest Distance");
         ctx.Vars.Set("Foot Point",new PointObj{X=foot.X,Y=foot.Y});
         DetectionOverlay2D.Segment(ctx,p,Driver,"Line Segment",a,b);
         DetectionOverlay2D.Distance(ctx,p,Driver,pt,foot,d);
@@ -229,6 +277,9 @@ public class P2CMeasureOp : MeasureOp
         Report(ctx,"Center Distance",Geo.Dist(pt,c));Report(ctx,"Closest Distance",Math.Abs(d));Report(ctx,"Farthest Distance",Geo.Dist(pt,c)+r);Report(ctx,"Angle",Geo.AngleDeg(c,pt));
         if(r<=0)throw new ArgumentException("圆半径无效");
         var length=Geo.Dist(pt,c);var nearest=length>1e-12?new Point2d(c.X+(pt.X-c.X)*r/length,c.Y+(pt.Y-c.Y)*r/length):new Point2d(c.X+r,c.Y);
+        new PixelGeometry.Segment(pt, c).Attach(ctx, p, "Center Distance");
+        new PixelGeometry.Segment(pt, nearest).Attach(ctx, p, "Distance", "P2C.Distance", "Closest Distance");
+        new PixelGeometry.Segment(pt, new(2 * c.X - nearest.X, 2 * c.Y - nearest.Y)).Attach(ctx, p, "Farthest Distance");
         DetectionOverlay2D.Distance(ctx,p,Driver,pt,nearest,d);DetectionOverlay2D.Marker(ctx,p,Driver,"Start Point",pt);DetectionOverlay2D.Marker(ctx,p,Driver,"Circle Center",c);DetectionOverlay2D.Circle(ctx,p,Driver,"Circle",c,r);
         summary = $"点圆心距 {Geo.Dist(pt, c):0.000}，距圆周 {d:0.000}";
         return true;
@@ -245,6 +296,7 @@ public class P2EMeasureOp : MeasureOp
         if (rx <= 0 || ry <= 0) { summary = "椭圆半径无效"; return false; }
         var nearest=Geometry2DMath.ClosestEllipse(pt,c,rx,ry,rotation);var d=Geo.Dist(pt,nearest);
         Report(ctx, "P2E.Distance", d);
+        new PixelGeometry.Segment(pt, nearest).Attach(ctx, p, "Distance", "P2E.Distance");
         DetectionOverlay2D.Distance(ctx,p,Driver,pt,nearest,d);DetectionOverlay2D.Marker(ctx,p,Driver,"Start Point",pt);DetectionOverlay2D.Marker(ctx,p,Driver,"Ellipse Center",c);DetectionOverlay2D.Ellipse(ctx,p,Driver,"Ellipse",c,rx,ry,rotation);
         summary = $"点到椭圆距离 {d:0.000}";
         return true;
@@ -261,6 +313,13 @@ public class C2CMeasureOp : MeasureOp
         var d = Geo.Dist(c1, c2);
         Report(ctx, "C2C.Distance", d);
         Report(ctx, "C2C.Gap", d - r1 - r2);
+        new PixelGeometry.Segment(c1, c2).Attach(ctx, p, "Distance", "C2C.Distance");
+        if (d > 0)
+        {
+            double dx = (c2.X - c1.X) / d, dy = (c2.Y - c1.Y) / d;
+            new PixelGeometry.Segment(new(c1.X + dx * r1, c1.Y + dy * r1), new(c2.X - dx * r2, c2.Y - dy * r2))
+                .Attach(ctx, p, "Gap", "C2C.Gap");
+        }
         Report(ctx,"Angle",Geo.AngleDeg(c1,c2));
         DetectionOverlay2D.Distance(ctx,p,Driver,c1,c2,d);
         foreach(var (n,c,r) in new[]{(1,c1,r1),(2,c2,r2)})
@@ -289,10 +348,10 @@ public class L2LMeasureOp : MeasureOp
     {
         var (a1, b1) = Geo.Segment(p, "Line 1 Input");
         var (a2, b2) = Geo.Segment(p, "Line 2 Input");
-        var d1 = Geo.PointToLine(a2, a1, b1).dist;
-        var d2 = Geo.PointToLine(b2, a1, b1).dist;
+        var (d1, foot1) = Geo.PointToLine(a2, a1, b1);
+        var (d2, foot2) = Geo.PointToLine(b2, a1, b1);
         var mid = new Point2d((a2.X + b2.X) / 2, (a2.Y + b2.Y) / 2);
-        var d = Geo.PointToLine(mid, a1, b1).dist;
+        var (d, foot) = Geo.PointToLine(mid, a1, b1);
         Report(ctx, "L2L.Distance", d);
         Report(ctx, "L2L.DistanceStart", d1);
         Report(ctx, "L2L.DistanceEnd", d2);
@@ -303,6 +362,9 @@ public class L2LMeasureOp : MeasureOp
             ctx.Vars.Set("两端间距差mm", Math.Abs(d1 - d2) * scale);
         }
         Report(ctx,"AbsDistance",Math.Abs(d));Report(ctx,"Angle",Geo.LineAngle(a1,b1,a2,b2));
+        new PixelGeometry.Segment(mid, foot).Attach(ctx, p, "Distance", "L2L.Distance", "AbsDistance");
+        new PixelGeometry.Segment(a2, foot1).Attach(ctx, p, "DistanceStart", "L2L.DistanceStart");
+        new PixelGeometry.Segment(b2, foot2).Attach(ctx, p, "DistanceEnd", "L2L.DistanceEnd");
         DetectionOverlay2D.Segment(ctx,p,Driver,"Line1",a1,b1);DetectionOverlay2D.Segment(ctx,p,Driver,"Line2",a2,b2);
         if(Geometry2DMath.Intersection(a1,b1,a2,b2,out var intersection)){Report(ctx,"Intersection Point X",intersection.X);Report(ctx,"Intersection Point Y",intersection.Y);DetectionOverlay2D.Marker(ctx,p,Driver,"Intersection",intersection);}
         summary = $"距离 {d:0.000}（端点到线 {d1:0.000} / {d2:0.000}）";
@@ -336,6 +398,7 @@ public class L2EMeasureOp : MeasureOp
         var (c, rx, ry, rotation) = Geo.Ellipse(p, "Ellipse Input");if(rx<=0||ry<=0)throw new ArgumentException("椭圆半轴无效");
         var nearest=Geometry2DMath.EllipseToLine(a,b,c,rx,ry,rotation);var d=nearest.distance;
         Report(ctx, "L2E.Distance", d);
+        new PixelGeometry.Segment(nearest.point, nearest.foot).Attach(ctx, p, "Distance", "L2E.Distance");
         DetectionOverlay2D.Segment(ctx,p,Driver,"Line Segment",a,b);DetectionOverlay2D.Ellipse(ctx,p,Driver,"Ellipse",c,rx,ry,rotation);DetectionOverlay2D.Marker(ctx,p,Driver,"Ellipse Center",c);
         foreach(var point in Geometry2DMath.LineEllipse(a,b,c,rx,ry,rotation))DetectionOverlay2D.Marker(ctx,p,Driver,"Intersection Points",point);
         DetectionOverlay2D.Text(ctx,p,Driver,"Distance Text",new((nearest.point.X+nearest.foot.X)/2,(nearest.point.Y+nearest.foot.Y)/2),d.ToString("0.###",CultureInfo.InvariantCulture));
@@ -357,6 +420,9 @@ public sealed class L2CMeasureOp:MeasureOp
         Report(ctx,"Foot Point X",projected.foot.X);Report(ctx,"Foot Point Y",projected.foot.Y);
         DetectionOverlay2D.Segment(ctx,p,Driver,"Line Segment",a,b);DetectionOverlay2D.Line(ctx,p,Driver,"Through Line",a,new(b.X-a.X,b.Y-a.Y));DetectionOverlay2D.Circle(ctx,p,Driver,"Circle",center,radius);DetectionOverlay2D.Marker(ctx,p,Driver,"Circle Center",center);DetectionOverlay2D.Marker(ctx,p,Driver,"Foot Point",projected.foot);
         var crossings=Geometry2DMath.LineEllipse(a,b,center,radius,radius,0);
+        new PixelGeometry.Segment(center, projected.foot).Attach(ctx, p, "Center Distance", "L2C.CenterDistance");
+        var onLine = distance > 0 ? projected.foot : crossings.Length > 0 ? crossings[0] : nearest;
+        new PixelGeometry.Segment(distance > 0 ? nearest : onLine, onLine).Attach(ctx, p, "Distance", "L2C.Distance");
         DetectionOverlay2D.Distance(ctx,p,Driver,crossings.Length>0?crossings[0]:nearest,crossings.Length>0?crossings[0]:projected.foot,distance);
         for(var i=0;i<crossings.Length;i++){Report(ctx,"Intersection Point "+(i+1)+" X",crossings[i].X);Report(ctx,"Intersection Point "+(i+1)+" Y",crossings[i].Y);DetectionOverlay2D.Marker(ctx,p,Driver,"Intersection Point"+(i+1),crossings[i]);}
         summary=$"线圆距离 {distance:0.###}";return true;
@@ -375,6 +441,7 @@ public class P2PMidOp : MeasureOp
         Report(ctx, "P2PMid.X", mx);
         Report(ctx, "P2PMid.Y", my);
         Report(ctx, "P2PMid.Distance", Geo.Dist(a, b));
+        new PixelGeometry.Segment(a, b).Attach(ctx, p, "Distance", "P2PMid.Distance");
         ctx.Vars.Set("Mid Point",new PointObj{X=mx,Y=my});
         DetectionOverlay2D.Marker(ctx,p,Driver,"Point 1",a);DetectionOverlay2D.Marker(ctx,p,Driver,"Point 2",b);DetectionOverlay2D.Marker(ctx,p,Driver,"Mid Point",new(mx,my));
         summary = $"中点 ({mx:0.000},{my:0.000})，距离 {Geo.Dist(a, b):0.000}";

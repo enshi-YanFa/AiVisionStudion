@@ -95,6 +95,11 @@ void RunSavedProject(string photo, string calibration)
     finally { engine.Reset(); }
 }
 
+if (args is ["--height", var heightDir])
+{
+    HeightTests.Run(heightDir);
+    return;
+}
 if (args is ["--outer", var sourceFolder, var outputFolder])
 {
     BoardWorkflow.SimulateEdges();
@@ -124,6 +129,7 @@ if (args is [var photo, var export, ..])
     return;
 }
 Check(DriverCatalog.Get(generate.Driver).Params.Any(x => x.Type == "savefile"), "save dialog");
+DirectMeasurementTests.Run();
 BoardWorkflow.SimulateEdges();
 Check(DriverCatalog.Get(apply.Driver).Outputs.Any(x => x.Name == "实际长度mm"), "output");
 var temp = Directory.CreateTempSubdirectory("es-dot-");

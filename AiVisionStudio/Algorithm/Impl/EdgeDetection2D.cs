@@ -77,6 +77,7 @@ public sealed class EllipseFind2DOp:IOperator
         var fit=Cv2.FitEllipse(contour);if(fit.Size.Width<=0||fit.Size.Height<=0)return false;
         ctx.Vars.Set("Ellipse",new Dictionary<string,object>{{"Center",DetectionOverlay2D.XY(fit.Center.X,fit.Center.Y)},{"Long Axis",(double)fit.Size.Width},{"Short Axis",(double)fit.Size.Height},{"Rotation",(double)fit.Angle}});
         ctx.Vars.Set("Center",new PointObj{X=fit.Center.X,Y=fit.Center.Y});ctx.Vars.Set("EdgePointCount",contour.Length);
+        PixelGeometry.EllipseResult(ctx, p, fit);
         if(p.Bool("Display Ellipse",true))DetectionOverlay2D.Add(ctx,p,Driver,"ellipse2d",new(){{"Center",DetectionOverlay2D.XY(fit.Center.X,fit.Center.Y)},{"Long Axis",(double)fit.Size.Width},{"Short Axis",(double)fit.Size.Height},{"Rotation",(double)fit.Angle}});
         foreach(var point in contour)DetectionOverlay2D.Marker(ctx,p,Driver,"Display Points",new(point.X,point.Y));DetectionOverlay2D.ReferencePoints(ctx,p,Driver);
         ctx.Log($"查找椭圆：中心 ({fit.Center.X:0.##},{fit.Center.Y:0.##})，{contour.Length} 边缘点",false);return true;
@@ -105,6 +106,7 @@ internal static class EdgePairResults2D
         }
         DetectionOverlay2D.Trace(ctx,p,driver,"Edge Line",first);DetectionOverlay2D.Trace(ctx,p,driver,"Edge Line",second);DetectionOverlay2D.ReferencePoints(ctx,p,driver);
         var average=widths.Count>0?widths.Average():0;ctx.Vars.Set("Edge.Width",average);ctx.Vars.Set("Widths",records);ctx.Vars.Set("Matched Num",widths.Count);
+        if (widths.Count > 0) new PixelGeometry.MeanWidth(first.ToArray(), second.ToArray()).Attach(ctx, p, "Edge.Width");
         summary=$"边缘宽度 {average:0.###} px，{widths.Count} 对";return widths.Count>0;
     }
 }

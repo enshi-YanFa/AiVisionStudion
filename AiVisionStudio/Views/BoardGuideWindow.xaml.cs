@@ -17,16 +17,35 @@ namespace AiVisionStudio.Views;
 
 public partial class ParamsWindow
 {
+    private ParamBag GuideConfig()
+    {
+        Keyboard.ClearFocus();
+        if (!_vm.CanEdit || _vm.IsMultiShotProject || _vm.IsExecutionPaused || !_vm.ApplyParameters())
+            throw new InvalidOperationException("请在流程空闲时检查标定参数后再拍摄。");
+        var config = ParamBag.FromYaml((YamlNode)_vm.SelectedOperation.ParametersRaw);
+        if (config.Bindings.Count != 0 || config.Globals.Count != 0)
+            throw new InvalidOperationException("引导拍摄使用固定的标定板规格，请先解除动态参数绑定。");
+        return config;
+    }
+
+    private void OnHeightGuide(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var window = new HeightCalibrationWindow(_vm,GuideConfig()) { Owner=this };
+            window.ShowDialog();
+            if (window.ExportedFile == null) return;
+            TestStatus.Text = "多高度标定已导出，请在应用控件加载";
+            TestStatus.ToolTip = window.ExportedFile;
+        }
+        catch (Exception ex) { MessageBox.Show(this,ex.Message,"多高度标定",MessageBoxButton.OK,MessageBoxImage.Warning); }
+    }
+
     private void OnBoardGuide(object sender, RoutedEventArgs e)
     {
         try
         {
-            Keyboard.ClearFocus();
-            if (!_vm.CanEdit || _vm.IsMultiShotProject || _vm.IsExecutionPaused || !_vm.ApplyParameters())
-                throw new InvalidOperationException("请在流程空闲时检查标定参数后再拍摄。");
-            var config = ParamBag.FromYaml((YamlNode)_vm.SelectedOperation.ParametersRaw);
-            if (config.Bindings.Count != 0 || config.Globals.Count != 0)
-                throw new InvalidOperationException("引导拍摄使用固定的标定板规格，请先解除动态参数绑定。");
+            var config = GuideConfig();
             var guide = new BoardGuideWindow(_vm, config) { Owner = this };
             guide.ShowDialog();
             if (guide.ExportedFile == null) return;
@@ -53,6 +72,7 @@ public partial class BoardGuideWindow : Window
     private readonly MainViewModel vm;
     private readonly DotPattern pattern;
     private readonly double limit;
+    private readonly BoardElevation elevation;
     private string folder;
     private BoardCapturePlan locked;
     private int active;
@@ -68,13 +88,16 @@ public partial class BoardGuideWindow : Window
     internal bool Single => locked?.Single == true;
     internal string InputPath => Single ? Path.Combine(folder,locked.Name(0)) : folder;
 
-    internal BoardGuideWindow(MainViewModel owner, ParamBag config)
+    internal BoardGuideWindow(MainViewModel owner, ParamBag config, BoardElevation layer = null)
     {
         vm = owner;
         pattern = DotPattern.Read(config);
         limit = LengthCalibration.Number(config,"Max Error mm",0);
+        elevation = layer?.Check() ?? BoardElevation.Read(config);
         InitializeComponent();
         WindowScreenBehavior.Attach(this);
+        if (elevation != null)
+            Title = $"引导拍摄 · 图案面 {elevation.HeightMm:G} mm（垫高 {elevation.LiftMm:G} + 板厚 {elevation.ThicknessMm:G}）";
         Spec.Text = $"对称圆点板  {pattern.Columns} × {pattern.Rows} 点\n圆心距 {pattern.Spacing:G} mm   直径 {pattern.Diameter:G} mm";
         Rows.ItemsSource = Cols.ItemsSource = Enumerable.Range(3,13).ToArray();
         Rows.SelectedIndex = Cols.SelectedIndex = 2;
@@ -117,7 +140,7 @@ public partial class BoardGuideWindow : Window
             if (locked!=null) return locked;
             int n = Mode.SelectedIndex switch { 0=>5, 1=>3, 2=>1, _=>0 };
             return new(pattern,n==0?(int)Cols.SelectedItem:n,n==0?(int)Rows.SelectedItem:n,Inset.Value/100,
-                SourceId(Camera),raw?.Width??1000,raw?.Height??1000,raw==null?0:(int)raw.Type());
+                SourceId(Camera),raw?.Width??1000,raw?.Height??1000,raw==null?0:(int)raw.Type()) { Elevation = elevation };
         }
     }
 

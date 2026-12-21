@@ -111,13 +111,31 @@ public class ImagePool : IDisposable
 public class VarPool
 {
     private readonly Dictionary<string, object> _vars;
+    private Dictionary<string, PixelGeometry> _geometry;
 
     public VarPool(bool caseSensitive = false)
         => _vars = new Dictionary<string, object>(caseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
 
-    public void Set(string key, object value) => _vars[key] = value;
+    public void Set(string key, object value)
+    {
+        _geometry?.Remove(key);
+        _vars[key] = value;
+    }
 
-    public void Clear() => _vars.Clear();
+    // 几何只随本次测量结果存活，不进入输出列表、脚本或工程文件。
+    internal void AttachGeometry(string key, PixelGeometry geometry)
+    {
+        if (!_vars.ContainsKey(key)) throw new InvalidOperationException($"找不到测量输出 {key}");
+        (_geometry ??= new(_vars.Comparer))[key] = geometry;
+    }
+
+    internal PixelGeometry GeometryFor(string key) => _geometry?.GetValueOrDefault(key);
+
+    public void Clear()
+    {
+        _geometry = null;
+        _vars.Clear();
+    }
 
     public object Get(string key) => _vars.TryGetValue(key, out var v) ? v : null;
 

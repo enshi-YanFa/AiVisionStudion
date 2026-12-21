@@ -6007,6 +6007,18 @@
         "default": ""
       },
       {
+        "field": "basic", "type": "bool", "name": "Record Height",
+        "display_name": "记录本层标定高度", "default": false
+      },
+      {
+        "field": "basic", "type": "float", "name": "Board Thickness", "display_name": "标定板有效厚度 (mm)",
+        "default": 0, "min": 0, "depends": { "Record Height": true }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Board Lift", "display_name": "标定板底面垫高 (mm)",
+        "default": 0, "min": 0, "depends": { "Record Height": true }
+      },
+      {
         "field": "basic",
         "type": "int",
         "name": "Columns",
@@ -6065,6 +6077,9 @@
       }
     ],
     "outputs": [
+      { "name": "标定板厚度mm", "type": "float" },
+      { "name": "标定板垫高mm", "type": "float" },
+      { "name": "图案面高度mm", "type": "float" },
       {
         "name": "毫米每像素",
         "type": "float"
@@ -6134,6 +6149,9 @@
       "IM In": 0,
       "File": "",
       "Export File": "",
+      "Record Height": false,
+      "Board Thickness": 0,
+      "Board Lift": 0,
       "Columns": 7,
       "Rows": 7,
       "Spacing mm": 2.5,
@@ -45904,7 +45922,14 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "display_name": "两点距离（像素）", "type": "float" },
+      { "name": "Angle", "display_name": "连线角度（°）", "type": "float" },
+      { "name": "Mid PointX", "display_name": "中点 X 坐标（像素）", "type": "float" },
+      { "name": "Mid PointY", "display_name": "中点 Y 坐标（像素）", "type": "float" },
+      { "name": "原图端点1", "display_name": "起点坐标", "type": "point2d" },
+      { "name": "原图端点2", "display_name": "终点坐标", "type": "point2d" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Point1": {
@@ -54200,14 +54225,57 @@
         "type": "enum",
         "display_name": "应用方式",
         "items": [
+          "直接换算长度",
+          "直接换算面积",
           "单图比例换算",
           "原图两点补偿",
           "输出校正图",
           "校正图长度换算",
           "一键标定验证"
         ],
-        "default": "单图比例换算",
+        "default": "直接换算长度",
         "translate": false
+      },
+      {
+        "field": "basic", "type": "float", "name": "Pixel Length",
+        "display_name": "像素长度 (px)", "default": 0, "min": 0,
+        "depends": { "Field Action": ["直接换算长度", "单图比例换算", "校正图长度换算"] }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Pixel Area",
+        "display_name": "像素面积 (px²)", "default": 0, "min": 0,
+        "depends": { "Field Action": "直接换算面积" }
+      },
+      {
+        "field": "basic", "type": "bool", "name": "Height Compensation",
+        "display_name": "高度补偿", "default": false
+      },
+      {
+        "field": "basic", "type": "enum", "name": "Height Method", "display_name": "高度补偿方式",
+        "items": ["多高度实拍", "单层有效物距估算", "单层实测变化率"], "default": "多高度实拍",
+        "translate": false, "depends": { "Height Compensation": true }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Board Height", "display_name": "标定板图案面高度 mm（-1 读文件）",
+        "min": -1, "default": -1, "depends": { "Height Compensation": true, "Height Method": ["单层有效物距估算","单层实测变化率"] }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Effective Distance", "display_name": "标定时有效物距 (mm)",
+        "min": 0, "default": 0, "depends": { "Height Compensation": true, "Height Method": "单层有效物距估算" }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Scale Rate", "display_name": "毫米每像素变化率 (%/mm)",
+        "default": 0, "depends": { "Height Compensation": true, "Height Method": "单层实测变化率" }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Product Height",
+        "display_name": "物料高度至被测面 (mm)", "min": 0, "default": 0,
+        "depends": { "Height Compensation": true }
+      },
+      {
+        "field": "basic", "type": "float", "name": "Product Lift",
+        "display_name": "物料底面垫高 (mm)", "min": 0, "default": 0,
+        "depends": { "Height Compensation": true }
       },
       {
         "field": "basic",
@@ -54281,6 +54349,8 @@
         "default": false,
         "depends": {
           "Field Action": [
+            "直接换算长度",
+            "直接换算面积",
             "原图两点补偿",
             "输出校正图",
             "一键标定验证"
@@ -54304,23 +54374,39 @@
         "field": "basic", "type": "enum", "name": "Size Label", "display_name": "在校正图显示尺寸",
         "items": ["关闭", "外宽", "外高"], "default": "关闭", "translate": false,
         "depends": { "Field Action": "校正图长度换算" }
-      },
-      {
-        "field": "basic",
-        "type": "float",
-        "name": "Pixel Length",
-        "display_name": "像素长度 (px)",
-        "default": 0,
-        "min": 0,
-        "depends": {
-          "Field Action": [
-            "单图比例换算",
-            "校正图长度换算"
-          ]
-        }
       }
     ],
     "outputs": [
+      { "name": "实际面积mm²", "display_name": "实际面积 (mm²)", "type": "float" },
+      { "name": "像素面积", "display_name": "像素面积 (px²)", "type": "float" },
+      { "name": "补偿前面积mm²", "type": "float" },
+      { "name": "最低层参考面积mm²", "type": "float" },
+      { "name": "面积补偿量mm²", "type": "float" },
+      { "name": "高度补偿", "type": "bool" },
+      { "name": "高度补偿方式", "type": "string" },
+      { "name": "高度估算", "type": "bool" },
+      { "name": "高度补偿系数", "type": "float" },
+      { "name": "板面至物料高差mm", "type": "float" },
+      { "name": "补偿前长度mm", "type": "float" },
+      { "name": "原始层验证最大误差mm", "type": "float" },
+      { "name": "产品高度mm", "type": "float" },
+      { "name": "产品垫高mm", "type": "float" },
+      { "name": "被测面高度mm", "type": "float" },
+      { "name": "实拍层数", "type": "int" },
+      { "name": "最低标定高度mm", "type": "float" },
+      { "name": "最高标定高度mm", "type": "float" },
+      { "name": "下层高度mm", "type": "float" },
+      { "name": "上层高度mm", "type": "float" },
+      { "name": "高度插值", "type": "bool" },
+      { "name": "相对最低层高度差mm", "type": "float" },
+      { "name": "相对最低层比例", "type": "float" },
+      { "name": "最低层参考长度mm", "type": "float" },
+      { "name": "长度补偿量mm", "type": "float" },
+      { "name": "相邻层验证最大误差mm", "type": "float" },
+      { "name": "相邻层最大间距误差mm", "type": "float" },
+      { "name": "标定板厚度mm", "type": "float" },
+      { "name": "标定板垫高mm", "type": "float" },
+      { "name": "图案面高度mm", "type": "float" },
       { "name": "识别圆点数", "type": "int" },
       { "name": "验证距离数", "type": "int" },
       { "name": "验证最大偏差mm", "type": "float" },
@@ -54395,7 +54481,15 @@
       "IM In": 0,
       "File": "",
       "Pixel Length": 0,
-      "Field Action": "单图比例换算",
+      "Pixel Area": 0,
+      "Field Action": "直接换算长度",
+      "Height Compensation": false,
+      "Height Method": "多高度实拍",
+      "Board Height": -1,
+      "Effective Distance": 0,
+      "Scale Rate": 0,
+      "Product Height": 0,
+      "Product Lift": 0,
       "Check Limit": 0,
       "Check CSV": "",
       "Light Dots": false,
@@ -54415,9 +54509,12 @@
       "Allow Extrapolation": false
     },
     "parameter_bind": {
+      "Product Height": { "_binded": false },
+      "Product Lift": { "_binded": false },
       "Pixel Length": {
         "_binded": false
       },
+      "Pixel Area": { "_binded": false },
       "Point1 Input": {
         "_binded": false,
         "point2d": {
@@ -118560,7 +118657,11 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Blob[0].Area", "type": "float" },
+      { "name": "Blob[0].Width", "type": "int" },
+      { "name": "Blob[0].Height", "type": "int" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "IM Out Enable": false,
@@ -119738,7 +119839,10 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" },
+      { "name": "Gap", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Circle1 Input": {
@@ -120571,7 +120675,14 @@
         "default": false
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Center", "display_name": "中心点", "type": "point2d" },
+      { "name": "Circle", "display_name": "圆", "type": "circle2d" },
+      { "name": "Radius", "display_name": "半径（像素）", "type": "float" },
+      { "name": "Diameter", "display_name": "直径（像素）", "type": "float" },
+      { "name": "Area", "display_name": "圆面积 (px²)", "type": "float" },
+      { "name": "EdgePointCount", "display_name": "有效边缘点数", "type": "int" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Region": {
@@ -121067,7 +121178,11 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "CircleFit.Radius", "display_name": "拟合半径（像素）", "type": "float" },
+      { "name": "Diameter", "display_name": "直径（像素）", "type": "float" },
+      { "name": "Area", "display_name": "圆面积 (px²)", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Points Array": {
@@ -126092,7 +126207,9 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Edge.Width", "display_name": "平均宽度（像素）", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Region": {
@@ -126938,7 +127055,9 @@
         "default": false
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Area", "display_name": "椭圆面积 (px²)", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Region": {
@@ -127491,7 +127610,9 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Area", "display_name": "椭圆面积 (px²)", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Points Array": {
@@ -131168,7 +131289,10 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" },
+      { "name": "Center Distance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Line Input": {
@@ -131707,7 +131831,9 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Line Input": {
@@ -132466,7 +132592,12 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" },
+      { "name": "DistanceStart", "type": "float" },
+      { "name": "DistanceEnd", "type": "float" },
+      { "name": "AbsDistance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Line1 Input": {
@@ -133773,7 +133904,9 @@
         "default": false
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Length", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Board Side": "关闭",
@@ -134222,7 +134355,9 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Length", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Points Array": {
@@ -140472,7 +140607,12 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" },
+      { "name": "Center Distance", "type": "float" },
+      { "name": "Closest Distance", "type": "float" },
+      { "name": "Farthest Distance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Point Input": {
@@ -140958,7 +141098,9 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Point Input": {
@@ -141550,7 +141692,10 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" },
+      { "name": "Farthest Distance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Output Angle Range": "-180°-180°",
@@ -142051,6 +142196,8 @@
       }
     ],
     "outputs": [
+      { "name": "Distance", "display_name": "距离", "type": "float" },
+      { "name": "P2P.Distance", "display_name": "两点距离（像素）", "type": "float" },
       {
         "name": "原图端点1",
         "type": "point2d"
@@ -142365,7 +142512,9 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      { "name": "Distance", "type": "float" }
+    ],
     "parameter_values": {
       "IM In": 0,
       "Point 1 Input": {
@@ -205836,15 +205985,15 @@
     ],
     "outputs": [
       { "name": "CaptureElapsedMs", "display_name": "本次采集耗时（ms）", "type": "float" },
-      { "name": "CameraPrepareMs", "display_name": "采集请求到相机就绪（ms）", "type": "float" },
-      { "name": "FrameWaitMs", "display_name": "触发及等待完整帧（ms）", "type": "float" },
-      { "name": "FrameCopyMs", "display_name": "像素复制或批次收尾及点云转换（ms）", "type": "float" },
-      { "name": "FrameHandoffMs", "display_name": "缓冲区归还及数据交付（ms）", "type": "float" },
+      { "name": "CameraPrepareMs", "display_name": "相机准备耗时（ms）", "type": "float" },
+      { "name": "FrameWaitMs", "display_name": "触发及等待完整帧耗时（ms）", "type": "float" },
+      { "name": "FrameCopyMs", "display_name": "图像复制或点云转换耗时（ms）", "type": "float" },
+      { "name": "FrameHandoffMs", "display_name": "帧数据交付耗时（ms）", "type": "float" },
       { "name": "MaxCaptureElapsedMs", "display_name": "最长成功采集耗时（ms）", "type": "float" },
-      { "name": "TimedCaptureCount", "display_name": "成功采集计时帧数", "type": "int" },
-      { "name": "Width", "type": "int" },
-      { "name": "Height", "type": "int" },
-      { "name": "Device", "type": "string" },
+      { "name": "TimedCaptureCount", "display_name": "已计时的成功采集次数", "type": "int" },
+      { "name": "Width", "display_name": "采集宽度（列）", "type": "int" },
+      { "name": "Height", "display_name": "采集高度（行）", "type": "int" },
+      { "name": "Device", "display_name": "设备名称", "type": "string" },
       {
         "name": "IM Out",
         "type": "im"

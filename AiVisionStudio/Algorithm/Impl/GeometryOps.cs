@@ -143,6 +143,7 @@ public class LineFindOp : IOperator
         ctx.Vars.Set("Segment", seg);
         ctx.Vars.Set("Angle", seg.Angle);
         ctx.Vars.Set("Length", seg.Length);
+        new PixelGeometry.Segment(new(seg.X1, seg.Y1), new(seg.X2, seg.Y2)).Attach(ctx, p, "Length");
         ctx.Vars.Set("EdgePointCount", pts.Count);
         if (p.Bool("Display Segment", true))
             DetectionOverlay2D.Add(ctx, p, Driver, "segment2d", new() { ["Start"] = DetectionOverlay2D.XY(seg.X1, seg.Y1), ["End"] = DetectionOverlay2D.XY(seg.X2, seg.Y2), ["_thickness"] = side == "关闭" ? 1 : 3 });
@@ -232,7 +233,7 @@ public class CircleFindOp : IOperator
         var circle = new CircleObj { CenterX = fit.cx, CenterY = fit.cy, Radius = fit.r };
         ctx.Vars.Set("Circle", circle);
         ctx.Vars.Set("Center", new PointObj { X = fit.cx, Y = fit.cy });
-        ctx.Vars.Set("Radius", fit.r);
+        PixelGeometry.CircleResult(ctx, p, new(fit.cx, fit.cy), fit.r, "Radius");
         ctx.Vars.Set("EdgePointCount", pts.Count);
         if (p.Bool("Display Circle", true))
             DetectionOverlay2D.Add(ctx, p, Driver, "circle2d", new() { ["Center"] = DetectionOverlay2D.XY(fit.cx, fit.cy), ["Radius"] = fit.r });

@@ -95,6 +95,11 @@ public sealed class BlobDetectOp : IOperator
             blobs.Add(record);
             ctx.Vars.Set($"Blob[{n}].Area",area);ctx.Vars.Set($"Blob[{n}].CenterX",center.X);ctx.Vars.Set($"Blob[{n}].CenterY",center.Y);
             ctx.Vars.Set($"Blob[{n}].Width",box.Width);ctx.Vars.Set($"Blob[{n}].Height",box.Height);
+            // Area 与上游 Cv2.ContourArea 一致，使用同一条外轮廓，与是否绘制无关。
+            new PixelGeometry.Contour(contour).Attach(ctx, p, $"Blob[{n}].Area");
+            double midX = box.X + (box.Width - 1) * .5, midY = box.Y + (box.Height - 1) * .5;
+            new PixelGeometry.Segment(new(box.X - .5, midY), new(box.Right - .5, midY)).Attach(ctx, p, $"Blob[{n}].Width");
+            new PixelGeometry.Segment(new(midX, box.Y - .5), new(midX, box.Bottom - .5)).Attach(ctx, p, $"Blob[{n}].Height");
             if (p.Bool("Detection Area"))
             {
                 DrawContour(contour);

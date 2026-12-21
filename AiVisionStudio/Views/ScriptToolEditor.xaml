@@ -118,7 +118,11 @@
      <TextBlock DockPanel.Dock="Top" Text="输出参数" Height="35" Padding="10,7" Background="{StaticResource PanelHead}"/>
      <ListView x:Name="OutputList" ItemsSource="{Binding SelectedOutputs}" Background="Transparent" Foreground="{StaticResource Text}" BorderThickness="0">
       <ListView.View><GridView>
-       <GridViewColumn Header="名称" DisplayMemberBinding="{Binding Name}" Width="160"/>
+       <GridViewColumn Header="名称" Width="160">
+        <GridViewColumn.CellTemplate>
+         <DataTemplate><TextBlock Text="{Binding DisplayName}" ToolTip="{Binding NameHint}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+        </GridViewColumn.CellTemplate>
+       </GridViewColumn>
        <GridViewColumn Header="类型" DisplayMemberBinding="{Binding Type}" Width="100"/>
        <GridViewColumn Header="值" DisplayMemberBinding="{Binding Value}" Width="190"/>
       </GridView></ListView.View>

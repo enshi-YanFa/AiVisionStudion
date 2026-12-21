@@ -50,7 +50,7 @@ public class DriverDef
 }
 
 /// <summary>Loads the complete declared kernel schema without dropping nested fields.</summary>
-public static class DriverCatalog
+public static partial class DriverCatalog
 {
     private static readonly Dictionary<string, DriverDef> _map = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> _translations = new(StringComparer.Ordinal);
@@ -73,9 +73,11 @@ public static class DriverCatalog
         _map.Clear();
         _translations.Clear();
         _driverTranslations.Clear();
+        _outputLabels.Clear();
         var directory = Path.GetDirectoryName(path) ?? "";
         LoadTranslations(Path.Combine(directory, "drivers_cn.json"));
         LoadTranslations(Path.Combine(directory, "params_cn.json"));
+        LoadTranslations(Path.Combine(directory, "outputs_cn.json"), _outputLabels);
         var contextualPath = Path.Combine(directory, "params_driver_cn.json");
         if (File.Exists(contextualPath))
         {
@@ -174,14 +176,14 @@ public static class DriverCatalog
         tool.OutputLayer = output;
     }
 
-    private static void LoadTranslations(string path)
+    private static void LoadTranslations(string path, Dictionary<string, string> target = null)
     {
         if (!File.Exists(path)) return;
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
         foreach (var item in doc.RootElement.EnumerateObject())
             if (item.Value.ValueKind == JsonValueKind.String)
-                _translations[item.Name] = item.Value.GetString();
+                (target ?? _translations)[item.Name] = item.Value.GetString();
     }
     
     private static ParamSpec ReadSpec(JsonElement value, string name, string field, JsonElement? parentDefault, string driver)

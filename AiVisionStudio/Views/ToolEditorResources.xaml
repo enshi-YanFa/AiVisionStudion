@@ -244,6 +244,13 @@
     <DataTemplate x:Key="ToolBindingChoice">
         <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
     </DataTemplate>
+    <DataTemplate x:Key="OutputBindingChoice">
+        <DockPanel Margin="0,0,14,0">
+            <TextBlock DockPanel.Dock="Right" Text="{Binding MeasurementPreview}" Foreground="{StaticResource TextDim}"
+                       VerticalAlignment="Center" ToolTip="最近一次测量的输入图层和像素结果" />
+            <TextBlock Text="{Binding Label}" ToolTip="{Binding Variable}" Margin="0,0,8,0" TextWrapping="Wrap" />
+        </DockPanel>
+    </DataTemplate>
     <Style x:Key="ToolGridHeader" TargetType="GridViewColumnHeader">
         <Setter Property="Background" Value="{StaticResource Panel}"/><Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="12,7"/>

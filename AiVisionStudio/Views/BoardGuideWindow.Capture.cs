@@ -35,6 +35,10 @@ public partial class BoardGuideWindow
         try
         {
             var plan=BoardCapturePlan.Read(choose.FolderName);
+            if (plan.Elevation != elevation)
+                throw new InvalidDataException(plan.Elevation == null
+                    ? "原拍摄组没有记录高度，请关闭高度记录后续拍，或新建拍摄组。"
+                    : $"该组垫高 {plan.Elevation.LiftMm:G} mm，板厚 {plan.Elevation.ThicknessMm:G} mm。请使用一致的高度参数续拍。");
             if(plan.Pattern!=pattern) throw new InvalidDataException("阵列规格不符，请先在控件中设为本组的圆点数、间距、直径和颜色。");
             var source=Sources.Items.OfType<System.Windows.Controls.ComboBoxItem>().FirstOrDefault(d=>SourceId((DeviceProfile)d.Tag)==plan.Source)
                 ?? throw new InvalidDataException("工程中未找到本组的相机。");
@@ -173,7 +177,8 @@ public partial class BoardGuideWindow
     {
         if(busy || locked==null || saved.Contains(false)) return;
         var dlg=new Microsoft.Win32.SaveFileDialog { Title="导出全视野标定文件", InitialDirectory=folder,
-            FileName=$"全视野_{locked.Width}x{locked.Height}.escal", DefaultExt=".escal",
+            FileName=(locked.Elevation == null ? "" : $"层高{locked.Elevation.HeightMm:G}mm_") +
+                $"全视野_{locked.Width}x{locked.Height}.escal", DefaultExt=".escal",
             Filter="ES-Vision 平面标定|*.escal", AddExtension=true, OverwritePrompt=true };
         if(dlg.ShowDialog(this)!=true) return;
         string file=dlg.FileName;

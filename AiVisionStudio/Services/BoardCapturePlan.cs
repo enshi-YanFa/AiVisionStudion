@@ -30,11 +30,14 @@ internal sealed record BoardCapturePlan(DotPattern Pattern, int Across, int Down
     string Source, int Width, int Height, int Type)
 {
     public const string Manifest = "board-capture.json";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BoardElevation Elevation { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool Single => Across == 1 && Down == 1;
     [System.Text.Json.Serialization.JsonIgnore] public int Count => Across * Down;
     public string Name(int index) => $"P{index+1:D3}.png";
     public void Check()
     {
+        Elevation?.Check();
         if (!Single && (Across is < 3 or > 15 || Down is < 3 or > 15) ||
             !(Inset >= .02 && Inset <= .30) || Width < 1 || Height < 1 || Pattern == null || string.IsNullOrWhiteSpace(Source))
             throw new InvalidDataException("拍摄计划无效，请检查行列和边距。");
@@ -122,13 +125,14 @@ internal sealed record BoardCapturePlan(DotPattern Pattern, int Across, int Down
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public static void CheckSet(string directory, string[] files, DotPattern pattern)
+    public static BoardCapturePlan CheckSet(string directory, string[] files, DotPattern pattern)
     {
-        if (!File.Exists(Path.Combine(directory,Manifest))) return;
+        if (!File.Exists(Path.Combine(directory,Manifest))) return null;
         var plan = Read(directory);
         if (plan.Single || plan.Pattern!=pattern) throw new InvalidDataException("当前标定板参数与拍摄计划不一致。");
         var saved = plan.Saved(directory);
         if (saved.Contains(false) || files.Length != plan.Count)
             throw new InvalidDataException($"引导拍摄已保存 {saved.Count(x=>x)}/{plan.Count} 张，请补齐并移出无关图片。");
+        return plan;
     }
 }

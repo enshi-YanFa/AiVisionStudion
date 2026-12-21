@@ -24,6 +24,16 @@ internal sealed record PlanarField(double[] Coefficients, double[] Hull, int Pho
         return Evaluate(p.X, p.Y, out _, out _);
     }
 
+    // 格林公式的边界积分项。先减去区域附近的原点，减少远离图心的小面积相减误差。
+    internal double AreaIntegrand(Point2d pixel, Point2d tangent, Point2d origin, Size size)
+    {
+        var p = Normalize(pixel, size);
+        var q = Evaluate(p.X, p.Y, out var dx, out var dy);
+        double u = tangent.X / size.Width, v = tangent.Y / size.Height;
+        // Normalize 的导数包含 2，正好抵消面积公式中的 1/2。
+        return (q.X - origin.X) * (dx.Y * u + dy.Y * v) - (q.Y - origin.Y) * (dx.X * u + dy.X * v);
+    }
+
     // Evaluate both partial derivatives for inverse image sampling.
     private Point2d Evaluate(double x, double y, out Point2d dx, out Point2d dy)
     {

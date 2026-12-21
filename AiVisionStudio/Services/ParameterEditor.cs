@@ -185,6 +185,9 @@ public partial class MainViewModel
                 : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
                 : driver == "2D Calib Trans" ? name switch
                 {
+                    "Record Height" => "一个高度采一组原图，导出一份单层文件。点击顶部“多高度标定”可直接拍摄或合并已有单层文件。",
+                    "Board Thickness" => "从板底面到圆点图案面的有效厚度。图案在底面时填 0，背胶、基板等按实际高度计一次。",
+                    "Board Lift" => "相对固定基准面的垫块总高度。图案面高度 = 底面垫高 + 有效厚度。",
                     "Full Field" => "固定相机和测量高度。小板可用顶部引导拍摄，大板可选择单张分区拟合。",
                     "Single Board" => "适用于等间距对称圆点阵列，至少 5 行 5 列，圆心需覆盖画面九区。适合固定平面的尺寸补偿，另拍独立样本复核。",
                     "Field Directory" => "每个相机单独建文件夹。只放同一标定板的原图，不混放其他图片。按阵列中心检查九个位置，逐区留出验证。",
@@ -198,13 +201,21 @@ public partial class MainViewModel
                     _ => null
                 } : driver == "2D Unit Conversion" ? name switch
                 {
-                    "Field Action" => "一键标定验证自动识别原图圆心，核对横纵间距和整行整列跨度。测量板外尺寸请在校正图上找线、线线测量，再用校正图长度换算。",
+                    "Height Compensation" => "原图可选择多高度实拍或单层估算。校正图换算长度或面积时自动沿用生成该图时的高度。",
+                    "Height Method" => "多高度实拍优先。单层方法假设被测面与标定面平行，只估算倍率，无法测出畸变随高度的变化。",
+                    "Board Height" => "从基准面到圆点图案的总高度，含板厚与垫高，填 -1 使用文件记录。旧文件请填写实际数值。",
+                    "Effective Distance" => "从投影中心到标定图案面的有效物距。普通镜头正对平行平面时适用。请勿使用镜头前端到台面的距离或焦距。远心镜头请用实拍层。",
+                    "Scale Rate" => "被测面每升高 1 mm，毫米每像素的相对变化百分数。用两高度实测值计算 (上层比例/下层比例 - 1) × 100 / 高度差。比例减小填负数。",
+                    "Product Height" => "产品底面至实际被测面的距离。验证圆点板时填图案面相对板底的高度。可绑定上游毫米值。",
+                    "Product Lift" => "从标定同一基准面量到产品底面。已输入绝对高度时这里填 0。超出实拍高度范围会停止换算。",
+                    "Field Action" => "选“直接换算长度”或“直接换算面积”，点链条绑定上游测量结果。原图按测量位置补偿，校正图自动沿用比例和高度。验证时输入圆点板的高度。",
                     "Check Limit" => "0 只显示误差。大于 0 时，任何相邻间距或整行整列跨度超过上限都标红并判为 NG。",
                     "Check CSV" => "可选。每次验证完成更新同名报告。复用标定照片只能自检，实际精度请用独立标准件验证。",
                     "Point1 Input" or "Point2 Input" => "使用原图像素坐标，可绑定上游点到点距离的原图端点。不要输入已校正的坐标。",
                     "Allow Extrapolation" => "默认关闭。超出已识别圆心凸包时拒绝测距，校正图该区域置黑。开启后会警告，外推区域须另外验证。",
                     "File" => "加载同一相机、镜头、工作距离及分辨率生成的 .escal 标定文件。换镜头、变焦或测量面改变后需重新标定。",
-                    "Pixel Length" => "绑定距离、宽度或直径等像素长度。输出为毫米。请勿输入面积、角度或单个坐标。",
+                    "Pixel Length" => "点链条选上游控件的距离、宽度、直径等结果，换算为 mm。全视野原图会使用该结果的测量位置，圆的直径和半径按等面积圆换算。",
+                    "Pixel Area" => "点链条选择圆面积、椭圆面积或某个斑点的面积，换算为 mm²。全视野原图按区域边界补偿，单图比例或校正图也可输入像素面积。",
                     _ => null
                 } : ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
                 driver == MultiShotSession.Trigger ? name switch
@@ -563,6 +574,15 @@ public partial class MainViewModel
                 node.Error = node.Path.Length == 1 ? Params.FirstOrDefault(p => p.Name == node.Name)?.Error ?? "" : "";
             }
             node.IsVisible = (node.Parent?.IsVisible ?? true) && MatchDependencies(values, node.Specification?.Depends, node);
+            if (SelectedOperation.Driver == "2D Unit Conversion" && node.Name is "Height Compensation" or "Height Method"
+                or "Board Height" or "Effective Distance" or "Scale Rate" or "Product Height" or "Product Lift" or "Allow Extrapolation")
+            {
+                var action = GetChild(values as YamlMappingNode, "Field Action")?.ToString();
+                if (action == "校正图长度换算" || DirectMeasurement.IsDirect(action) &&
+                    int.TryParse(GetChild(values as YamlMappingNode, "IM In")?.ToString(), out var inputLayer) &&
+                    _engine.Context.Images.Get(inputLayer) is { } image && FieldMeasurement.IsRectified(image))
+                    node.IsVisible = false;
+            }
             if (SelectedOperation.Driver == "Basic Line Find" && node.Path is ["Region"] &&
                 GetChild(values as YamlMappingNode, "Board Side")?.ToString() is "左边" or "右边" or "上边" or "下边")
                 node.IsVisible = false;
@@ -721,8 +741,8 @@ public partial class MainViewModel
         var target = GetChild(binding, "_target") as YamlMappingNode;
         var path = GetChild(target, "_variable") as YamlSequenceNode;
         var uuid = GetChild(target, "_uuid")?.ToString();
-        var source = Operations.FirstOrDefault(op => op.Uuid == uuid)?.Name ?? "算子输出";
-        return source + " · " + string.Join(" / ", path?.Children.OfType<YamlMappingNode>().Select(x => GetChild(x, "_name")?.ToString()) ?? []);
+        var source = Operations.FirstOrDefault(op => string.Equals(op.Uuid, uuid, StringComparison.OrdinalIgnoreCase));
+        return (source?.Name ?? "算子输出") + " · " + BindingOutputPathLabel(path, source?.Driver);
     }
 
     public IReadOnlyList<ParameterBindingChoice> GetBindingChoices(ParameterNode node)
@@ -741,7 +761,11 @@ public partial class MainViewModel
         bool imageInput = IsDeepLearningInspection(SelectedOperation?.Driver) && node?.Path is ["IM In"];
         bool regionInput = IsDeepLearningInspection(SelectedOperation?.Driver) && node?.Path is ["Region"];
         bool textInput = SelectedOperation?.Driver == "ModbusWriteRegister" && node?.Path is [_, "String Value"];
+        bool direct = SelectedOperation?.Driver == "2D Unit Conversion" && node?.Name is "Pixel Length" or "Pixel Area"
+            && DirectMeasurement.IsDirect(AllParameterNodes.FirstOrDefault(n => n.Name == "Field Action")?.Value);
+        bool area = node?.Name == "Pixel Area";
         foreach (var variable in Programs.SelectMany(p => p.Variables).DistinctBy(v => v.Name)
+            .Where(v => !direct || v.Type is "float" or "int" || global && v.Name == GetChild(entry, "_variable")?.ToString())
             .Where(v => !imageInput && !regionInput && (!textInput || GlobalValue.Types.Contains(v.Type)) || imageInput && v.Type is "im" or "int" or "image" ||
                 regionInput && v.Type.StartsWith("region2d", StringComparison.OrdinalIgnoreCase) ||
                 global && v.Name == GetChild(entry, "_variable")?.ToString()))
@@ -752,7 +776,8 @@ public partial class MainViewModel
                 IsGlobal = true,
                 IsCurrent = global && variable.Name == GetChild(entry, "_variable")?.ToString()
             });
-        foreach (var operation in Operations.TakeWhile(o => o != SelectedOperation))
+        var previous = Operations.TakeWhile(o => o != SelectedOperation);
+        foreach (var operation in direct ? previous.Reverse() : previous)
         {
             var ports = DriverCatalog.Get(operation.Driver)?.Outputs;
             var names = new HashSet<string>(ports?.Select(p => p.Name) ?? [],
@@ -766,11 +791,30 @@ public partial class MainViewModel
             names.UnionWith(["Result", "Warning", "Message", "Time"]);
 
             var savedSource = savedName != null && string.Equals(sourceId, operation.Uuid, StringComparison.OrdinalIgnoreCase);
+            if (direct && !operation.Enabled && !(activeOutput && savedSource)) continue;
             if (savedSource && singleField)
                 names.Add(savedName);
             foreach (var name in names)
             {
                 var matches = savedSource && singleField && name == savedName;
+                if (direct && !(matches && activeOutput))
+                {
+                    if (!operation.Enabled) continue;
+                    if (operation.Driver is "CSharp" or "Lua")
+                    {
+                        if (!DirectMeasurement.Accepts(name, area) ||
+                            values?.Get(name) is not (null or int or long or float or double or decimal)) continue;
+                    }
+                    else
+                    {
+                        if (DriverCatalog.Get(operation.Driver)?.Is2D != true || operation.Driver == "2D Unit Conversion" ||
+                            !(area ? DirectMeasurement.IsArea(name) : DirectMeasurement.IsLength(name))) continue;
+                        // 普通测量工具同时输出 Distance 和 P2P.Distance 等别名。已保存的绑定保留原键。
+                        if (name.EndsWith(".Distance", StringComparison.Ordinal) && names.Contains("Distance") ||
+                            name == "Distance" && activeOutput && savedSource && savedName.EndsWith(".Distance", StringComparison.Ordinal))
+                            continue;
+                    }
+                }
                 if (textInput && !matches && !IsRegisterTextSource(operation.Driver, name,
                     ports?.FirstOrDefault(p => p.Name == name), values?.Get(name)))
                     continue;
@@ -786,7 +830,8 @@ public partial class MainViewModel
                 }
                 choices.Add(new()
                 {
-                    Label = operation.Name + " / " + name,
+                    Label = operation.Name + " / " + DriverCatalog.OutputLabel(operation.Driver, name),
+                    MeasurementPreview = direct ? MeasurementPreview(operation, values?.Get(name), area) : null,
                     OperationId = operation.Uuid,
                     Variable = name,
                     IsCurrent = activeOutput && matches,
@@ -802,10 +847,11 @@ public partial class MainViewModel
                     if (capture.Group(channel)?.GetValueOrDefault("Enable") is not true) continue;
                     var member = channel + " / IM Out";
                     if (savedSource && member == savedName) continue;
+                    var channelPath = new YamlSequenceNode(new YamlMappingNode { { "_name", channel } }, new YamlMappingNode { { "_name", "IM Out" } });
                     choices.Add(new ParameterBindingChoice
                     {
-                        Label = operation.Name + " / " + member, OperationId = operation.Uuid, Variable = member,
-                        SavedPath = new YamlSequenceNode(new YamlMappingNode { { "_name", channel } }, new YamlMappingNode { { "_name", "IM Out" } })
+                        Label = operation.Name + " / " + BindingOutputPathLabel(channelPath, operation.Driver),
+                        OperationId = operation.Uuid, Variable = member, SavedPath = channelPath
                     });
                 }
             }
@@ -813,13 +859,15 @@ public partial class MainViewModel
             if (savedSource && !singleField)
                 choices.Add(new()
                 {
-                    Label = operation.Name + " / " + savedName,
+                    Label = operation.Name + " / " + BindingOutputPathLabel(savedPath, operation.Driver),
                     OperationId = operation.Uuid,
                     Variable = savedName,
                     IsCurrent = activeOutput,
                     SavedPath = savedPath
                 });
         }
+        if (direct)
+            return choices.OrderBy(c => c.IsNone ? 0 : c.IsCurrent ? 1 : c.IsGlobal ? 3 : 2).ToArray();
         if (textInput)
             return choices.OrderBy(c => c.IsNone ? 0 : c.IsCurrent ? 1 :
                 c.Variable is "Text" or "Texts" or "Decoded Text" ? 2 : 3).ToArray();
@@ -827,6 +875,15 @@ public partial class MainViewModel
             return choices.OrderBy(c => c.IsNone ? 0 : c.IsCurrent ? 1 :
                 (imageInput ? c.Variable == "Image" || c.Variable?.EndsWith("IM Out", StringComparison.Ordinal) == true : c.Variable == "ROI") ? 2 : 3).ToArray();
         return choices;
+    }
+
+    private static string MeasurementPreview(Operation operation, object value, bool area)
+    {
+        if (!operation.Enabled) return "已停用";
+        if (value is not (int or long or float or double or decimal))
+            return operation.State is OpState.Ok or OpState.Fail ? "暂无结果" : "待运行";
+        var layer = operation.Layers.Input is int slot ? $"IM{slot}  ·  " : "";
+        return $"{layer}{value:0.####} {(area ? "px²" : "px")}";
     }
 
     /// <summary>字符串寄存器接受可格式化标量和一维标量数组，脚本可在首次运行前绑定。</summary>
@@ -848,7 +905,7 @@ public partial class MainViewModel
             int or uint or long or ulong or float or double or decimal;
     }
 
-    private static string BindingOutputPathLabel(YamlSequenceNode path)
+    private static string BindingOutputPathLabel(YamlSequenceNode path, string displayDriver = null)
     {
         if (path == null || path.Children.Count == 0) return null;
         var names = new List<string>(path.Children.Count);
@@ -857,6 +914,8 @@ public partial class MainViewModel
             var part = child as YamlMappingNode;
             var name = GetChild(part, "_name")?.ToString();
             if (string.IsNullOrEmpty(name)) return null;
+            if (displayDriver != null)
+                name = DriverCatalog.OutputLabel(displayDriver, name, member: names.Count > 0);
             if (ReadBoolean(part, "_array"))
             {
                 if (!int.TryParse(GetChild(part, "_index")?.ToString(), out var index) || index < 0)
@@ -1050,12 +1109,12 @@ public partial class MainViewModel
             && raw.TryGetProperty("outputs", out var fields))
         {
             foreach (var field in fields.EnumerateArray())
-                yield return VarRow.FromNative(field);
+                yield return VarRow.FromNative(field).ForOutput(op.Driver);
         }
         else if (_engine.Context.OpOutputs.TryGetValue(op.Uuid, out var output))
             foreach (var pair in output.All)
                 yield return VarRow.FromOwned(pair.Key, pair.Value,
-                    signedHeight: op.Driver == "Seal Face Height" && pair.Key == "height_mm");
+                    signedHeight: op.Driver == "Seal Face Height" && pair.Key == "height_mm").ForOutput(op.Driver);
     }
 
     private static string FormatOutput(object value)

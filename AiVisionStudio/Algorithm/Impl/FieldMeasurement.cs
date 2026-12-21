@@ -7,9 +7,22 @@ internal static class FieldMeasurement
 {
     // A length in corrected pixels is meaningful only on the matching rectified
     // layer. Weak keys do not keep prior frames or their native storage alive.
-    private sealed record Stamp(PlanarField Field, bool Extrapolated, double Scale);
+    private sealed record Stamp(PlanarField Field, bool Extrapolated, double Scale, HeightCompensation Height = null);
     private static readonly ConditionalWeakTable<Mat, Stamp> Rectified = new();
     public static bool IsRectified(Mat image) => Rectified.TryGetValue(image, out _);
+    internal static void CopyStamp(Mat source, Mat copy)
+    {
+        if (Rectified.TryGetValue(source, out var stamp)) Rectified.Add(copy, stamp);
+    }
+
+    internal static bool CheckedRectification(Mat image, LengthCalibration data)
+    {
+        if (!Rectified.TryGetValue(image, out var stamp) || data.Field == null || stamp.Scale != data.Scale ||
+            !stamp.Field.Coefficients.SequenceEqual(data.Field.Coefficients) || !stamp.Field.Hull.SequenceEqual(data.Field.Hull))
+            throw new ArgumentException("请选择同一标定文件生成的校正图层。若在原图上量距离，请选“直接换算长度”并绑定距离。");
+        return stamp.Extrapolated;
+    }
+    internal static HeightCompensation HeightFor(Mat image) => Rectified.TryGetValue(image, out var stamp) ? stamp.Height : null;
     internal static double? ScaleFor(Mat image) =>
         image != null && Rectified.TryGetValue(image, out var stamp) ? stamp.Scale : null;
     internal static bool IsSampled(Mat image, Point2d p)
@@ -20,12 +33,12 @@ internal static class FieldMeasurement
                Cv2.PointPolygonTest(stamp.Field.Boundary(),new Point2f((float)raw.X,(float)raw.Y),false) >= 0;
     }
 
-    public static bool Run(OpContext ctx, ParamBag p, LengthCalibration data, Mat image)
+    public static bool Run(OpContext ctx, ParamBag p, LengthCalibration data, Mat image, HeightCompensation height = null)
     {
         var field = data.Field;
         var size = image.Size();
         bool extend = p.Bool("Allow Extrapolation");
-        bool corrected = Rectified.TryGetValue(image, out var stamp);
+        bool corrected = IsRectified(image);
         string action = p.Str("Field Action");
         if (corrected && action != "校正图长度换算")
             throw new ArgumentException("输入图层已经校正，禁止重复补偿。");
@@ -58,7 +71,7 @@ internal static class FieldMeasurement
                 var result = maps.Transform(image, data, extend, ctx.CancellationToken);
                 try { ctx.SetImage(layer, result); }
                 catch { result.Dispose(); throw; }
-                Rectified.Add(result, new(field, extend, data.Scale));
+                Rectified.Add(result, new(field, extend, data.Scale, height));
                 ctx.NativeOverlays.RemoveAll(m => m.ViewIndex == layer);
                 ctx.Texts.RemoveAll(t => t.ViewIndex == layer);
                 ctx.Boxes.RemoveAll(b => b.ViewIndex == layer);
@@ -70,10 +83,7 @@ internal static class FieldMeasurement
                 Finish();
                 return true;
             case "校正图长度换算":
-                if (!corrected || stamp.Scale != data.Scale || !stamp.Field.Coefficients.SequenceEqual(field.Coefficients) ||
-                    !stamp.Field.Hull.SequenceEqual(field.Hull))
-                    throw new ArgumentException("请选用同一标定文件生成的校正图层，再绑定在该层量得的像素长度。");
-                outside = stamp.Extrapolated;
+                outside = CheckedRectification(image, data);
                 pixels = LengthCalibration.Number(p, "Pixel Length", double.NaN);
                 length = pixels * data.Scale;
                 break;
@@ -96,15 +106,17 @@ internal static class FieldMeasurement
         Finish();
         return true;
 
-        void Finish()
-        {
-            bool degraded = field.RegionMaxMm >= field.BeforeMaxMm;
-            ctx.Vars.Set("含外推区域", outside);
-            ctx.Vars.Set("Warning", outside || degraded);
-            if (outside) ctx.OperationSummary += " 采样范围外精度未经验证。";
-            if (degraded) ctx.OperationSummary += " 分区验证最大误差未降低。";
-            ctx.Vars.Set("Message", ctx.OperationSummary);
-        }
+        void Finish() => PublishWarnings(ctx, field, outside);
+    }
+
+    internal static void PublishWarnings(OpContext ctx, PlanarField field, bool outside)
+    {
+        bool degraded = field != null && field.RegionMaxMm >= field.BeforeMaxMm;
+        ctx.Vars.Set("含外推区域", outside);
+        ctx.Vars.Set("Warning", outside || degraded);
+        if (outside) ctx.OperationSummary += " 采样范围外精度未经验证。";
+        if (degraded) ctx.OperationSummary += " 分区验证最大误差未降低。";
+        ctx.Vars.Set("Message", ctx.OperationSummary);
     }
 
     private sealed class RemapCache : IDisposable

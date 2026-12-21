@@ -25,6 +25,7 @@ public sealed class OptionItem
 public sealed class ParameterBindingChoice
 {
     public string Label { get; init; }
+    public string MeasurementPreview { get; init; }
     public string OperationId { get; init; }
     public string Variable { get; init; }
     public bool IsGlobal { get; init; }

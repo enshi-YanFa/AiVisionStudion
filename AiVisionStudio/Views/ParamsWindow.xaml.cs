@@ -47,6 +47,8 @@ public partial class ParamsWindow : Window
         if (vm.SelectedOperation?.Driver == "2D Calib Trans")
         {
             TestButton.Content = "一键标定";
+            HeightGuideButton.Visibility = Visibility.Visible;
+            HeightGuideButton.IsEnabled = !vm.IsMultiShotProject;
             BoardGuideButton.Visibility = Visibility.Visible;
             BoardGuideButton.IsEnabled = !vm.IsMultiShotProject;
             TestButton.Width = 86;
@@ -258,6 +260,8 @@ public partial class ParamsWindow : Window
         {
             "2D Calib Trans" => "一键标定",
             "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "一键标定验证") => "一键标定验证",
+            "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "直接换算长度") => "换算长度",
+            "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "直接换算面积") => "换算面积",
             _ => "测试"
         };
     }
@@ -552,6 +556,11 @@ public partial class ParamsWindow : Window
     public void OpenParameterBinding(ParameterNode node)
     {
         if (!_vm.CanEdit) return;
+        CreateParameterBindingDialog(node).ShowDialog();
+    }
+
+    private Window CreateParameterBindingDialog(ParameterNode node)
+    {
         var choices = _vm.GetBindingChoices(node).ToArray();
         var dialog = new Window
         {
@@ -565,9 +574,17 @@ public partial class ParamsWindow : Window
         var heading = new TextBlock { Text = node.DisplayName + "  ·  " + node.BindingLabel, Margin = new Thickness(0,0,0,12), TextWrapping = TextWrapping.Wrap };
         DockPanel.SetDock(heading, Dock.Top);
         layout.Children.Add(heading);
-        var search = new TextBox { Style = (Style)FindResource("ToolTextBox"), Margin = new Thickness(0,0,0,10), ToolTip = "查找算子或变量" };
-        DockPanel.SetDock(search, Dock.Top);
-        layout.Children.Add(search);
+        var searchArea = new Grid { Margin = new Thickness(0,0,0,10) };
+        var search = new TextBox { Style = (Style)FindResource("ToolTextBox"), ToolTip = "支持中文名称和原始字段名" };
+        var hint = new TextBlock
+        {
+            Text = "搜索控件、中文字段名或英文原名", Foreground = (Brush)FindResource("TextDim"),
+            Margin = new Thickness(11,0,8,0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+        };
+        searchArea.Children.Add(search);
+        searchArea.Children.Add(hint);
+        DockPanel.SetDock(searchArea, Dock.Top);
+        layout.Children.Add(searchArea);
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,12,0,0) };
         DockPanel.SetDock(footer, Dock.Bottom);
         var cancel = new Button { Content = "取消", Style = (Style)FindResource("ToolActionButton"), Margin = new Thickness(0,0,8,0), IsCancel = true };
@@ -578,7 +595,7 @@ public partial class ParamsWindow : Window
         var list = new ListBox
         {
             Style = (Style)FindResource("ToolOutputList"), ItemsSource = choices,
-            ItemTemplate = (DataTemplate)FindResource("ToolBindingChoice")
+            ItemTemplate = (DataTemplate)FindResource("OutputBindingChoice")
         };
         layout.Children.Add(list);
         var current = choices.FirstOrDefault(choice => choice.IsCurrent);
@@ -589,8 +606,12 @@ public partial class ParamsWindow : Window
         }
         search.TextChanged += (_, _) =>
         {
+            hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             var text = search.Text.Trim();
-            list.ItemsSource = text.Length == 0 ? choices : choices.Where(c => c.Label.Contains(text, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+            list.ItemsSource = text.Length == 0 ? choices : choices.Where(c =>
+                c.Label.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+                c.MeasurementPreview?.Contains(text, StringComparison.CurrentCultureIgnoreCase) == true ||
+                c.Variable?.Contains(text, StringComparison.OrdinalIgnoreCase) == true).ToArray();
         };
         accept.Click += (_, _) =>
         {
@@ -604,7 +625,7 @@ public partial class ParamsWindow : Window
             _vm.SetParameterBinding(node, choice);
             dialog.DialogResult = true;
         };
-        dialog.ShowDialog();
+        return dialog;
     }
 }
 

@@ -29,6 +29,8 @@ public class LineFitOp : IOperator
         var projected=pts.Select(q=>(q.X-fit.x)*fit.vx+(q.Y-fit.y)*fit.vy).ToArray();
         var start=new Point2d(fit.x+projected.Min()*fit.vx,fit.y+projected.Min()*fit.vy);var end=new Point2d(fit.x+projected.Max()*fit.vx,fit.y+projected.Max()*fit.vy);
         ctx.Vars.Set("Segment",new SegmentObj{X1=start.X,Y1=start.Y,X2=end.X,Y2=end.Y});
+        ctx.Vars.Set("Length", Geo.Dist(start, end));
+        new PixelGeometry.Segment(start, end).Attach(ctx, p, "Length");
         DetectionOverlay2D.Line(ctx,p,Driver,"Through Line",origin,direction);DetectionOverlay2D.Segment(ctx,p,Driver,"Fitted Line",start,end);
         foreach(var point in pts)DetectionOverlay2D.Marker(ctx,p,Driver,"Input Point",point);
         ctx.Log($"拟合直线：{pts.Count} 点，角度 {ang:0.000}°，过点 ({fit.x:0.00},{fit.y:0.00})", false);
@@ -67,7 +69,7 @@ public class CircleFitOp : IOperator
         if (double.IsNaN(cx)) { ctx.Log("拟合圆：求解失败", true); return false; }
         ctx.Vars.Set("CircleFit.CenterX", cx);
         ctx.Vars.Set("CircleFit.CenterY", cy);
-        ctx.Vars.Set("CircleFit.Radius", r);
+        PixelGeometry.CircleResult(ctx, p, new(cx, cy), r, "CircleFit.Radius");
         ctx.Vars.Set("CircleFit.Count", pts.Count);
         ctx.Vars.Set("Circle",new CircleObj{CenterX=cx,CenterY=cy,Radius=r});ctx.Vars.Set("Center",new PointObj{X=cx,Y=cy});
         DetectionOverlay2D.Circle(ctx,p,Driver,"Circle",new(cx,cy),r);DetectionOverlay2D.Marker(ctx,p,Driver,"Circle Center",new(cx,cy));
@@ -138,6 +140,7 @@ public class EllipseFitOp : IOperator
         ctx.Vars.Set("EllipseFit.RadiusX", e.Size.Width / 2);
         ctx.Vars.Set("EllipseFit.RadiusY", e.Size.Height / 2);
         ctx.Vars.Set("EllipseFit.Angle", e.Angle);
+        PixelGeometry.EllipseResult(ctx, p, e);
         ctx.Vars.Set("Ellipse",new Dictionary<string,object>{{"Center",DetectionOverlay2D.XY(e.Center.X,e.Center.Y)},{"Long Axis",(double)e.Size.Width},{"Short Axis",(double)e.Size.Height},{"Rotation",(double)e.Angle}});
         DetectionOverlay2D.Ellipse(ctx,p,Driver,"Ellipse",new(e.Center.X,e.Center.Y),e.Size.Width/2,e.Size.Height/2,e.Angle);
         DetectionOverlay2D.Marker(ctx,p,Driver,"Ellipse Center",new(e.Center.X,e.Center.Y));foreach(var point in pts)DetectionOverlay2D.Marker(ctx,p,Driver,"Input Point",point);

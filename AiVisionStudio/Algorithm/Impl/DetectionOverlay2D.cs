@@ -26,6 +26,8 @@ internal static class DetectionOverlay2D
         try
         {
             ctx.CancellationToken.ThrowIfCancellationRequested();
+            PixelGeometry.CopyFrame(source, copy);
+            FieldMeasurement.CopyStamp(source, copy);
             ctx.SetImage(output, copy);
         }
         catch { copy.Dispose(); throw; }
