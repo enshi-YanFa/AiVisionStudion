@@ -32,12 +32,18 @@ public static class KernelServer
         _listener = new HttpListener();
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _listener.Start();
+#if STUDIO_OFFLINE_LICENSE
+        if (App.LicenseExpired) { Stop(); return; }
+#endif
         Console.WriteLine($"自研内核已监听 http://127.0.0.1:{port}/");
         while (_listener.IsListening)
         {
             HttpListenerContext ctx;
             try { ctx = _listener.GetContext(); }
             catch (Exception) { break; }
+#if STUDIO_OFFLINE_LICENSE
+            if (App.LicenseExpired) { ctx.Response.Abort(); break; }
+#endif
             _ = Task.Run(() => Handle(ctx));
         }
     }

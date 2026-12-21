@@ -20,11 +20,12 @@ public partial class App : Application
 
 #if STUDIO_OFFLINE_LICENSE
         // Check the installed license before opening any GUI, server or worker entry point.
-        if (!Authorize(e.Args.Any(a => a.StartsWith("--", StringComparison.Ordinal))))
+        if (!Authorize(e.Args.Any(a => a.StartsWith("--", StringComparison.Ordinal)), out _licenseClock))
         {
             Shutdown(23);
             return;
         }
+        if (_licenseClock != null) WatchExpiration(_licenseClock);
 #endif
 
         // 批量验证模式：--verify <目录> [输出文件]
@@ -49,8 +50,15 @@ public partial class App : Application
         if (serveIdx >= 0 && serveIdx + 1 < argv.Length && int.TryParse(argv[serveIdx + 1], out var servePort))
         {
             Console.WriteLine("进入自研内核服务模式，端口 " + servePort);
+#if STUDIO_OFFLINE_LICENSE
+            _serving = true;
+#endif
             Services.KernelServer.Run(servePort);
+#if STUDIO_OFFLINE_LICENSE
+            Shutdown(LicenseExpired ? 23 : 0);
+#else
             Shutdown(0);
+#endif
             return;
         }
 
@@ -288,6 +296,9 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+#if STUDIO_OFFLINE_LICENSE
+        _interactiveStartup = true;
+#endif
         var settingsError=Services.StudioSettings.Load();if(settingsError!=null)StartupLog(settingsError);
         var splash = new SplashWindow();
         splash.Show();
@@ -303,6 +314,10 @@ public partial class App : Application
             splash.SetProgress(1, 3, "创建主窗口");
             await Dispatcher.Yield(DispatcherPriority.Render);
             var main = new MainWindow();
+#if STUDIO_OFFLINE_LICENSE
+            if (_licenseClock != null)
+                main.CaptionTitle.Text += "    ·    " + EnshiVision.Licensing.LicenseFormat.Describe(_licenseClock.Deadline) + " 自动退出";
+#endif
             MainWindow = main;
             splash.SetProgress(2, 3, "显示工作区");
             main.Show();
@@ -334,6 +349,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+#if STUDIO_OFFLINE_LICENSE
+        if (!LicenseExpired && _licenseClock != null)
+        {
+            try { _licenseClock.Remaining(flush: true); }
+            catch (Exception error) { StartupLog(error.Message); }
+        }
+#endif
         _activationWait?.Unregister(null);
         _activation?.Dispose();
         base.OnExit(e);
@@ -353,15 +375,65 @@ public partial class App : Application
     }
 
 #if STUDIO_OFFLINE_LICENSE
-    private static bool Authorize(bool headless)
+    private volatile bool _interactiveStartup;
+    private EnshiVision.Licensing.LicenseClock _licenseClock;
+    private volatile bool _serving;
+    private static volatile bool _licenseExpired;
+    internal static bool LicenseExpired => _licenseExpired;
+
+    // Synchronous workers and the HTTP listener can block the dispatcher indefinitely.
+    private void WatchExpiration(EnshiVision.Licensing.LicenseClock clock)
     {
+        var guard = new Thread(() =>
+        {
+            string reason;
+            try
+            {
+                while (true)
+                {
+                    var remaining = clock.Remaining();
+                    if (remaining <= 0) break;
+                    Thread.Sleep((int)Math.Ceiling(Math.Min(remaining, 1000)));
+                }
+                reason = "授权已到期";
+            }
+            catch (Exception error) { reason = "授权检查未通过：" + error.Message; }
+            _licenseExpired = true;
+            if (_serving)
+            {
+                // Unblock GetContext so OnStartup can return to the WPF dispatcher.
+                Services.KernelServer.Stop();
+                Thread.Sleep(1000);
+            }
+            else if (_interactiveStartup)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+                {
+                    foreach (System.Windows.Window window in Windows) window.IsEnabled = false;
+                    if (MainWindow is Views.MainWindow main) main.StopForExpiration();
+                    StartupLog(reason + " 自动退出。");
+                    Shutdown(23);
+                }));
+                // Bound cleanup if a driver or a modal dialog blocks shutdown.
+                Thread.Sleep(2000);
+            }
+            // Environment.Exit can hang waiting for WPF when the main thread is blocked.
+            // Only terminate this process, never a user's other running applications.
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+        }) { IsBackground = true, Name = "License expiration" };
+        guard.Start();
+    }
+
+    private static bool Authorize(bool headless, out EnshiVision.Licensing.LicenseClock clock)
+    {
+        clock = null;
         try
         {
             var machine = EnshiVision.Licensing.OfflineLicense.MachineCode();
-            if (EnshiVision.Licensing.OfflineLicense.IsAuthorized(machine, out var reason)) return true;
+            if (EnshiVision.Licensing.OfflineLicense.IsAuthorized(machine, out var reason, out clock)) return true;
             if (headless) return false;
             return new ActivationWindow(machine, reason).ShowDialog() == true &&
-                   EnshiVision.Licensing.OfflineLicense.IsAuthorized(machine, out _);
+                   EnshiVision.Licensing.OfflineLicense.IsAuthorized(machine, out _, out clock);
         }
         catch (Exception error)
         {

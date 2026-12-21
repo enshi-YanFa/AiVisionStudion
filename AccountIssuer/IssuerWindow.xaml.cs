@@ -13,7 +13,6 @@ public partial class IssuerWindow : Window
     public IssuerWindow()
     {
         InitializeComponent();
-        Until.SelectedDate=DateTime.Today.AddYears(1);
         Account.Text="当前账户  "+WindowsIdentity.GetCurrent().Name+"     电脑  "+Environment.MachineName;
         try
         {
@@ -114,10 +113,9 @@ public partial class IssuerWindow : Window
     {
         try
         {
-            var machine = LicenseFormat.Normalize(Code.Text);
-            DateOnly? until = Forever.IsChecked == true ? null :
-                DateOnly.FromDateTime(Until.SelectedDate ?? throw new FormatException("请选择到期日期。"));
-            var license = key.Sign(machine, until);
+            var machine = LicenseFormat.Request(Code.Text);
+            var preview = Validity.Deadline(DateTimeOffset.UtcNow);
+            if (machine.Contains('#') && !Validity.ConfirmRecovery(this, machine, preview)) return;
             var save = new SaveFileDialog
             {
                 Filter = "授权文件 (*.lic)|*.lic", DefaultExt = ".lic",
@@ -126,8 +124,11 @@ public partial class IssuerWindow : Window
             if (save.ShowDialog(this) != true) return;
             if (!System.IO.Enumeration.FileSystemName.MatchesSimpleExpression("ESVision-*.lic", Path.GetFileName(save.FileName), true))
                 throw new FormatException("请保留 ESVision- 开头和 .lic 扩展名，以便客户软件自动读取。");
+            var issuedAt = DateTimeOffset.UtcNow;
+            var until = Validity.Deadline(issuedAt);
+            var license = key.Sign(machine, until, issuedAt);
             File.WriteAllText(save.FileName, license);
-            Status.Text = "已签发并校验。请将此文件发给对应客户。\n" + save.FileName;
+            Status.Text = (machine.Contains('#') ? "已签发恢复授权 · " : "已签发并校验 · ") + LicenseFormat.Describe(until) + "\n只将此 .lic 文件交给客户。" + save.FileName;
         }
         catch (CryptographicException) { Status.Text = "本机签发凭据无法解锁，请确认电脑和 Windows 账户。"; }
         catch (Exception ex) { Status.Text = "签发失败 · " + ex.Message; }
@@ -139,8 +140,7 @@ public partial class IssuerWindow : Window
         var fields = content.Trim().Split('|');
         if (fields.Length != 4) throw new FormatException("授权文件格式有误。");
         var machine = string.IsNullOrWhiteSpace(expectedMachine) ? fields[1] : expectedMachine;
-        LicenseFormat.Verify(content, machine);
-        var validity = fields[2] == "permanent" ? "永久" : "有效至 " + fields[2];
+        var validity = LicenseFormat.Describe(LicenseFormat.Verify(content, machine));
         return $"签名及有效期校验通过 · {validity}\n机器码  {fields[1]}";
     }
 

@@ -57,34 +57,47 @@ internal static class OfflineLicense
         finally { Marshal.FinalReleaseComObject(rows); }
     }
 
-    private static string ReadVerified(string path, string machine)
+    private static ClockStore Store(string machine) => new(machine, Path.GetDirectoryName(FilePath)!,
+        @"Software\EnshiVision\ES-Vision-Studio\LicenseClock");
+
+    internal static string RecoveryRequest(string machine) =>
+        Store(machine).Challenge is string challenge ? LicenseFormat.Normalize(machine) + "#" + challenge : null;
+
+    private static string ReadVerified(string path, string machine, out LicenseClock clock, bool import = false)
     {
         using var stream = File.OpenRead(path);
         if (stream.Length > 4096) throw new FormatException("授权文件过大。");
         using var reader = new StreamReader(stream);
         var content = reader.ReadToEnd();
-        LicenseFormat.Verify(content, machine);
+        var grant = LicenseFormat.Authenticate(content, machine);
+        clock = null;
+        if (grant.Until != null)
+        {
+            var store = Store(machine);
+            clock = new LicenseClock(store, grant, store.Check(grant, import));
+        }
         return content;
     }
 
     internal static bool Matches(string path, string machine)
     {
-        try { ReadVerified(path, machine); return true; }
+        try { ReadVerified(path, machine, out _); return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException
                                    or CryptographicException or ArgumentException) { return false; }
     }
 
-    internal static bool IsAuthorized(string machine, out string reason)
+    internal static bool IsAuthorized(string machine, out string reason, out LicenseClock clock)
     {
+        clock = null;
         reason = "请将机器码发给授权方。收到 ESVision-*.lic 后，保存到本机或 U 盘任意可读目录，保留原文件名。";
         if (!File.Exists(FilePath)) return false;
-        try { ReadVerified(FilePath, machine); return true; }
+        try { ReadVerified(FilePath, machine, out clock); return true; }
         catch (Exception ex) { reason = ex.Message; return false; }
     }
 
     internal static void Import(string path, string machine)
     {
-        var content = ReadVerified(path, machine);
+        var content = ReadVerified(path, machine, out _, import: true);
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var temporary = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

@@ -1,0 +1,24 @@
+<UserControl x:Class="EnshiVision.Licensing.ValidityPicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <StackPanel>
+    <WrapPanel>
+      <ComboBox x:Name="Term" Width="138" Padding="6,4" VerticalContentAlignment="Center">
+        <ComboBoxItem Content="1 天（24 小时）" Tag="1"/>
+        <ComboBoxItem Content="3 天" Tag="3"/>
+        <ComboBoxItem Content="7 天" Tag="7"/>
+        <ComboBoxItem Content="15 天" Tag="15"/>
+        <ComboBoxItem Content="30 天" Tag="30"/>
+        <ComboBoxItem Content="自定义截止时间" Tag="custom"/>
+        <ComboBoxItem Content="永久" Tag="permanent"/>
+      </ComboBox>
+      <StackPanel x:Name="Custom" Orientation="Horizontal" Margin="8,0,0,0">
+        <DatePicker x:Name="Day" Width="142" Language="zh-CN" VerticalAlignment="Center"/>
+        <ComboBox x:Name="Hour" Width="54" Margin="8,0,0,0" VerticalContentAlignment="Center"/>
+        <TextBlock Text=":" VerticalAlignment="Center" Margin="3,0"/>
+        <ComboBox x:Name="Minute" Width="54" VerticalContentAlignment="Center"/>
+      </StackPanel>
+    </WrapPanel>
+    <TextBlock x:Name="Preview" TextWrapping="Wrap" Foreground="#125C64" Margin="0,6,0,0"/>
+  </StackPanel>
+</UserControl>

@@ -13,14 +13,24 @@ public partial class ActivationWindow : Window
         InitializeComponent();
         Code.Text = machine;
         Status.Text = reason;
+        RefreshRequest();
         ContentRendered += Search;
         Closed += (_, _) => _closed.Cancel();
     }
 
+    private void RefreshRequest()
+    {
+        var request = OfflineLicense.RecoveryRequest(Code.Text);
+        Recovery.Text = request ?? "";
+        RecoveryPanel.Visibility = request == null ? Visibility.Collapsed : Visibility.Visible;
+        CopyButton.Content = request == null ? "复制机器码" : "复制恢复请求";
+    }
+
     private void CopyCode(object sender, RoutedEventArgs e)
     {
-        try { Clipboard.SetText(Code.Text); Progress.Text = "机器码已复制，正在等待匹配的授权文件。"; }
-        catch { Code.SelectAll(); Code.Focus(); Progress.Text = "请按 Ctrl+C 复制机器码。"; }
+        var field = Recovery.Text.Length > 0 ? Recovery : Code;
+        try { Clipboard.SetText(field.Text); Progress.Text = "已复制，正在等待匹配的授权文件。"; }
+        catch { field.SelectAll(); field.Focus(); Progress.Text = "请按 Ctrl+C 复制。"; }
     }
 
     private async void Search(object sender, EventArgs e)
@@ -44,6 +54,7 @@ public partial class ActivationWindow : Window
                         DialogResult = true;
                         return;
                     }
+                    RefreshRequest();
                     Progress.Text = "尚未找到签名、机器码和有效期均匹配的授权。稍后将自动重试。";
                 }
                 catch (Exception error) when (error is not OperationCanceledException)

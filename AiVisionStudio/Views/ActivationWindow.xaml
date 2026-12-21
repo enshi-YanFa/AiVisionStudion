@@ -7,7 +7,12 @@
         <TextBlock Text="此电脑的机器码" FontSize="20" Margin="0,0,0,12"/>
         <TextBox x:Name="Code" IsReadOnly="True" Padding="8" FontSize="16"/>
         <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,16"/>
+        <StackPanel x:Name="RecoveryPanel" Visibility="Collapsed" Margin="0,0,0,16">
+            <TextBlock Text="限时授权已锁定。请先校准电脑时间，再复制下面的完整恢复请求发给授权方。"
+                       TextWrapping="Wrap" Foreground="#9A3412" Margin="0,0,0,8"/>
+            <TextBox x:Name="Recovery" IsReadOnly="True" TextWrapping="Wrap" Padding="6" FontFamily="Consolas"/>
+        </StackPanel>
         <TextBlock x:Name="Progress" TextWrapping="Wrap" Margin="0,0,0,16"/>
-        <Button Content="复制机器码" Click="CopyCode" HorizontalAlignment="Right" Padding="12,6"/>
+        <Button x:Name="CopyButton" Content="复制机器码" Click="CopyCode" HorizontalAlignment="Right" Padding="12,6"/>
     </StackPanel>
 </Window>

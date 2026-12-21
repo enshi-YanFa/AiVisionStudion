@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../AiVisionStudio/Licensing/LicenseFormat.cs" Link="LicenseFormat.cs" />
+    <Compile Include="../../AiVisionStudio/Licensing/LicenseClock.cs" Link="LicenseClock.cs" />
+    <Page Include="../../IssuerShared/ValidityPicker.xaml" Link="ValidityPicker.xaml" />
+    <Compile Include="../../IssuerShared/ValidityPicker.xaml.cs" Link="ValidityPicker.xaml.cs" />
+  </ItemGroup>
+</Project>

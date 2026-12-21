@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>ES-Vision-Studio-签发与恢复</AssemblyName>
     <RootNamespace>EnshiVision.Account</RootNamespace>
-    <Version>1.1.1</Version>
+    <Version>1.1.3</Version>
     <Company>恩视智能</Company>
     <ApplicationIcon>..\AiVisionStudio\Assets\Brand\ESVision.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -18,6 +18,8 @@
   <ItemGroup>
     <Compile Include="../AiVisionStudio/Licensing/LicenseFormat.cs" Link="LicenseFormat.cs" />
     <Compile Include="../AiVisionStudio/Licensing/IssuerPublicKey.cs" Link="IssuerPublicKey.cs" />
+    <Page Include="../IssuerShared/ValidityPicker.xaml" Link="ValidityPicker.xaml" />
+    <Compile Include="../IssuerShared/ValidityPicker.xaml.cs" Link="ValidityPicker.xaml.cs" />
   </ItemGroup>
 </Project>
 

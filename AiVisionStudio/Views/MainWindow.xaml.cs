@@ -462,8 +462,18 @@ public partial class MainWindow : Window
         return result == MessageBoxResult.No || result == MessageBoxResult.Yes && _vm.TrySave();
     }
 
+#if STUDIO_OFFLINE_LICENSE
+    internal void StopForExpiration()
+    {
+        if (_vm.StopCommand.CanExecute(null)) _vm.StopCommand.Execute(null);
+    }
+#endif
+
     private void OnWindowClosing(object sender, CancelEventArgs e)
     {
+#if STUDIO_OFFLINE_LICENSE
+        if (App.LicenseExpired) return;
+#endif
         if (!_vm.CanEdit)
         {
             e.Cancel = true;

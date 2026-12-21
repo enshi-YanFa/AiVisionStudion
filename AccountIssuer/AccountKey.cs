@@ -99,11 +99,10 @@ internal sealed partial class AccountKey
         finally {CryptographicOperations.ZeroMemory(aesKey);}
     }
 
-    internal string Sign(string machine,DateOnly? until)
+    internal string Sign(string machine,DateTimeOffset? until,DateTimeOffset? issuedAt = null)
     {
-        if (until < DateOnly.FromDateTime(DateTime.Today)) throw new FormatException("到期日期已过。");
         using var key=ReadSigner(Load(Stored));
-        var payload=LicenseFormat.Payload(machine,until);
+        var payload=LicenseFormat.Payload(machine,until,issuedAt);
         var result=payload+"|"+Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(payload),HashAlgorithmName.SHA256));
         LicenseFormat.Verify(result,machine);
         return result;
@@ -112,6 +111,6 @@ internal sealed partial class AccountKey
     {
         string machine=Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
         Sign(machine,null);
-        Sign(machine,DateOnly.FromDateTime(DateTime.Today));
+        Sign(machine,DateTimeOffset.UtcNow.AddDays(1));
     }
 }

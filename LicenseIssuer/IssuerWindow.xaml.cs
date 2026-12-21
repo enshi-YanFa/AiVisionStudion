@@ -14,7 +14,6 @@ public partial class IssuerWindow : Window
     public IssuerWindow()
     {
         InitializeComponent();
-        Until.SelectedDate = DateTime.Today.AddYears(1);
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "EnshiVision", "LicenseIssuer", "password.dpapi");
         try
@@ -44,31 +43,34 @@ public partial class IssuerWindow : Window
         }.ShowDialog();
     }
 
-    internal static string Sign(string machine, DateOnly? until, string password, string keyFile)
+    internal static string Sign(string machine, DateTimeOffset? until, string password, string keyFile, DateTimeOffset? issuedAt = null)
     {
-        if (until < DateOnly.FromDateTime(DateTime.Today)) throw new FormatException("到期日期已过。");
         using var signer = ECDsa.Create();
         signer.ImportEncryptedPkcs8PrivateKey(password, File.ReadAllBytes(keyFile), out _);
         if (Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo()) != IssuerPublicKey.Value)
             throw new CryptographicException("此私钥与当前软件版本不配套。");
-        var payload = LicenseFormat.Payload(machine, until);
+        var payload = LicenseFormat.Payload(machine, until, issuedAt);
         var signature = signer.SignData(Encoding.UTF8.GetBytes(payload), HashAlgorithmName.SHA256);
-        return payload + "|" + Convert.ToBase64String(signature);
+        var license = payload + "|" + Convert.ToBase64String(signature);
+        LicenseFormat.Verify(license, machine);
+        return license;
     }
 
     private void Issue(object sender, RoutedEventArgs e)
     {
         try
         {
-            string machine = LicenseFormat.Normalize(Code.Text);
-            DateOnly? until = Forever.IsChecked == true ? null :
-                DateOnly.FromDateTime(Until.SelectedDate ?? throw new FormatException("请选择到期日期。"));
-            var license = Sign(machine, until, savedPassword ?? Password.Password,
-                Path.Combine(AppContext.BaseDirectory, "签发私钥.p8"));
+            string machine = LicenseFormat.Request(Code.Text);
+            var preview = Validity.Deadline(DateTimeOffset.UtcNow);
+            if (machine.Contains('#') && !Validity.ConfirmRecovery(this, machine, preview)) return;
             var save = new SaveFileDialog { Filter = "授权文件 (*.lic)|*.lic", FileName = $"ESVision-{machine[..8]}.lic" };
             if (save.ShowDialog(this) != true) return;
+            var issuedAt = DateTimeOffset.UtcNow;
+            var until = Validity.Deadline(issuedAt);
+            var license = Sign(machine, until, savedPassword ?? Password.Password,
+                Path.Combine(AppContext.BaseDirectory, "签发私钥.p8"), issuedAt);
             File.WriteAllText(save.FileName, license);
-            Status.Text = "已签发。请只把这个 .lic 文件发给客户。";
+            Status.Text = (machine.Contains('#') ? "已签发恢复授权 · " : "已签发并校验 · ") + LicenseFormat.Describe(until) + "\n只将此 .lic 文件交给客户。" + save.FileName;
         }
         catch (Exception ex) { Status.Text = "签发失败 · " + ex.Message; }
     }
