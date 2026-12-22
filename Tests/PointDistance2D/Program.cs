@@ -11,6 +11,8 @@ internal static class PointDistanceChecks
     {
         DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
         Run();
+        PairDistanceChecks.Run();
+        BoxFindChecks.Run();
     }
 
     private static void Check(bool ok, string message)

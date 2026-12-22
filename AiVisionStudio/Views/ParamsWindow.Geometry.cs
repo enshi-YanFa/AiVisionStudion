@@ -34,14 +34,17 @@ public partial class ParamsWindow
         double V(string key)=>group?.TryGetValue(key,out var v)==true?Convert.ToDouble(v,CultureInfo.InvariantCulture):0;
         return new(new Point3D(V("X"),V("Y"),V("Z")),new Vector3D(V("X Angle"),V("Y Angle"),V("Z Angle")));
     }
-    private ImageRoiTransform RoiImageTransform()=>ImageRoiTransform.From(ParamBag.FromYaml(_vm.SelectedOperation.ParametersRaw as YamlNode,null,_vm.HmiContext));
+    private ImageRoiTransform RoiImageTransform()=>ImageRoiTransform.From(_roiPath?.FirstOrDefault()==Algorithm.Impl.BoxSearch.Region
+        ? new ParamBag() : ParamBag.FromYaml(_vm.SelectedOperation.ParametersRaw as YamlNode,null,_vm.HmiContext));
     private void CommitImageRoi(ImageGeometrySelection selection)=>CommitRoi(selection.Kind,GeometryParameterDrawing.Patch(RoiImageTransform().ToLocal(selection)));
     private void CancelRoiEditing()
     {
+        ClearPairPreview();
         Preview.CancelGeometryDraw();Preview.CancelCloudGeometryDraw();_roiOperation=null;_roiPath=null;
     }
     private bool FinishRoiBeforeTest()
     {
+        if (_pairSession!=null) { SetPairNote("请先完成选取，或按 Esc 取消"); return false; }
         if(Preview.IsCreatingGeometry||Preview.IsCreatingCloudGeometry)
         {TestStatus.Text="请先完成 ROI 绘制，或按 Esc 取消后再保存/测试";return false;}
         CancelRoiEditing();return true;
@@ -59,6 +62,7 @@ public partial class ParamsWindow
                 target.CommitObject(target,patch);
             }
             TestStatus.Text="ROI 已更新 · 拖动调整 · 点击测试应用";
+            if (_roiPath?.FirstOrDefault()==Algorithm.Impl.BoxSearch.Region) OnBoxParametersChanged();
         }
         catch(Exception ex){TestStatus.Text=ex.Message;throw;}
         finally{_committingRoi=false;}
@@ -90,7 +94,7 @@ public partial class ParamsWindow
             var node=GeometryParameterDrawing.Target(_vm.FindParameterNode(requested.OperationId,requested.Path));
             var kind=GeometryParameterDrawing.Kind(node)??throw new InvalidOperationException("此参数暂不能手绘或已绑定");
             var cloud=GeometryParameterDrawing.IsCloudKind(kind)||_vm.Is3DTool&&kind=="polygon2d";
-            if (MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation.Driver))
+            if (MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation.Driver) || node.Path.FirstOrDefault()==Algorithm.Impl.BoxSearch.Region)
             {
                 _previewIndex = InputIndex(); _previewIsCloud = false; RefreshPreview();
             }

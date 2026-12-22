@@ -136,6 +136,8 @@ public static partial class DriverCatalog
                     Default = JsonSerializer.SerializeToElement(false)
                 });
             }
+            ConfigurePairTools(definition);
+            ConfigureBoxFind(definition);
             ConfigureImageLayers(definition);
             _map[definition.Driver] = definition;
         }

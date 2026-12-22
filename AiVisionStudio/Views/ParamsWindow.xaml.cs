@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using AiVisionStudio.Models;
+using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Services;
 
 namespace AiVisionStudio.Views;
@@ -33,6 +34,8 @@ public partial class ParamsWindow : Window
     public ParamsWindow(MainViewModel vm, Action<string> openController)
     {
         InitializeComponent();
+        if (IsPairTool(vm.SelectedOperation?.Driver)) { Width=1140; Height=740; }
+        if (BoxSearch.Supports(vm.SelectedOperation?.Driver)) { Width=1180; Height=780; }
         WindowScreenBehavior.Attach(this);
         _vm = vm;
         _openController = openController;
@@ -64,6 +67,8 @@ public partial class ParamsWindow : Window
         _vm.PropertyChanged += OnViewModelChanged;
         _vm.ParameterGroups.CollectionChanged += OnParameterGroupsChanged;
         Preview.SaveRequested += (_, raw) => SavePreview(raw);
+        InitializePairPicking();
+        InitializeBoxPreview();
         ConfigureLayout();
         SizeChanged+=(_,_)=>AdaptLayout();
         Loaded += (_, _) =>
@@ -80,6 +85,8 @@ public partial class ParamsWindow : Window
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.ParameterGroups.CollectionChanged -= OnParameterGroupsChanged;
             if (_deviceInput != null) _deviceInput.PropertyChanged -= OnDeviceInputChanged;
+            DisposePairPicking();
+            DisposeBoxPreview();
             Preview.Clear();
         };
         PreviewKeyDown += OnKeyDown;
@@ -108,6 +115,8 @@ public partial class ParamsWindow : Window
     private void ConfigureLayout()
     {
         BindControllerShortcut();
+        ConfigurePairBar();
+        ConfigureBoxBar();
         var kind = _vm.ToolWindowKind;
         bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
         var script = kind == "script";
@@ -289,13 +298,20 @@ public partial class ParamsWindow : Window
             TestStatus.ToolTip = _vm.Status;
             return;
         }
+        if (BoxActive)
+        {
+            _boxTested = true;
+            _testedBoxFrame = null;
+            StopBoxPreview("正在测试…");
+        }
         TestButton.Content = "停止";
         TestStatus.Text = "测试中";
         try
         {
             await _vm.TestSelectedAsync();
-            if (!_closed && MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation?.Driver))
+            if (!_closed && (MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation?.Driver) || IsPairTool(_vm.SelectedOperation?.Driver) || BoxActive))
             {
+                RememberTestedFrame();
                 // Testing ends ROI/input inspection. Display this run's result, or its input when inference failed.
                 _previewIndex = null;
                 _previewIsCloud = null;
@@ -319,6 +335,7 @@ public partial class ParamsWindow : Window
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (HandlePairKey(e.Key)) { e.Handled = true; return; }
         if (e.Key == Key.Escape && ScriptHost.Content is ScriptToolEditor editor && editor.DismissCompletion())
         {
             e.Handled = true;
@@ -389,7 +406,7 @@ public partial class ParamsWindow : Window
     private void OnImageChanged(object sender, EventArgs e)
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
-        if (PreviewPane.Visibility != Visibility.Visible) return;
+        if (_writingPair || PreviewPane.Visibility != Visibility.Visible) return;
         if (e is ImageUpdateEventArgs update && update.Slot != PreviewIndex()) return;
         RefreshPreview();
     }
@@ -399,11 +416,13 @@ public partial class ParamsWindow : Window
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
         _previewRefresh?.Abort(); _previewRefresh = null;
         if (_closed || _vm == null || Preview == null || _vm.ToolWindowKind is not ("image" or "list_image")) return;
+        ClearPairPreview();
         var index = PreviewIndex();
         Preview.ViewIndex = index;
         _renderedPreviewIndex=index;
         var input = _vm.SelectedPreviewInput();
         _renderedInputIndex = input.Slot;
+        if (BoxActive) ObserveBoxFrame(input.Slot < 0 ? input.Image : _vm.Images.Get(input.Slot));
         var cloud = _vm.Clouds.Get(index);
         var mat = index < 0 ? input.Image : _vm.Images.Get(index);
         var selected = _vm.SelectedOperation;
@@ -455,9 +474,13 @@ public partial class ParamsWindow : Window
         else if (hasImage) Preview.ShowMat(mat);
         else Preview.Clear();
         Preview.SetSourceLabel(index < 0 ? title : showResult ? "" : _vm.GetImageSourceLabel(index));
-        if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null);
+        bool liveBox = BoxActive && !_boxTested && BoxLive.IsChecked==true && _vm.CanEdit && index==input.Slot;
+        if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x =>
+            (x.ViewIndex < 0 || x.ViewIndex == index) &&
+            !(liveBox && Equals(x.Values.GetValueOrDefault("_owned_operation"),selected?.Uuid))) : null);
         EmptyPreview.Visibility = hasImage || hasCloud || hasProfile ? Visibility.Collapsed : Visibility.Visible;
         PreviewTextOverlay.Visibility = showOverlays && !cloudMode && hasImage ? Visibility.Visible : Visibility.Collapsed;
+        RefreshBoxFrame();
     }
 
     private void QueuePreviewRefresh()
@@ -556,6 +579,7 @@ public partial class ParamsWindow : Window
     public void OpenParameterBinding(ParameterNode node)
     {
         if (!_vm.CanEdit) return;
+        ClearPairPreview();
         CreateParameterBindingDialog(node).ShowDialog();
     }
 

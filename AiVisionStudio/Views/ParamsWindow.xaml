@@ -143,8 +143,9 @@
                     <Grid.RowDefinitions><RowDefinition x:Name="PreviewHeight" Height="70*" MinHeight="100" /><RowDefinition Height="Auto" /><RowDefinition x:Name="OutputHeight" Height="30*" MinHeight="70" /></Grid.RowDefinitions>
                     <Border x:Name="PreviewPane" Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6">
                         <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="31" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                            <DockPanel LastChildFill="True" Margin="2,0">
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                            <StackPanel>
+                            <DockPanel Height="31" LastChildFill="True" Margin="2,0">
                                 <Button DockPanel.Dock="Right" Click="OnDisplayMenu" Style="{StaticResource ToolIconButton}" Width="62" ToolTip="显示设置">
                                     <StackPanel Orientation="Horizontal">
                                         <Image Width="15" Height="15" Margin="0,0,4,0" Source="{local:StudioGlyph Key=parameters}"/>
@@ -177,6 +178,37 @@
                                     <TextBlock x:Name="PreviewSlot" Text="" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" FontSize="11" />
                                 </StackPanel>
                             </DockPanel>
+                            <StackPanel x:Name="BoxBar" Visibility="Collapsed" Background="{StaticResource PanelHead}" IsEnabled="{Binding CanEdit}">
+                                <WrapPanel Margin="6,3,5,0" VerticalAlignment="Center">
+                                    <Button x:Name="BoxDraw" Click="OnBoxDraw" Width="84" Margin="0,0,5,0"
+                                            Style="{StaticResource ToolActionButton}" Foreground="{StaticResource Ok}"
+                                            Content="框选范围" FontWeight="SemiBold" ToolTip="左键拖动绘制新矩形，松开后保存。按 Esc 取消未完成的修改。"/>
+                                    <Button x:Name="BoxEdit" Click="OnBoxEdit" Width="58" Margin="0,0,11,0"
+                                            Style="{StaticResource ToolActionButton}" Content="调整" ToolTip="拖动框移动，拖动角点缩放，拖动旋转手柄改变方向"/>
+                                    <CheckBox x:Name="BoxLive" Content="实时预览" IsChecked="True" VerticalAlignment="Center" Click="OnBoxLive" Margin="0,0,12,0"
+                                              ToolTip="随框和参数更新，点击测试后才写入正式输出"/>
+                                    <CheckBox x:Name="BoxAlternatives" Content="标出候选" VerticalAlignment="Center" Click="OnBoxLive" Margin="0,0,10,0"
+                                              ToolTip="预览及运行时显示其他候选。绿色为选中目标，黄色为其他候选，蓝色箭头为查找方向。"/>
+                                    <ComboBox x:Name="BoxChoice" Width="173" VerticalAlignment="Center" SelectionChanged="OnBoxChoice"
+                                              ToolTip="按目标选择规则自动选取，或指定排序后的候选序号。切换时同时更新参数。"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="BoxNote" Margin="9,4,6,5" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource Text}" Text="框选范围后自动查找"/>
+                            </StackPanel>
+                            <DockPanel x:Name="PairBar" Visibility="Collapsed" Background="{StaticResource PanelHead}" LastChildFill="True" IsEnabled="{Binding CanEdit}">
+                                <StackPanel Orientation="Horizontal" Margin="6,4,0,4">
+                                    <Button x:Name="PairFind" Click="OnPairFind" Width="86" Style="{StaticResource ToolActionButton}"
+                                            Foreground="{StaticResource Ok}" Content="直接查找" FontWeight="SemiBold"
+                                            ToolTip="悬停高亮，左键确认。右键单击撤回上一个目标，Ctrl + 右键拖动平移，Esc 取消。自动跳过已绑定的输入。"/>
+                                    <Button x:Name="PairPickOne" Click="OnPairPickMenu" Content="▾" Margin="1,0,6,0"
+                                            Width="23" Style="{StaticResource ToolActionButton}" ToolTip="只查找或重选一个目标"/>
+                                    <Button x:Name="PairBind" Click="OnPairBindMenu" Content="绑定参数 ▾" Width="89"
+                                            Style="{StaticResource ToolActionButton}" ToolTip="选择目标，绑定上游几何或解除绑定"/>
+                                </StackPanel>
+                                <TextBlock x:Name="PairNote" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Margin="11,0,7,0" FontSize="12" FontWeight="Medium" Foreground="{StaticResource Text}"/>
+                            </DockPanel>
+                            </StackPanel>
                             <local:ImageView x:Name="Preview" Grid.Row="1" />
                             <TextBlock x:Name="RegionPreviewLegend" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Top"
                                        Margin="8" Padding="7,3" FontSize="11" Foreground="White" Background="#DB1B252D"

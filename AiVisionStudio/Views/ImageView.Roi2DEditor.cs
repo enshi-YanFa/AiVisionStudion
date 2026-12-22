@@ -9,6 +9,14 @@ public partial class ImageView
 {
     private string _drawingKind;
     private Point? _drawingStart;
+    // The draft is transient. Only the normal commit path may modify a recipe.
+    internal event Action<ImageGeometrySelection> GeometryDraftChanged;
+    internal bool RequireCtrlForPan { get; set; }
+    // Hold a Mat header and its reference count across an asynchronous preview. The view
+    // owns this raw frame, independent of display filters, zoom and live camera buffers.
+    internal OpenCvSharp.Mat RetainPreviewFrame() =>
+        _rawImage is { IsDisposed:false } && !_rawImage.Empty()
+        ? new OpenCvSharp.Mat(_rawImage,new OpenCvSharp.Rect(0,0,_rawImage.Width,_rawImage.Height)) : null;
     private Action<ImageGeometrySelection> _geometryCommit;
     private readonly List<Point> _polygonVertices = new();
     private ImageGeometrySelection _ringDraft, _editableGeometry, _adjustmentOriginal, _adjustmentPreview, _displayGeometry;
@@ -36,6 +44,7 @@ public partial class ImageView
             "point2d" => "单击选择点 · 右键平移 · Esc 取消",
             "ring2d" => "拖动绘制外圆，松开后单击确定内圆 · Esc 取消",
             "polygon2d" => "逐点单击 · 双击/Enter 闭合 · Backspace 撤点 · Esc 取消",
+            _ when RequireCtrlForPan => "左键拖动框选 · Ctrl + 右键拖动平移 · 滚轮缩放 · Esc 取消",
             _ => "左键拖动绘制 · 右键平移 · 滚轮缩放 · Esc 取消"
         });
     }
@@ -62,6 +71,7 @@ public partial class ImageView
 
     public void CancelGeometryDraw()
     {
+        if (_drawingStart!=null || _adjustmentPreview!=null) GeometryDraftChanged?.Invoke(null);
         _drawingKind = null; _drawingStart = null; _geometryCommit = null;
         _polygonVertices.Clear(); _ringDraft = null; _ringInnerPhase = false;
         _editableGeometry = null; _adjustmentOriginal = null; _adjustmentPreview = null; _displayGeometry = null;
@@ -125,7 +135,9 @@ public partial class ImageView
         if (key == Key.Escape)
         {
             var saved = _editableGeometry;
-            CancelGeometryDraw(); ShowGeometrySelection(saved); UpdatePixelInformation(null); return true;
+            CancelGeometryDraw(); ShowGeometrySelection(saved); UpdatePixelInformation(null);
+            GeometryDraftChanged?.Invoke(null);
+            return true;
         }
         if (key == Key.Enter && IsCreatingGeometry) { FinishGeometryDraw(); return true; }
         if (key == Key.Back && _drawingKind == "polygon2d")
@@ -183,6 +195,7 @@ public partial class ImageView
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or FormatException)
         {
+            GeometryDraftChanged?.Invoke(null);
             SetGeometryError(error.Message);
             if (_editableGeometry != null) DrawGeometry(_editableGeometry, true);
             return false;
@@ -321,6 +334,7 @@ public partial class ImageView
         if (handles)
             foreach (var point in Handles(geometry)) overlays.Add(HandleOverlay(point));
         Geometry2D.SetOverlays(overlays, _bitmap.PixelWidth, _bitmap.PixelHeight);
+        if (_drawingStart!=null || _activeGeometryHandle!=-2) GeometryDraftChanged?.Invoke(geometry);
     }
     private static NativeOverlay3D HandleOverlay(Point point) => new() { Type = "point2d", Values = new() { ["X"] = point.X, ["Y"] = point.Y, ["_color"] = "#FF9C24", ["_marker"] = "cross", ["_size"] = 5, ["_thickness"] = 2 } };
     private void DrawPolygonDraft(Point? hover)
@@ -385,17 +399,19 @@ public partial class ImageView
         {
             _activeGeometryHandle = -2; _adjustmentOriginal = null; _adjustmentPreview = null;
             Cursor = Cursors.Arrow;
+            GeometryDraftChanged?.Invoke(null);
             if (_editableGeometry != null) { DrawGeometry(_editableGeometry, true); SetEditHint(); }
         }
         else if (_drawingStart != null)
         {
             _drawingStart = null; Geometry2D.SetOverlays(null, 0, 0);
+            GeometryDraftChanged?.Invoke(null);
             SetGeometryHint("本次拖动已取消 · 重新拖动绘制 · Esc 退出");
         }
     }
     private void OnRightPanDown(object sender, MouseButtonEventArgs e)
     {
-        if (!HasImage) return;
+        if (!HasImage || RequireCtrlForPan && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
         _panButton = MouseButton.Right; _dragging = true; _dragOrigin = e.GetPosition(Host); _dragMatrix = Mat.Matrix;
         CaptureMouse(); e.Handled = true;
     }

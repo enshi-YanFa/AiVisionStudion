@@ -165,6 +165,7 @@ public static partial class ProjectFile
             ,OriginalRaw = node
         };
         if (string.IsNullOrWhiteSpace(op.Name)) op.Name = op.Driver;
+        NormalizePairKeys(op);
         if (op.Driver == "Capture" && op.ParametersRaw is YamlMappingNode parameters)
             UpgradeCaptureChannels(parameters);
         if (op.Driver == "Parallel Call" && op.ParametersRaw is YamlMappingNode parallel)

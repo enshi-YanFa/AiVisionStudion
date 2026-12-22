@@ -118,6 +118,14 @@ public sealed class NativeOverlay2D : FrameworkElement
                         var position = Point(data, "Position");
                         if (Flag(data, "_screen_font"))
                         {
+                            if (Flag(data, "_distance_label"))
+                            {
+                                var anchor = matrix.Transform(position);
+                                if (anchor.X<0 || anchor.X>ActualWidth || anchor.Y<0 || anchor.Y>ActualHeight) continue;
+                                double x = Math.Clamp(anchor.X - text.Width/2, 4, Math.Max(4,ActualWidth-text.Width-4));
+                                double y = anchor.Y+13+text.Height < ActualHeight-3 ? anchor.Y+13 : anchor.Y-13-text.Height;
+                                position = new Point(position.X+(x-anchor.X)/scale,position.Y+(y-anchor.Y)/scale);
+                            }
                             // Keep the anchor in image coordinates and the label in view units.
                             dc.PushTransform(new ScaleTransform(1 / scale, 1 / scale, position.X, position.Y));
                             var background = .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB > .179

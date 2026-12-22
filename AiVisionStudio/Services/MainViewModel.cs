@@ -1413,11 +1413,32 @@ public partial class MainViewModel : INotifyPropertyChanged
         foreach (var spec in definition?.Params ?? [])
             if (GetChild(values, spec.Name) == null && !(driver == "ES Device Acquire" && spec.Field == "basic"))
                 values.Add(spec.Name, DefaultNode(spec));
+        if (BoxSearch.Supports(driver))
+        {
+            // These apply when dragging a new tool into a program, never while opening a saved one.
+            values.Children[BoxSearch.Mode] = new YamlScalarNode(BoxSearch.BoxMode);
+            values.Children["Selection"] = new YamlScalarNode("Best");
+            values.Children["Search Direction"] = new YamlScalarNode(driver==BoxSearch.Line?"Auto":"Forward");
+            values.Children["Min Contrast"] = new YamlScalarNode("0");
+            values.Children["Polarity"] = new YamlScalarNode("All");
+        }
         // New measurement/reader tools should show their reference geometry and
         // decoded result immediately. Loading a saved recipe never applies these defaults.
         if (definition?.Is2D == true && (definition.ShortGroup == "Measure" || Algorithm.Impl.CodeReaderRegistration.Drivers.Contains(driver)))
             foreach (var spec in definition.Params.Where(p => p.IsRender && p.Type == "bool"))
                 values.Children[new YamlScalarNode(spec.Name)] = new YamlScalarNode("true");
+        if (driver == DistancePair.Lines)
+        {
+            // New tools must never measure the template's two arbitrary horizontal lines.
+            values.Children[DistancePair.Mode] = new YamlScalarNode(DistancePair.Shortest);
+            for (int i = 1; i <= 2; i++)
+                values.Children[DistancePair.Input(false,i)] = new YamlMappingNode {
+                    { "segment2d", new YamlMappingNode {
+                        { "Start", new YamlMappingNode { {"X","0"}, {"Y","0"} } },
+                        { "End", new YamlMappingNode { {"X","0"}, {"Y","0"} } }
+                    } }
+                };
+        }
         var bind = definition?.ParameterBind is { } bindings ? JsonToYaml(bindings) : new YamlMappingNode();
         return new YamlMappingNode { { "value", values }, { "bind", bind } };
     }
@@ -1506,6 +1527,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             _invalidParameters.Remove((SelectedOperation.Uuid, item.Name));
             item.Error = "";
             AfterEdit();
+            InvalidateGeometryOutput();
             Status = $"参数已更新：{item.Name}";
             if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device"
                 || SelectedOperation.Driver == "Parallel Call" && item.Name == "Target Count")

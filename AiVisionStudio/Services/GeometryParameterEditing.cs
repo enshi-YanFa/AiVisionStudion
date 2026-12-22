@@ -1,4 +1,6 @@
 using System.Globalization;
+using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Models;
 using YamlDotNet.RepresentationModel;
 
@@ -6,6 +8,26 @@ namespace AiVisionStudio.Services;
 
 public partial class MainViewModel
 {
+    // Changing geometry or its source invalidates the previous inspection.
+    private void InvalidateGeometryOutput()
+    {
+        var op=SelectedOperation;
+        if (!CanEdit || (!BoxSearch.Supports(op?.Driver) && op?.Driver is not (DistancePair.Circles or DistancePair.Lines))) return;
+        bool hadResult=_engine.Context.OpOutputs.Remove(op.Uuid);
+        bool hadMarks=_engine.Context.NativeOverlays.RemoveAll(mark =>
+            Equals(mark.Values.GetValueOrDefault("_owned_operation"),op.Uuid))>0;
+        op.State=op.Enabled ? OpState.None : OpState.Disabled;
+        op.ErrorMessage=null;
+        if (hadResult || SelectedOutputs.Count!=0)
+        {
+            if (_pinnedOperation==op) PinnedOutputs.Clear();
+            RefreshSelectedOutputs();
+        }
+        if (hadMarks) ImageChanged?.Invoke(this,EventArgs.Empty);
+    }
+
+    internal ParamBag GeometryParameters() => ParamBag.FromYaml(SelectedOperation?.ParametersRaw as YamlNode,null,_engine.Context);
+
     public ParameterNode FindParameterNode(string operationId,IReadOnlyList<string> path)
         =>SelectedOperation?.Uuid==operationId?AllParameterNodes.FirstOrDefault(n=>n.Path.SequenceEqual(path)):null;
 
@@ -63,7 +85,7 @@ public partial class MainViewModel
         if(GetChild(values,node.Path[0])==null)values.Add(node.Path[0],ProjectFile.Clone(ReadItem(Params.First(p=>p.Name==node.Path[0]))));
         var geometry=AtPath(values,node.Path) as YamlMappingNode??new();
         MergeGeometry(geometry,patch);SetAtPath(values,node.Path,geometry);root.Children[new YamlScalarNode("value")]=values;
-        BeforeEdit();SelectedOperation.ParametersRaw=root;AfterEdit();LoadParamsForGeometry();
+        BeforeEdit();SelectedOperation.ParametersRaw=root;AfterEdit();InvalidateGeometryOutput();LoadParamsForGeometry();
         Status="ROI 已更新，可拖动控制点继续调整；点击测试应用";
     }
 

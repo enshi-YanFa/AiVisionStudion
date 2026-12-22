@@ -1761,41 +1761,6 @@
         "cn": "目标",
         "children": [
           {
-            "driver": "2D Blob Find",
-            "cn": "2DBlob分析",
-            "children": []
-          },
-          {
-            "driver": "2D Contour Pat Match",
-            "cn": "2D轮廓匹配",
-            "children": []
-          },
-          {
-            "driver": "2D Contour Pattern",
-            "cn": "2D轮廓模板创建",
-            "children": []
-          },
-          {
-            "driver": "2D Fast Feature Pat Match",
-            "cn": "2D快速匹配",
-            "children": []
-          },
-          {
-            "driver": "2D Fast Feature Pattern",
-            "cn": "2D快速模板创建",
-            "children": []
-          },
-          {
-            "driver": "2D Gray Pat Match",
-            "cn": "2D灰度匹配",
-            "children": []
-          },
-          {
-            "driver": "2D Gray Pattern",
-            "cn": "2D灰度模板创建",
-            "children": []
-          },
-          {
             "driver": "2D HP Feature Pat Match",
             "cn": "2D高精度匹配",
             "children": []
@@ -1827,43 +1792,13 @@
         "cn": "测量",
         "children": [
           {
-            "driver": "2D C2C Measure",
-            "cn": "2D圆圆测量",
-            "children": []
-          },
-          {
             "driver": "2D Hist Tool",
             "cn": "2D直方图工具",
             "children": []
           },
           {
-            "driver": "2D L2C Measure",
-            "cn": "2D线圆测量",
-            "children": []
-          },
-          {
-            "driver": "2D L2L Measure",
-            "cn": "2D线线测量",
-            "children": []
-          },
-          {
             "driver": "2D Luminance Measurement",
             "cn": "2D亮度测量",
-            "children": []
-          },
-          {
-            "driver": "2D P2C Measure",
-            "cn": "2D点圆测量",
-            "children": []
-          },
-          {
-            "driver": "2D P2L Measure",
-            "cn": "2D点线测量",
-            "children": []
-          },
-          {
-            "driver": "2D P2P Measure",
-            "cn": "2D点点测量",
             "children": []
           },
           {
@@ -1904,28 +1839,8 @@
             "children": []
           },
           {
-            "driver": "2D Circle Find",
-            "cn": "2D圆查找",
-            "children": []
-          },
-          {
             "driver": "2D Cross Point Find",
             "cn": "2D边缘交点",
-            "children": []
-          },
-          {
-            "driver": "2D Edge Find",
-            "cn": "2D边缘查找",
-            "children": []
-          },
-          {
-            "driver": "2D Ellipse Find",
-            "cn": "2D椭圆查找",
-            "children": []
-          },
-          {
-            "driver": "2D Line Find",
-            "cn": "2D直线查找",
             "children": []
           },
           {
@@ -1951,35 +1866,9 @@
         ]
       },
       {
-        "label": "Rendering",
-        "cn": "图形生成",
-        "children": [
-          {
-            "driver": "2D Circle Fit",
-            "cn": "2D圆拟合",
-            "children": []
-          },
-          {
-            "driver": "2D Ellipse Fit",
-            "cn": "2D椭圆拟合",
-            "children": []
-          },
-          {
-            "driver": "2D Line Fit",
-            "cn": "2D直线拟合",
-            "children": []
-          }
-        ]
-      },
-      {
         "label": "Color",
         "cn": "颜色",
         "children": [
-          {
-            "driver": "2D Color Convert",
-            "cn": "2D颜色转换",
-            "children": []
-          },
           {
             "driver": "2D Color Measure",
             "cn": "2D颜色测量",
@@ -1988,17 +1877,6 @@
           {
             "driver": "2D Color Recognition",
             "cn": "2D颜色识别",
-            "children": []
-          }
-        ]
-      },
-      {
-        "label": "ROI",
-        "cn": "ROI",
-        "children": [
-          {
-            "driver": "2D Create ROI",
-            "cn": "2D创建ROI",
             "children": []
           }
         ]
@@ -2015,11 +1893,6 @@
           {
             "driver": "2D Image Affine Transform",
             "cn": "2D图像仿射变换",
-            "children": []
-          },
-          {
-            "driver": "2D Image Arithmetic",
-            "cn": "2D图像运算",
             "children": []
           },
           {
@@ -2073,16 +1946,6 @@
             "children": []
           },
           {
-            "driver": "2D Image Resize",
-            "cn": "2D图像缩放",
-            "children": []
-          },
-          {
-            "driver": "2D Image Sharpness",
-            "cn": "2D清晰度评估",
-            "children": []
-          },
-          {
             "driver": "2D Image Stitch",
             "cn": "2D图像拼接",
             "children": []
@@ -2093,24 +1956,8 @@
             "children": []
           },
           {
-            "driver": "2D Polar Warp",
-            "cn": "2D圆环展开",
-            "children": []
-          },
-          {
             "driver": "2D Shade Correct",
             "cn": "2D阴影校正",
-            "children": []
-          }
-        ]
-      },
-      {
-        "label": "Positioning",
-        "cn": "定位",
-        "children": [
-          {
-            "driver": "2D Position Fix",
-            "cn": "2D位置修正",
             "children": []
           }
         ]
@@ -2132,16 +1979,6 @@
           {
             "driver": "Code Reader Cpu",
             "cn": "DL读码-CPU",
-            "children": []
-          },
-          {
-            "driver": "Code1D Reader",
-            "cn": "条码识别",
-            "children": []
-          },
-          {
-            "driver": "Code2D Reader",
-            "cn": "二维码识别",
             "children": []
           },
           {

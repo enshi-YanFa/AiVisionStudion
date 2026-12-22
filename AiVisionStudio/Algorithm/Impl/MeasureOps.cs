@@ -308,9 +308,11 @@ public class C2CMeasureOp : MeasureOp
     public override string Driver => "Basic C2C Measure";
     protected override bool Measure(OpContext ctx, ParamBag p, out string summary)
     {
-        var (c1, r1) = Geo.Circle(p, "Circle 1 Input");
-        var (c2, r2) = Geo.Circle(p, "Circle 2 Input");
-        var d = Geo.Dist(c1, c2);
+        var (first,second) = DistancePair.Resolve(ctx,p,true);
+        var (c1,r1) = (first.A,first.Radius);
+        var (c2,r2) = (second.A,second.Radius);
+        var link = DistancePair.Connector(first,second,null);
+        var d = link.Length;
         Report(ctx, "C2C.Distance", d);
         Report(ctx, "C2C.Gap", d - r1 - r2);
         new PixelGeometry.Segment(c1, c2).Attach(ctx, p, "Distance", "C2C.Distance");
@@ -320,10 +322,18 @@ public class C2CMeasureOp : MeasureOp
             new PixelGeometry.Segment(new(c1.X + dx * r1, c1.Y + dy * r1), new(c2.X - dx * r2, c2.Y - dy * r2))
                 .Attach(ctx, p, "Gap", "C2C.Gap");
         }
-        Report(ctx,"Angle",Geo.AngleDeg(c1,c2));
-        DetectionOverlay2D.Distance(ctx,p,Driver,c1,c2,d);
+        double angle = Geo.AngleDeg(c1,c2);
+        if (p.Str("Output Angle Range") == "-90°-90°")
+            angle = angle > 90 ? angle - 180 : angle < -90 ? angle + 180 : angle;
+        Report(ctx,"Angle",angle);
+        Report(ctx,"RimDistance",Math.Max(0,Math.Max(d-r1-r2,Math.Abs(r1-r2)-d)));
+        DistancePair.Display(ctx,p,Driver,link);
         foreach(var (n,c,r) in new[]{(1,c1,r1),(2,c2,r2)})
         {
+            ctx.Vars.Set("Circle"+n,new CircleObj { CenterX=c.X, CenterY=c.Y, Radius=r });
+            ctx.Vars.Set("Center"+n,new PointObj { X=c.X, Y=c.Y });
+            ctx.Vars.Set("Diameter"+n,2*r);
+            new PixelGeometry.Ellipse(c,new(r,0),new(0,r)).Attach(ctx,p,"Diameter"+n);
             if(p.Bool("Circle"+n))DetectionOverlay2D.Add(ctx,p,Driver,"circle2d",new(){{"Center",DetectionOverlay2D.XY(c.X,c.Y)},{"Radius",r}},"Circle"+n+" Attribute");
             if(p.Bool("Circle Center"+n))DetectionOverlay2D.Point(ctx,p,Driver,c.X,c.Y,"Circle Center"+n+" Attribute");
         }
@@ -346,12 +356,14 @@ public class L2LMeasureOp : MeasureOp
     public override string Driver => "Basic L2L Measure";
     protected override bool Measure(OpContext ctx, ParamBag p, out string summary)
     {
-        var (a1, b1) = Geo.Segment(p, "Line 1 Input");
-        var (a2, b2) = Geo.Segment(p, "Line 2 Input");
+        var (first,second) = DistancePair.Resolve(ctx,p,false);
+        var (a1,b1) = (first.A,first.B);
+        var (a2,b2) = (second.A,second.B);
         var (d1, foot1) = Geo.PointToLine(a2, a1, b1);
         var (d2, foot2) = Geo.PointToLine(b2, a1, b1);
-        var mid = new Point2d((a2.X + b2.X) / 2, (a2.Y + b2.Y) / 2);
-        var (d, foot) = Geo.PointToLine(mid, a1, b1);
+        var mode = p.Str(DistancePair.Mode,DistancePair.Baseline);
+        var link = DistancePair.Connector(first,second,mode);
+        var d = link.Length;
         Report(ctx, "L2L.Distance", d);
         Report(ctx, "L2L.DistanceStart", d1);
         Report(ctx, "L2L.DistanceEnd", d2);
@@ -362,12 +374,19 @@ public class L2LMeasureOp : MeasureOp
             ctx.Vars.Set("两端间距差mm", Math.Abs(d1 - d2) * scale);
         }
         Report(ctx,"AbsDistance",Math.Abs(d));Report(ctx,"Angle",Geo.LineAngle(a1,b1,a2,b2));
-        new PixelGeometry.Segment(mid, foot).Attach(ctx, p, "Distance", "L2L.Distance", "AbsDistance");
+        new PixelGeometry.Segment(link.A,link.B).Attach(ctx, p, "Distance", "L2L.Distance", "AbsDistance");
+        foreach (var (n,line) in new[] { (1,first), (2,second) })
+        {
+            ctx.Vars.Set("Segment"+n,new SegmentObj { X1=line.A.X,Y1=line.A.Y,X2=line.B.X,Y2=line.B.Y });
+            ctx.Vars.Set("Length"+n,line.Length);
+            new PixelGeometry.Segment(line.A,line.B).Attach(ctx,p,"Length"+n);
+        }
+        DistancePair.Display(ctx,p,Driver,link);
         new PixelGeometry.Segment(a2, foot1).Attach(ctx, p, "DistanceStart", "L2L.DistanceStart");
         new PixelGeometry.Segment(b2, foot2).Attach(ctx, p, "DistanceEnd", "L2L.DistanceEnd");
         DetectionOverlay2D.Segment(ctx,p,Driver,"Line1",a1,b1);DetectionOverlay2D.Segment(ctx,p,Driver,"Line2",a2,b2);
         if(Geometry2DMath.Intersection(a1,b1,a2,b2,out var intersection)){Report(ctx,"Intersection Point X",intersection.X);Report(ctx,"Intersection Point Y",intersection.Y);DetectionOverlay2D.Marker(ctx,p,Driver,"Intersection",intersection);}
-        summary = $"距离 {d:0.000}（端点到线 {d1:0.000} / {d2:0.000}）";
+        summary = $"{mode} {d:0.000} px（端点到线 {d1:0.000} / {d2:0.000}）";
         return true;
     }
 }

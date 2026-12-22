@@ -24,7 +24,7 @@ internal static class Params2
     }
 }
 
-/// <summary>查找线（Basic Line Find）：Region=line_caliper 的卡尺找边 + 拟合。</summary>
+/// <summary>查找线（Basic Line Find）：框选或直线卡尺找边并拟合。</summary>
 public class LineFindOp : IOperator
 {
     public string Driver => "Basic Line Find";
@@ -34,6 +34,7 @@ public class LineFindOp : IOperator
         DetectionOverlay2D.Begin(ctx, Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
         if (src == null) { ctx.Log("查找线：输入为空", true); return false; }
+        if (BoxSearch.Enabled(p)) return BoxSearch.Run(ctx,p,src,Driver);
 
         using var gray = Img.ToGray8(src);
         using var blur = new Mat();
@@ -80,19 +81,8 @@ public class LineFindOp : IOperator
                 var t = (i + 0.5) / count;
                 var bx = x1 + (x2 - x1) * t;
                 var by = y1 + (y2 - y1) * t;
-                double best = 0, bestOff = 0;
-                for (double off = -height / 2; off <= height / 2; off += 1)
-                {
-                    var x = (int)Math.Round(bx + nx * off);
-                    var y = (int)Math.Round(by + ny * off);
-                    if (x < 1 || y < 1 || x >= blur.Width - 1 || y >= blur.Height - 1) continue;
-                    var gx = Math.Abs((int)blur.At<byte>(y, x + 1) - blur.At<byte>(y, x - 1));
-                    var gy = Math.Abs((int)blur.At<byte>(y + 1, x) - blur.At<byte>(y - 1, x));
-                    var g = gx + gy;
-                    if (g > best) { best = g; bestOff = off; }
-                }
-                if (best >= minContrast)
-                    pts.Add(new Point2d(bx + nx * bestOff, by + ny * bestOff));
+                if (BoxSearch.Caliper(blur, p, new(bx,by), new(nx,ny), height, minContrast, out var hit))
+                    pts.Add(hit);
             }
         }
         else
@@ -154,7 +144,7 @@ public class LineFindOp : IOperator
     }
 }
 
-/// <summary>查找圆（Basic Circle Find）：Region=circle_caliper 的环形卡尺 + 拟合。</summary>
+/// <summary>查找圆（Basic Circle Find）：框选或环形卡尺找边并拟合。</summary>
 public class CircleFindOp : IOperator
 {
     public string Driver => "Basic Circle Find";
@@ -164,6 +154,7 @@ public class CircleFindOp : IOperator
         DetectionOverlay2D.Begin(ctx, Driver);
         var src = ctx.Images.Get(p.Int("IM In", 0));
         if (src == null) { ctx.Log("查找圆：输入为空", true); return false; }
+        if (BoxSearch.Enabled(p)) return BoxSearch.Run(ctx,p,src,Driver);
 
         using var gray = Img.ToGray8(src);
         using var blur = new Mat();
@@ -196,20 +187,8 @@ public class CircleFindOp : IOperator
                 var ang = 2 * Math.PI * i / count;
                 var ca = Math.Cos(ang);
                 var sa = Math.Sin(ang);
-                double best = 0, bestR = 0;
-                for (double off = -height / 2; off <= height / 2; off += 1)
-                {
-                    var rr = r0 + off;
-                    var x = (int)Math.Round(cx0 + ca * rr);
-                    var y = (int)Math.Round(cy0 + sa * rr);
-                    if (x < 1 || y < 1 || x >= blur.Width - 1 || y >= blur.Height - 1) continue;
-                    var gx = Math.Abs((int)blur.At<byte>(y, x + 1) - blur.At<byte>(y, x - 1));
-                    var gy = Math.Abs((int)blur.At<byte>(y + 1, x) - blur.At<byte>(y - 1, x));
-                    var g = gx + gy;
-                    if (g > best) { best = g; bestR = rr; }
-                }
-                if (best >= minContrast)
-                    pts.Add(new Point2d(cx0 + ca * bestR, cy0 + sa * bestR));
+                if (BoxSearch.Caliper(blur, p, new(cx0+ca*r0,cy0+sa*r0), new(ca,sa), height, minContrast, out var hit, -r0))
+                    pts.Add(hit);
             }
         }
         else

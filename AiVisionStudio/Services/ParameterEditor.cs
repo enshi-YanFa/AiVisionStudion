@@ -183,6 +183,17 @@ public partial class MainViewModel
             ToolTip = name == "IM Out" && DriverCatalog.Get(driver)?.HasOverlayOutput == true
                 ? "跟随输入时在原图上显示标注。另选 IM 会替换该层底图，标注不改变图像像素。"
                 : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
+                : BoxSearch.Supports(driver) ? FindHint(name)
+                : driver is DistancePair.Circles or DistancePair.Lines ? name switch
+                {
+                    "Circle1 Input" or "Circle2 Input" => "点击链条绑定上游的圆，或点击右侧“直接查找”后在圆边单击。也可展开手动设置。",
+                    "Line1 Input" or "Line2 Input" => "点击链条绑定上游的线段，或点击右侧“直接查找”后在直边单击。也可展开手动设置。",
+                    "Find 1" or "Find 2" => "开启后，运行时在所选位置重新找边，未找到则不输出距离。关闭后使用设定坐标。绑定输入优先。",
+                    DistancePair.Mode => "线段最短距离考虑端点，相交时为零。中点到基准线为线 2 中点到线 1 延长线的垂距。",
+                    DistancePair.Range => "以原图像素为单位，沿所选边缘法线向两侧查找。0 自动选择。相邻边较近时可适当缩小。",
+                    DistancePair.Contrast => "边缘两侧所需最小灰度差。减小可查找较弱的边，增大可抑制背景噪声。",
+                    _ => null
+                }
                 : driver == "2D Calib Trans" ? name switch
                 {
                     "Record Height" => "一个高度采一组原图，导出一份单层文件。点击顶部“多高度标定”可直接拍摄或合并已有单层文件。",
@@ -237,7 +248,8 @@ public partial class MainViewModel
                 } : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
-            IsExpanded = driver != "Parallel Call" && path.Length == 1 && name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),
+            IsExpanded = driver != "Parallel Call" && path.Length == 1 && name is not ("Region" or BoxSearch.Region or "Shielding Area" or "Output settings" or "Sort Settings")
+                && !(driver is DistancePair.Circles or DistancePair.Lines && (name.EndsWith(" Input") || name=="Result Judgement")),
             Commit = CommitParameterNode,
             CommitObject = CommitParameterObject
         };
@@ -247,7 +259,7 @@ public partial class MainViewModel
             AddStudioDeviceChoices(node);
         else if (!(ssznEditor && AddSsznChoices(node)))
             foreach (var option in spec?.Items ?? [])
-                node.Options.Add(new OptionItem { Value = option, Label = translateOptions ? DriverCatalog.Translate(option, SelectedOperation.Driver) : option });
+                node.Options.Add(new OptionItem { Value = option, Label = BoxSearch.Supports(driver) ? FindOption(driver,name,option) : translateOptions ? DriverCatalog.Translate(option, SelectedOperation.Driver) : option });
         if (driver == "Production Archive" && parent == null && name is "State Source" or "Time Source" or "File Template")
         {
             if (name == "File Template")
@@ -401,6 +413,11 @@ public partial class MainViewModel
             _nodeDrafts[draftKey] = (value, ex.Message);
             IsDirty = true;
             Status = $"{node.DisplayName}：{ex.Message}";
+            if (BoxSearch.Supports(SelectedOperation.Driver))
+            {
+                InvalidateGeometryOutput();
+                BoxParametersChanged?.Invoke();
+            }
         }
     }
 
@@ -583,6 +600,8 @@ public partial class MainViewModel
                     _engine.Context.Images.Get(inputLayer) is { } image && FieldMeasurement.IsRectified(image))
                     node.IsVisible = false;
             }
+            if (BoxSearch.Supports(SelectedOperation.Driver) && node.Path.Length == 1)
+                node.IsVisible &= ShowFindParameter(node.Name,GetChild(values,BoxSearch.Mode)?.ToString()==BoxSearch.BoxMode);
             if (SelectedOperation.Driver == "Basic Line Find" && node.Path is ["Region"] &&
                 GetChild(values as YamlMappingNode, "Board Side")?.ToString() is "左边" or "右边" or "上边" or "下边")
                 node.IsVisible = false;
@@ -606,6 +625,19 @@ public partial class MainViewModel
             RefreshModelClassHint();
         if (SelectedOperation.Driver == "Production Archive")
             RefreshArchiveFileName();
+        if (BoxSearch.Supports(SelectedOperation.Driver))
+            BoxParametersChanged?.Invoke();
+        if (SelectedOperation.Driver is DistancePair.Circles or DistancePair.Lines)
+        {
+            var bag = TryPairParameters(out _);
+            for (int i=1; i<=2; i++)
+            {
+                var find = FindParameterNode(SelectedOperation.Uuid,[DistancePair.Find(i)]);
+                if (find != null) find.IsVisible &= bag != null && !DistancePair.HasBinding(bag,
+                    DistancePair.Key(bag,SelectedOperation.Driver==DistancePair.Circles,i));
+            }
+            PairParametersChanged?.Invoke();
+        }
         var currentKind = ToolWindowKind;
         if (_lastParameterWindowKind != currentKind)
         {
@@ -758,6 +790,7 @@ public partial class MainViewModel
         var savedName = BindingOutputPathLabel(savedPath);
         var singleField = savedPath?.Children.Count == 1 && !ReadBoolean(savedPath.Children[0] as YamlMappingNode, "_array");
 
+        var pairKind = PairTarget(node);
         bool imageInput = IsDeepLearningInspection(SelectedOperation?.Driver) && node?.Path is ["IM In"];
         bool regionInput = IsDeepLearningInspection(SelectedOperation?.Driver) && node?.Path is ["Region"];
         bool textInput = SelectedOperation?.Driver == "ModbusWriteRegister" && node?.Path is [_, "String Value"];
@@ -765,6 +798,7 @@ public partial class MainViewModel
             && DirectMeasurement.IsDirect(AllParameterNodes.FirstOrDefault(n => n.Name == "Field Action")?.Value);
         bool area = node?.Name == "Pixel Area";
         foreach (var variable in Programs.SelectMany(p => p.Variables).DistinctBy(v => v.Name)
+            .Where(v => pairKind==null || MatchesPair(pairKind,v.Type,null) || global && v.Name == GetChild(entry, "_variable")?.ToString())
             .Where(v => !direct || v.Type is "float" or "int" || global && v.Name == GetChild(entry, "_variable")?.ToString())
             .Where(v => !imageInput && !regionInput && (!textInput || GlobalValue.Types.Contains(v.Type)) || imageInput && v.Type is "im" or "int" or "image" ||
                 regionInput && v.Type.StartsWith("region2d", StringComparison.OrdinalIgnoreCase) ||
@@ -797,6 +831,27 @@ public partial class MainViewModel
             foreach (var name in names)
             {
                 var matches = savedSource && singleField && name == savedName;
+                if (pairKind != null && !matches)
+                {
+                    if (!operation.Enabled) continue;
+                    var current = values?.Get(name);
+                    var port = ports?.FirstOrDefault(p => p.Name==name);
+                    bool dynamic = operation.Driver is "CSharp" or "Lua" && current==null &&
+                        name is not ("Result" or "Time" or "Message" or "Warning");
+                    if (current is System.Collections.IList array && current is not byte[])
+                    {
+                        for (int i=0; i<array.Count && i<1000; i++)
+                        {
+                            if (!MatchesPair(pairKind,null,array[i])) continue;
+                            var path = new YamlSequenceNode(new YamlMappingNode { {"_name",name}, {"_array","true"},
+                                {"_index",i.ToString(CultureInfo.InvariantCulture)} });
+                            if (savedSource && !singleField && BindingOutputPathLabel(path)==savedName) continue;
+                            choices.Add(new() { Label=$"{operation.Name} / {DriverCatalog.OutputLabel(operation.Driver,name)} #{i+1}",
+                                OperationId=operation.Uuid, Variable=name, SavedPath=path });
+                        }
+                    }
+                    if (!dynamic && !MatchesPair(pairKind,port?.Type,current)) continue;
+                }
                 if (direct && !(matches && activeOutput))
                 {
                     if (!operation.Enabled) continue;
@@ -866,7 +921,7 @@ public partial class MainViewModel
                     SavedPath = savedPath
                 });
         }
-        if (direct)
+        if (direct || pairKind != null)
             return choices.OrderBy(c => c.IsNone ? 0 : c.IsCurrent ? 1 : c.IsGlobal ? 3 : 2).ToArray();
         if (textInput)
             return choices.OrderBy(c => c.IsNone ? 0 : c.IsCurrent ? 1 :
@@ -951,6 +1006,7 @@ public partial class MainViewModel
         SelectedOperation.ParametersRaw = root;
         SelectedOperation.RuntimeSummary = "";
         AfterEdit();
+        InvalidateGeometryOutput();
         SynchronizeParameterTree();
     }
 
@@ -1112,9 +1168,20 @@ public partial class MainViewModel
                 yield return VarRow.FromNative(field).ForOutput(op.Driver);
         }
         else if (_engine.Context.OpOutputs.TryGetValue(op.Uuid, out var output))
-            foreach (var pair in output.All)
+        {
+            IEnumerable<KeyValuePair<string,object>> rows=output.All;
+            if (op.Driver is DistancePair.Circles or DistancePair.Lines)
+            {
+                // Alias keys remain in VarPool for saved bindings, scripts and HMI.
+                rows=rows.Where(row=>!IsPairAlias(row.Key,output))
+                    .OrderBy(row=>row.Key switch {
+                        "实际距离mm"=>0,"Distance"=>1,"Angle"=>2,"Gap" or "DistanceStart"=>3,"RimDistance" or "DistanceEnd"=>4,_=>5
+                    });
+            }
+            foreach (var pair in rows)
                 yield return VarRow.FromOwned(pair.Key, pair.Value,
                     signedHeight: op.Driver == "Seal Face Height" && pair.Key == "height_mm").ForOutput(op.Driver);
+        }
     }
 
     private static string FormatOutput(object value)

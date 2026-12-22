@@ -477,10 +477,13 @@ public partial class ImageView : UserControl
             ReleaseMouseCapture();
             return;
         }
-        var p = e.GetPosition(Host);
-        var m = _dragMatrix;
-        m.Translate(p.X - _dragOrigin.X, p.Y - _dragOrigin.Y);
-        Mat.Matrix = m;
+        PanImage(_dragMatrix, e.GetPosition(Host) - _dragOrigin);
+    }
+
+    internal void PanImage(System.Windows.Media.Matrix origin, Vector offset)
+    {
+        origin.Translate(offset.X, offset.Y);
+        Mat.Matrix = origin;
         _userMoved = true;
     }
 
