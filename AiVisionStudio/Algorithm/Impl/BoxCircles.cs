@@ -161,7 +161,8 @@ internal static partial class BoxSearch
         var found = new List<Match>();
         var seeds = CircleSeeds(image, s, token);
         string fineFailure = null, firstFailure = null;
-        bool hasScale = false, hasSign = false;
+        bool hasScale = false;
+        string ContrastHint() => $"请检查最小对比度（当前 {s.MinContrast:0.###}）和明暗变化";
         static string TooFew(int count, int stations, int minimum) =>
             $"有效点 {count}/{stations}，至少需 {minimum} 个。请检查取样半距和最小覆盖率";
 
@@ -172,7 +173,6 @@ internal static partial class BoxSearch
             var (half, offset, change) = sample;
             hasScale = true;
             if (s.Polarity * s.RadialSign * change < 0) continue;
-            hasSign = true;
             var f = PairFeature.Circle(seed.A, seed.Radius + offset);
             int stations = Math.Min(s.Samples, (int)Math.Ceiling(2 * Math.PI * f.Radius));
             int minimum = Math.Max(7, (int)Math.Ceiling(stations * s.MinCoverage));
@@ -186,7 +186,9 @@ internal static partial class BoxSearch
             var coarse = RobustFit(hits, true, initial, Math.Max(1.3, band));
             if (coarse == null)
             {
-                if (hits.Count < initial && hits.Count > 0) firstFailure ??= TooFew(hits.Count, stations, initial);
+                // A high contrast floor can reject every station before a fit exists.
+                if (hits.Count == 0 && s.MinContrast > 0) firstFailure ??= ContrastHint();
+                else if (hits.Count > 0 && hits.Count < initial) firstFailure ??= "粗定位" + TooFew(hits.Count, stations, initial);
                 continue;
             }
             if (coarse.A.DistanceTo(f.A) > band * 1.7 || Math.Abs(coarse.Radius - f.Radius) > band * 2) continue;
@@ -207,7 +209,7 @@ internal static partial class BoxSearch
             double minSupport = Math.Max(.22, Math.Max(.5 * s.MinContrast, 4 * image.Noise / Math.Sqrt(2 * Math.PI * f.Radius * (1 + half / 3))));
             if (aligned * sign < minSupport)
             {
-                if (s.MinContrast > 0) firstFailure ??= $"请检查最小对比度（当前 {s.MinContrast:0.###}）和明暗变化";
+                if (s.MinContrast > 0) firstFailure ??= ContrastHint();
                 continue;
             }
             // Few independent samples on a tiny noisy blob can accidentally fit a circle.
@@ -254,8 +256,8 @@ internal static partial class BoxSearch
                 f.Radius * s.RadialSign, new(s.RadialSign, 0), hits.Max(h => h.Half)));
         }
         rejection = fineFailure ?? firstFailure ??
-            (hasScale && !hasSign ? "请检查查找方向和明暗变化" :
-             seeds.Count > 0 && !hasScale && s.Scale > 0 ? "取样空间不足，请减小取样半距或设为 0 自动选择" :
+            (seeds.Count > 0 && !hasScale && s.Scale > 0 ? "取样空间不足，请减小取样半距或设为 0 自动选择" :
+             hasScale && s.Polarity != 0 ? "请检查查找方向和明暗变化。暗孔向外找选由暗到亮，向内找选由亮到暗" :
              "请框住完整圆周，检查半径范围和明暗变化");
         return found;
     }

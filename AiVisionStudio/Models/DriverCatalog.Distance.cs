@@ -69,7 +69,7 @@ public static partial class DriverCatalog
                 Type="bool", Default=JsonSerializer.SerializeToElement(false) });
             settings.Add(new ParamSpec { Name="Distance Text", DisplayName="距离文字", Field="render",
                 Type="bool", Default=JsonSerializer.SerializeToElement(false) });
-            for(int i=1;i<=2;i++)
+            for(int i=1;i<=2;i++) 
             {
                 Port("Segment"+i,"线段 "+i,"segment2d");
                 Port("Length"+i,$"线 {i} 长度（像素）");
