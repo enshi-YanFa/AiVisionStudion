@@ -152,7 +152,7 @@ public sealed partial class HalconDlInference
         using var modelConfidence = ReadPlane(batch, "segmentation_confidence");
         if (modelLabels.Size() != modelConfidence.Size())
             throw new InvalidDataException("HALCON 分割类别图与置信度图的尺寸不一致。");
-
+             
         // The ROI-sized result repeats model pixels (nearest neighbor), so a frame with no accepted
         // defect pixel at model resolution has none in the ROI either. Restore only the part that has some.
         using var hits = new Mat(modelLabels.Size(), MatType.CV_8UC1, Scalar.Black);

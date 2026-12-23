@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace AiVisionStudio.Algorithm.Impl;
 
-/// <summary>将完整的输入图像送入语义分割模型，并在结果窗口标出原图坐标下的候选区域。</summary>
+/// <summary>对整图或 ROI 执行语义分割或实例分割，并在结果窗口标出原图坐标下的候选区域。</summary>
 public sealed class OnnxSegmentationOp : IInspectionOperator
 {
     public string Driver => "ONNX Segmentation";
