@@ -6,6 +6,14 @@ namespace SealInspection.DeepLearning;
 public sealed partial class OnnxSegmentation
 {
     private readonly string? prototypeName;
+    private static readonly float[] UnitRgb = Enumerable.Range(0, 256).Select(v => (float)(v / 255d)).ToArray();
+    private sealed class InputBuffer(int length)
+    {
+        public readonly float[] Data = GC.AllocateUninitializedArray<float>(length);
+        public (int Width, int Height) ContentSize;
+    }
+
+    private InputBuffer? yoloInput;
 
     private static void ValidateYolo(ModelContract config, NodeMetadata head, NodeMetadata proto)
     {
@@ -57,6 +65,35 @@ public sealed partial class OnnxSegmentation
         return kept;
     }
 
+    private IDisposableReadOnlyCollection<OrtValue> RunYolo(ImageRgb image, int left, int top, int right,
+        int bottom, int rw, int rh, int dx, int dy, CancellationToken token)
+    {
+        int iw = contract.InputWidth, ih = contract.InputHeight;
+        // Concurrent callers must never share a writable input buffer.
+        var buffer = Interlocked.Exchange(ref yoloInput, null) ?? new InputBuffer(3 * iw * ih);
+        try
+        {
+            // Letterbox padding is unchanged until the resized crop changes dimensions.
+            var input = buffer.Data;
+            if (buffer.ContentSize != (rw, rh))
+            {
+                if (rw != iw || rh != ih) Array.Fill(input, 114f / 255);
+                buffer.ContentSize = (rw, rh);
+            }
+            Resize(image, left, top, right, bottom, rw, rh, dx, dy, token, input);
+            using var tensor = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, ih, iw });
+            using var run = new RunOptions();
+            using var registration = token.Register(() => run.Terminate = true);
+            token.ThrowIfCancellationRequested();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var outputs = session.Run(run, new Dictionary<string, OrtValue> { [inputName] = tensor },
+                new[] { outputName, prototypeName! });
+            LastInferenceMs = timer.Elapsed.TotalMilliseconds;
+            return outputs;
+        }
+        finally { Interlocked.CompareExchange(ref yoloInput, buffer, null); }
+    }
+
     private AppearanceResult DetectInstances(ImageRgb image, int left, int top, int right, int bottom,
         byte[]? mask, Annulus? roi, CancellationToken token)
     {
@@ -64,22 +101,14 @@ public sealed partial class OnnxSegmentation
         double scale = Math.Min((double)iw / width, (double)ih / height);
         int rw = Math.Max(1, (int)Math.Round(width * scale)), rh = Math.Max(1, (int)Math.Round(height * scale));
         int dx = (iw - rw) / 2, dy = (ih - rh) / 2;
-        var input = Resize(image, left, top, right, bottom, rw, rh, dx, dy, token);
-        using var tensor = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, ih, iw });
-        using var run = new RunOptions();
-        using var registration = token.Register(() => run.Terminate = true);
-        token.ThrowIfCancellationRequested();
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        using var outputs = session.Run(run, new Dictionary<string, OrtValue> { [inputName] = tensor },
-            new[] { outputName, prototypeName! });
-        LastInferenceMs = timer.Elapsed.TotalMilliseconds;
+        using var outputs = RunYolo(image, left, top, right, bottom, rw, rh, dx, dy, token);
         var data = outputs[0].GetTensorDataAsSpan<float>();
         var proto = outputs[1].GetTensorDataAsSpan<float>();
         int n = session.OutputMetadata[outputName].Dimensions[2];
         var dims = session.OutputMetadata[prototypeName!].Dimensions;
         int ph = dims[2], pw = dims[3];
         double cutoff = Math.Log(contract.MaskThreshold / (1d - contract.MaskThreshold));
-        var logits = new float[pw * ph];
+        float[]? logits = null;
         var labels = new byte[image.Width * image.Height];
         var ids = new int[labels.Length];
         var candidates = new List<AppearanceCandidate>();
@@ -87,17 +116,30 @@ public sealed partial class OnnxSegmentation
         int X(float v) => left + (int)Math.Clamp(Math.Ceiling((v - dx) * (double)width / rw - .5), 0, width);
         int Y(float v) => top + (int)Math.Clamp(Math.Ceiling((v - dy) * (double)height / rh - .5), 0, height);
 
+        double ProtoX(int x) => Math.Clamp((dx + (x - left + .5) * rw / width) * pw / iw - .5, 0, pw - 1);
+        double ProtoY(int y) => Math.Clamp((dy + (y - top + .5) * rh / height) * ph / ih - .5, 0, ph - 1);
+
         foreach (var box in SelectBoxes(data, n, token))
         {
             int x0 = X(box.L), x1 = X(box.R), y0 = Y(box.T), y1 = Y(box.B);
             if (x0 >= x1 || y0 >= y1) continue;
-            Array.Clear(logits);
+
+            // Include the right and bottom neighbours sampled by bilinear interpolation.
+            int col = (int)ProtoX(x0), endCol = Math.Min(pw, (int)ProtoX(x1 - 1) + 2);
+            int row = (int)ProtoY(y0), endRow = Math.Min(ph, (int)ProtoY(y1 - 1) + 2);
+            int pitch = endCol - col, size = pitch * (endRow - row);
+            if (logits == null || logits.Length < size) logits = new float[size];
+            else Array.Clear(logits, 0, size);
             for (int c = 0; c < dims[1]; c++)
             {
                 token.ThrowIfCancellationRequested();
                 float weight = data[(3 + contract.Labels.Length + c) * n + box.Index];
-                for (int j = 0; j < logits.Length; j++)
-                    logits[j] += weight * proto[c * logits.Length + j];
+                for (int r = row; r < endRow; r++)
+                {
+                    int src = (c * ph + r) * pw + col, dst = (r - row) * pitch;
+                    for (int j = 0; j < pitch; j++)
+                        logits[dst + j] += weight * proto[src + j];
+                }
             }
             pixels.Clear();
             int minX = x1, minY = y1, maxX = x0, maxY = y0;
@@ -105,17 +147,17 @@ public sealed partial class OnnxSegmentation
             for (int y = y0; y < y1; y++)
             {
                 token.ThrowIfCancellationRequested();
-                double py = Math.Clamp((dy + (y - top + .5) * rh / height) * ph / ih - .5, 0, ph - 1);
-                int a = (int)py * pw, b = Math.Min(a + pw, logits.Length - pw);
+                double py = ProtoY(y);
+                int a = ((int)py - row) * pitch, b = Math.Min(a + pitch, size - pitch);
                 double fy = py - (int)py;
                 for (int x = x0; x < x1; x++)
                 {
                     int index = y * image.Width + x;
                     // The framework stores one instance per pixel. Higher scores win overlaps.
                     if (ids[index] != 0 || mask?[index] == 0 || roi?.Contains(x, y) == false) continue;
-                    double px = Math.Clamp((dx + (x - left + .5) * rw / width) * pw / iw - .5, 0, pw - 1);
-                    int u = (int)px, v = Math.Min(u + 1, pw - 1);
-                    double fx = px - u;
+                    double px = ProtoX(x);
+                    int u = (int)px - col, v = Math.Min(u + 1, pitch - 1);
+                    double fx = px - (int)px;
                     double value = (1 - fy) * ((1 - fx) * logits[a + u] + fx * logits[a + v])
                                  + fy * ((1 - fx) * logits[b + u] + fx * logits[b + v]);
                     if (!double.IsFinite(value)) throw new InvalidDataException("YOLO 掩膜数值无效");
@@ -130,14 +172,24 @@ public sealed partial class OnnxSegmentation
             int id = candidates.Count + 1;
             double cx = sx / pixels.Count, cy = sy / pixels.Count;
             ImagePoint Point(int i) => new(i % image.Width, i / image.Width);
-            int anchor = pixels.MinBy(i => Math.Pow(i % image.Width - cx, 2) + Math.Pow(i / image.Width - cy, 2));
-            foreach (int i in pixels) { ids[i] = id; labels[i] = box.Kind; }
-            int step = (pixels.Count + 511) / 512;
+            int anchor = pixels[0], step = (pixels.Count + 511) / 512;
+            double nearest = double.PositiveInfinity;
+            for (int k = 0; k < pixels.Count; k++)
+            {
+                int i = pixels[k];
+                ids[i] = id;
+                labels[i] = box.Kind;
+                double vx = i % image.Width - cx, vy = i / image.Width - cy;
+                double distance = vx * vx + vy * vy;
+                if (distance < nearest) { nearest = distance; anchor = i; }
+            }
+            var samples = new ImagePoint[(pixels.Count + step - 1) / step];
+            for (int k = 0; k < samples.Length; k++) samples[k] = Point(pixels[k * step]);
             candidates.Add(new AppearanceCandidate(id, contract.Labels[box.Kind], box.Score,
                 minX, minY, maxX - minX + 1, maxY - minY + 1, pixels.Count)
             {
                 Center = Point(anchor),
-                RegionSamples = pixels.Where((_, i) => i % step == 0).Select(Point).ToArray()
+                RegionSamples = samples
             });
         }
         return new AppearanceResult

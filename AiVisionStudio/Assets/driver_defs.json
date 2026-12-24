@@ -209249,7 +209249,7 @@
         "field": "basic",
         "items": [
           "Cpu",
-          "Cuda",
+          "GPU",
           "TensorRT"
         ]
       }
@@ -210158,7 +210158,7 @@
         "field": "basic",
         "items": [
           "Cpu",
-          "Cuda"
+          "GPU"
         ]
       },
       {

@@ -8,6 +8,9 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
 {
     public string Driver => "ONNX Segmentation";
 
+    internal static SealInferenceSession SessionFor(OpContext context, string uuid) =>
+        context.GetOrCreateModelResource("onnx-segmentation/" + uuid, () => new SealInferenceSession());
+
     public bool Run(OpContext context, ParamBag parameters)
     {
         try
@@ -41,7 +44,7 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
         string modelPath = context.ResolvePath(parameters.Str("Model File"));
         if (string.IsNullOrEmpty(modelPath)) throw new ArgumentException("请选择 ONNX 分割模型文件");
         var device = SealInferenceSession.ParseDevice(parameters.Str("Inference Device", "Cpu"));
-        var session = context.GetOrCreateModelResource("onnx-segmentation/" + context.OperationUuid, () => new SealInferenceSession());
+        var session = SessionFor(context, context.OperationUuid);
         bool useRegion = parameters.Bool("Use Region");
         var rgb = SealInspectionData.ToRgb(source);
         var result = useRegion
@@ -63,7 +66,7 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
         context.Vars.Set("State", state);
         context.Vars.Set("DefectCount", count);
         context.Vars.Set("Candidates", candidates);
-        context.Vars.Set("Provider", device.ToString().ToUpperInvariant());
+        context.Vars.Set("Provider", session.Provider);
         context.Vars.Set("InferenceMs", session.LastInferenceMs);
         context.Vars.Set("InspectionCompleted", true);
         context.Vars.Set("Result", !detected);

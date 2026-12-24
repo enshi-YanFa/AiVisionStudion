@@ -55513,7 +55513,7 @@
     "Model File": "ONNX 模型文件",
     "Inference Device": "推理设备",
     "Cpu": "CPU",
-    "Cuda": "CUDA",
+    "GPU": "GPU",
     "State": "检测判定",
     "DefectCount": "缺陷数量",
     "Candidates": "缺陷候选",

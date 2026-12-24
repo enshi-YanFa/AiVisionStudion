@@ -17,6 +17,8 @@ public sealed record ModelContract
     public string? PrototypeName { get; init; }
     public float MaskThreshold { get; init; } = .5f;
     public float NmsIou { get; init; } = .45f;
+    // GPU Tensor Core acceleration is opt-in: rounding can change borderline detections.
+    public bool UseTf32 { get; init; }
     public string? Experiment { get; init; }
     public bool ProductionValidated { get; init; } = false;
     public void Validate()
@@ -76,13 +78,17 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
         config.Validate(); contract = config; 
         using var opts = new SessionOptions { 
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL, IntraOpNumThreads = Math.Min(4, Environment.ProcessorCount) };
-        if (device == InferenceDevice.Cuda)
+        if (device == InferenceDevice.Gpu)
         {
+            // UpdateOptions already loads the CUDA provider and its native dependencies.
+            CudaDependencies.Prepare(AppContext.BaseDirectory);
             using var cuda = new OrtCUDAProviderOptions();
-            cuda.UpdateOptions(new Dictionary<string, string>{
-                {"device_id","0"},{"cudnn_conv_algo_search","HEURISTIC"}
-                ,{"cudnn_conv_use_max_workspace","0"}
-                ,{"use_tf32","0"}
+            cuda.UpdateOptions(new Dictionary<string, string>
+            {
+                { "device_id", "0" },
+                { "cudnn_conv_algo_search", "HEURISTIC" },
+                { "cudnn_conv_use_max_workspace", config.UseTf32 ? "1" : "0" },
+                { "use_tf32", config.UseTf32 ? "1" : "0" }
             });
             opts.AppendExecutionProvider_CUDA(cuda);
         }
@@ -429,24 +435,57 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
     }
 
     private float[] Resize(ImageRgb image, int left, int top, int right, int bottom,
-        int iw, int ih, int padX, int padY, CancellationToken token)
+        int iw, int ih, int padX, int padY, CancellationToken token, float[]? destination = null)
     {
         int cw = right - left, ch = bottom - top;
-        var input = new float[contract.InputWidth * contract.InputHeight * 3];
-        if (padX != 0 || padY != 0 || iw != contract.InputWidth || ih != contract.InputHeight)
-            Array.Fill(input, 114f / 255);
-        
+        var input = destination ?? new float[contract.InputWidth * contract.InputHeight * 3];
+        if (prototypeName != null && cw == iw && ch == ih)
+        {
+            // Letterbox at scale 1: split RGB directly into the padded CHW planes.
+            int stride = contract.InputWidth, plane = stride * contract.InputHeight;
+            var pixels = image.Pixels;
+            for (int y = 0; y < ih; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                int src = ((top + y) * image.Width + left) * 3;
+                int dst = (padY + y) * stride + padX;
+                for (int x = 0; x < iw; x++, src += 3, dst++)
+                {
+                    input[dst] = UnitRgb[pixels[src]];
+                    input[dst + plane] = UnitRgb[pixels[src + 1]];
+                    input[dst + 2 * plane] = UnitRgb[pixels[src + 2]];
+                }
+            }
+            return input;
+        }
+
+        // Reuse the same horizontal interpolation coordinates for every row.
+        Span<(int First, int Next, double Fraction)> columns = stackalloc (int, int, double)[iw];
+        for (int x = 0; x < iw; x++)
+        {
+            double sx = left + (x + .5) * cw / iw - .5;
+            int x0 = Math.Clamp((int)Math.Floor(sx), left, right - 1);
+            columns[x] = (x0 * 3, Math.Min(x0 + 1, right - 1) * 3, Math.Clamp(sx - x0, 0, 1));
+        }
+        var rgb = image.Pixels;
+        int channelSize = contract.InputWidth * contract.InputHeight;
         for (int y = 0; y < ih; y++)
         {
-            token.ThrowIfCancellationRequested(); for (int x = 0; x < iw; x++)
+            token.ThrowIfCancellationRequested();
+            double sy = top + (y + .5) * ch / ih - .5;
+            int y0 = Math.Clamp((int)Math.Floor(sy), top, bottom - 1);
+            int first = y0 * image.Width * 3, next = Math.Min(y0 + 1, bottom - 1) * image.Width * 3;
+            double fy = Math.Clamp(sy - y0, 0, 1);
+            int dst = (y + padY) * contract.InputWidth + padX;
+            for (int x = 0; x < iw; x++)
             {
-                // Pixel-centre bilinear resize, matching Python align_corners=False.
-                double sx = left + (x + .5) * cw / iw - .5, sy = top + (y + .5) * ch / ih - .5;
-                int x0 = Math.Clamp((int)Math.Floor(sx), left, right - 1),
-                        y0 = Math.Clamp((int)Math.Floor(sy), top, bottom - 1),
-                        x1 = Math.Min(x0 + 1, right - 1), y1 = Math.Min(y0 + 1, bottom - 1);
-                double fx = Math.Clamp(sx - x0, 0, 1), fy = Math.Clamp(sy - y0, 0, 1);
-                for (int c = 0; c < 3; c++) { double v = image.Pixels[(y0 * image.Width + x0) * 3 + c] * (1 - fx) * (1 - fy) + image.Pixels[(y0 * image.Width + x1) * 3 + c] * fx * (1 - fy) + image.Pixels[(y1 * image.Width + x0) * 3 + c] * (1 - fx) * fy + image.Pixels[(y1 * image.Width + x1) * 3 + c] * fx * fy; input[(c * contract.InputHeight + y + padY) * contract.InputWidth + x + padX] = ((float)(v / 255) - contract.Mean[c]) / contract.Std[c]; }
+                var (a, b, fx) = columns[x];
+                for (int c = 0; c < 3; c++)
+                {
+                    double v = rgb[first + a + c] * (1 - fx) * (1 - fy) + rgb[first + b + c] * fx * (1 - fy)
+                             + rgb[next + a + c] * (1 - fx) * fy + rgb[next + b + c] * fx * fy;
+                    input[c * channelSize + dst + x] = ((float)(v / 255) - contract.Mean[c]) / contract.Std[c];
+                }
             }
         }
         return input;
@@ -496,4 +535,4 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
     public string EndProfiling() => session.EndProfiling();
 }
 
-public enum InferenceDevice { Cpu, Cuda, RensorRT }
+public enum InferenceDevice { Cpu, Gpu, RensorRT, Cuda = Gpu }

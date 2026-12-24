@@ -10,6 +10,7 @@
   "PrototypeName": "output1",
   "OutputIsLogits": false,
   "Labels": ["背景", "B"],
+  "UseTf32": true,
   "Confidence": 0.25,
   "NmsIou": 0.45,
   "MaskThreshold": 0.5,
