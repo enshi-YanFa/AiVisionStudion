@@ -26,15 +26,17 @@ public static class CudaDependencies
 
             var directories = SearchDirectories(Path.GetFullPath(root))
                 .Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            string? Find(string file) => directories.FirstOrDefault(dir => File.Exists(Path.Combine(dir, file)));
-            string Required(string file) => Find(file) ?? throw new FileNotFoundException(
-                $"缺少 {file}，请检查程序目录下的 cuda_dlls、ENS_CUDA_DLL_DIR 或 CUDA 12 / cuDNN 9 安装。", file);
+            // A partial install earlier on PATH must not hide a complete group prepared by the build.
+            string? Find(params string[] files) => directories.FirstOrDefault(dir =>
+                files.All(file => File.Exists(Path.Combine(dir, file))));
+            string Required(params string[] files) => Find(files) ?? throw new FileNotFoundException(
+                $"缺少 {string.Join("、", files)} 或组件不完整，请检查 cuda_dlls、ENS_CUDA_DLL_DIR 或 CUDA 12 / cuDNN 9 安装。", files[0]);
 
             // HALCON supplies cuBLAS and cuDNN, but cuFFT and the CUDA runtime can be separate.
             string runtime = Required("cudart64_12.dll");
             string fft = Required("cufft64_11.dll");
-            string blas = Required("cublas64_12.dll");
-            string dnn = Required(Cudnn[0]);
+            string blas = Required("cublas64_12.dll", "cublasLt64_12.dll");
+            string dnn = Required(Cudnn);
             var added = new List<nint>();
             void Load(string directory, string name)
             {
@@ -50,7 +52,17 @@ public static class CudaDependencies
                 Load(blas, "cublasLt64_12.dll");
                 Load(blas, "cublas64_12.dll");
                 const string nvrtc = "nvrtc64_120_0.dll";
-                if (Find(nvrtc) is { } compiler) Load(compiler, nvrtc);
+                // Prefer the compiler that has its own matching builtins, including other CUDA 12.x installations.
+                var compiler = directories.FirstOrDefault(dir =>
+                {
+                    var path = Path.Combine(dir, nvrtc);
+                    if (!File.Exists(path)) return false;
+                    var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+                    var version = System.Text.RegularExpressions.Regex.Match(info.FileDescription ?? "", @"\b12\.(\d+)\.");
+                    var minor = version.Success ? version.Groups[1].Value : "8";
+                    return File.Exists(Path.Combine(dir, $"nvrtc-builtins64_12{minor}.dll"));
+                }) ?? Find(nvrtc);
+                if (compiler != null) Load(compiler, nvrtc);
                 foreach (string name in Cudnn) Load(dnn, name);
                 // Hold the native references for the process lifetime. No PATH or SetDllDirectory changes.
                 return loadedDirectory = dnn;

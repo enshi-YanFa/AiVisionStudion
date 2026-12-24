@@ -1,9 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>
   <ItemGroup><PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Windows" Version="1.21.0" /><PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.21.0" /></ItemGroup>
-  <!-- Optional local runtime prepared by Tools/Install-OnnxCuda.ps1. -->
-  <ItemGroup>
-    <Content Include="../artifacts/onnx-cuda/*" Link="cuda_dlls/%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
+  <PropertyGroup>
+    <OnnxCudaDirectory Condition="'$(OnnxCudaDirectory)' == ''">$(MSBuildProjectDirectory)\..\artifacts\onnx-cuda</OnnxCudaDirectory>
+    <OnnxCudaCacheDirectory Condition="'$(OnnxCudaCacheDirectory)' == ''">$(LocalAppData)\AiVisionStudio\OnnxCuda</OnnxCudaCacheDirectory>
+  </PropertyGroup>
+
+  <!-- Both build and publish collect transitive content via AssignTargetPaths.
+       Expand the globs *after* preparation so the very first build sees new files. -->
+  <Target Name="PrepareOnnxCuda" BeforeTargets="AssignTargetPaths"
+          Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'
+                     and ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == 'win-x64')
+                     and '$(PlatformTarget)' != 'x86' and '$(PlatformTarget)' != 'arm64'">
+    <Exec Condition="'$(OnnxCudaAutoDownload)' != 'false'"
+          Command="powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\Tools\Install-OnnxCuda.ps1&quot; -TargetDirectory &quot;$(OnnxCudaDirectory)&quot; -CacheDirectory &quot;$(OnnxCudaCacheDirectory)&quot;" />
+    <ItemGroup>
+      <_OnnxCudaFile Include="$(OnnxCudaDirectory)\*.dll;$(OnnxCudaDirectory)\*-LICENSE.txt" />
+      <Content Include="@(_OnnxCudaFile)" TargetPath="cuda_dlls/%(_OnnxCudaFile.Filename)%(_OnnxCudaFile.Extension)"
+               ExcludeFromSingleFile="true"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>
