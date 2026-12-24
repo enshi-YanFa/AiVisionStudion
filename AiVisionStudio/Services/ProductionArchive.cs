@@ -9,9 +9,10 @@ public sealed record ProductionArchiveOptions(string RootDirectory, int Retentio
     int NightStartHour = 20, string RetentionMode = "Time", long MaxBytes = 10L * 1024 * 1024 * 1024)
 {
     internal ArchiveSchedule Schedule { get; init; }
+    public bool DirectDirectory { get; init; }
 }
 
-/// <summary>按日历日期、班次、存图模式和判定归档；每次过站在最终目录原子发布一张 JPG。</summary>
+/// <summary>默认分层归档，也可由单个控件选择直接存到归档目录。每次原子发布一张 JPG。</summary>
 public static partial class ProductionArchive
 {
     // Older archive groups and items use these markers. New groups consist only of directories and images.
@@ -19,8 +20,15 @@ public static partial class ProductionArchive
     private const string Manifest = ".esvision-item-v1";
     private const string PendingPrefix = ".esvision-pending-";
     private const string Signature = "ES-Vision-Studio/ProductionArchive/1";
+    private const string DirectTag = "Direct";
     private const string DateFormat = "yyyy-MM-dd";
     private static readonly ConcurrentDictionary<string, Maintenance> Roots = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Maintenance> DirectRoots = new(StringComparer.OrdinalIgnoreCase);
+
+    // Keep the two layouts' retention policies and capacity indexes independent,
+    // even if one direct control shares a root with a conventional archive.
+    private static ConcurrentDictionary<string, Maintenance> LayoutRoots(bool direct)
+        => direct ? DirectRoots : Roots;
 
     public static string Save(ProductionArchiveOptions options, DateTimeOffset capturedAt,
         string barcode, string mode, bool isOk, string role, Action<string> writeFile,
@@ -46,16 +54,20 @@ public static partial class ProductionArchive
         string day = capturedAt.ToString(DateFormat, CultureInfo.InvariantCulture);
         string shift = (options.Schedule ?? ArchiveSchedule.Parse(ArchiveSchedule.Legacy(options.DayStartHour, options.NightStartHour))).At(capturedAt);
         string stem = SafeSegment(fileName, "存图", 180);
-        var state = Roots.GetOrAdd(root, _ => new());
+        var state = LayoutRoots(options.DirectDirectory).GetOrAdd(root, _ => new());
         string folder, pending;
         lock (state)
         {
             Directory.CreateDirectory(root);
             RejectLink(root);
-            folder = EnsureGroup(root, day);
-            folder = EnsureGroup(folder, shift);
-            folder = EnsureGroup(folder, mode);
-            folder = EnsureGroup(folder, label);
+            folder = root;
+            if (!options.DirectDirectory)
+            {
+                folder = EnsureGroup(folder, day);
+                folder = EnsureGroup(folder, shift);
+                folder = EnsureGroup(folder, mode);
+                folder = EnsureGroup(folder, label);
+            }
             pending = Path.Combine(folder, PendingPrefix + Guid.NewGuid().ToString("N") + ".jpg");
             // Reserve the staging path before maintenance or another process can consider its directory empty.
             using var reservation = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -67,7 +79,8 @@ public static partial class ProductionArchive
         {
             writeFile(pending);
             token.ThrowIfCancellationRequested();
-            if (markImage) MarkImage(pending, capturedAt, label);
+            if (options.DirectDirectory) MarkImage(pending, capturedAt, DirectTag);
+            else if (markImage) MarkImage(pending, capturedAt, label);
             long bytes = new FileInfo(pending).Length;
             if (bytes == 0) throw new IOException("归档没有生成有效的 JPG 文件");
             if (options.RetentionMode == "Capacity" && bytes > options.MaxBytes)

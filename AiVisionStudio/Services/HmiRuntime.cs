@@ -240,7 +240,13 @@ public partial class MainViewModel
                 if (stopOnFailure && !recovered) break;
                 // 识别 NG 也是已交付的一帧。仅在未成功取图或普通轮询时保留等待。
                 if (signals == null && _hikPreviewSource?.State != OpState.Ok && (queues == null || queues.Taken == before))
-                    await Task.Delay(30, cancellation.Token);
+                {
+                    // A PLC must be sampled at zero between two requests. Keep the existing
+                    // delay for other programs and older recipes without a configured delay.
+                    int delay = !UseNativeKernel && _engine.Context.Inspection is { } cycleState
+                        ? cycleState.PollDelayMs : InspectionCycle.DefaultPollDelayMs;
+                    await Task.Delay(delay, cancellation.Token);
+                }
             }
         }
         catch (Exception ex) when (cancellation.IsCancellationRequested && (IsConnectingDevices || ex is OperationCanceledException))

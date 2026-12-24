@@ -117,7 +117,8 @@ public sealed class DeviceExchangeOp : IOperator
         {
             case InspectionCycle.ActionName:
                 var cycle = ctx.Inspection ?? throw new InvalidOperationException("检测触发必须放在主程序首行");
-                ctx.Vars.Set("Triggered", cycle.Poll(ctx, p.Int("Value")));
+                ctx.Vars.Set("Triggered", cycle.Poll(ctx, p.Int("Value"),
+                    p.Int("Poll Delay Ms", InspectionCycle.DefaultPollDelayMs)));
                 ctx.Vars.Set("Response", cycle.Message);
                 ctx.OperationSummary = cycle.Message;
                 return true;

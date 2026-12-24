@@ -1,0 +1,516 @@
+project_version: 2
+layout:
+  - {IM: 5, title: CCD1 缺陷位 1, zIndex: 1, left: 0, top: 0, width: 33, height: 50}
+  - {IM: 6, title: CCD2 缺陷位 2, zIndex: 2, left: 33, top: 0, width: 33, height: 50}
+  - {IM: 7, title: CCD3 缺陷位 3, zIndex: 3, left: 66, top: 0, width: 34, height: 50}
+  - {IM: 8, title: CCD4 缺陷位 4, zIndex: 4, left: 0, top: 50, width: 33, height: 50}
+  - {IM: 4, title: CCD5 尺寸测量, zIndex: 5, left: 33, top: 50, width: 67, height: 50}
+programs:
+  default: main
+  es_devices: >-
+    [
+    {"Id":"plc","Name":"PLC 触发（待配置）","Category":"Modbus","Protocol":"Modbus TCP","Enabled":false,"Host":"127.0.0.1","Port":502,"UnitId":1,"Register":0,"RegisterCount":1,"TimeoutMs":3000},
+    {"Id":"camera1","Name":"CCD1 缺陷位1 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD1","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":0,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera2","Name":"CCD2 缺陷位2 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD2","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":1,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera3","Name":"CCD3 缺陷位3 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD3","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":2,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera4","Name":"CCD4 缺陷位4 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD4","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":3,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera5","Name":"CCD5 尺寸 500万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD5","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":4,"FrameQueueEnabled":false,"TimeoutMs":3000}
+    ]
+  recipe: []
+  variables:
+    - {creator: Custom, name: ImageRoot, type: string, default: "./检测图片", description: "按整件判定建立 OK 和 NG 目录，可改为工控机本地绝对路径。"}
+  define:
+    main:
+      resultView: 5
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20001, output: "Response", label: "触发状态"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20005, output: "Part Result", label: "整件判定"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "NG Positions", label: "NG 位置"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "CCD1", label: "缺陷位 1"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "CCD2", label: "缺陷位 2"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "CCD3", label: "缺陷位 3"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "CCD4", label: "缺陷位 4"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "X mm", label: "横向 mm"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "Y mm", label: "纵向 mm"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "Part ID", label: "存图编号"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20003, output: "Folder", label: "图片目录"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20001, 9bdcb25d-b278-460a-9093-792ac8a20002, 9bdcb25d-b278-460a-9093-792ac8a20003, 9bdcb25d-b278-460a-9093-792ac8a20004, 9bdcb25d-b278-460a-9093-792ac8a20005]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20001:
+            driver: ES Device Exchange
+            version: 1
+            enabled: true
+            name: "Modbus TCP 读取拍照信号"
+            comment: "视觉作为客户端读取一个保持寄存器。读到设定值启动一件，读到 0 后才可再次触发。只读，不写分选信号。"
+            parameters:
+              value:
+                Device: "plc"
+                Action: "读取检测触发（回零复位）"
+                Poll Delay Ms: 5
+                Value: 1
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20002:
+            driver: Parallel Call
+            version: 2
+            enabled: true
+            name: "同一件 · 五路并行拍照检测"
+            comment: "一次信号只进入一组，等待四路外观和一路尺寸完成。相机跟随设备配置，默认软触发。"
+            parameters:
+              value:
+                Target Count: 5
+                Independent Queues: false
+                Target1: {"Program":"CCD1外观","IM Write Permission":{"IM0":true,"IM5":true},"Show Overlays":true}
+                Target2: {"Program":"CCD2外观","IM Write Permission":{"IM1":true,"IM6":true},"Show Overlays":true}
+                Target3: {"Program":"CCD3外观","IM Write Permission":{"IM2":true,"IM7":true},"Show Overlays":true}
+                Target4: {"Program":"CCD4外观","IM Write Permission":{"IM3":true,"IM8":true},"Show Overlays":true}
+                Target5: {"Program":"CCD5尺寸","IM Write Permission":{"IM4":true},"Show Overlays":true}
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20003:
+            driver: Lua
+            version: 1
+            enabled: true
+            name: "汇总四面判定和独立尺寸"
+            comment: "四面缺陷位全部 OK 才通过。尺寸值只记录，不做公差判定。任一支路执行失败则中断并报异常。"
+            parameters:
+              value:
+                _input_names: ["s1","done1","s2","done2","s3","done3","s4","done4","xMm","yMm"]
+                Script: |-
+                  -- 每轮只接受本次并行调用的四路明确判定。缺数或尺寸无效时终止本件。
+                  local ng = ""
+                  assert(done1 == true and (s1 == "OK" or s1 == "NG"), "CCD1 未完成检测或返回了无效状态")
+                  if s1 == "NG" then ng = ng .. "CCD1 " end
+                  SetString("CCD1", s1)
+                  assert(done2 == true and (s2 == "OK" or s2 == "NG"), "CCD2 未完成检测或返回了无效状态")
+                  if s2 == "NG" then ng = ng .. "CCD2 " end
+                  SetString("CCD2", s2)
+                  assert(done3 == true and (s3 == "OK" or s3 == "NG"), "CCD3 未完成检测或返回了无效状态")
+                  if s3 == "NG" then ng = ng .. "CCD3 " end
+                  SetString("CCD3", s3)
+                  assert(done4 == true and (s4 == "OK" or s4 == "NG"), "CCD4 未完成检测或返回了无效状态")
+                  if s4 == "NG" then ng = ng .. "CCD4 " end
+                  SetString("CCD4", s4)
+                  assert(type(xMm) == "number" and xMm > 0 and xMm < math.huge, "CCD5 横向测量无效")
+                  assert(type(yMm) == "number" and yMm > 0 and yMm < math.huge, "CCD5 纵向测量无效")
+                  local verdict = "NG"
+                  if ng == "" then
+                    verdict = "OK"
+                    ng = "无"
+                  else
+                    ng = string.sub(ng, 1, -2)
+                  end
+                  SetString("Verdict", verdict)
+                  SetString("NG Positions", ng)
+                  SetFloat("X mm", xMm)
+                  SetFloat("Y mm", yMm)
+
+                  -- 同一秒可有多件，重启后也要避开已有记录及未写完的图片。
+                  local root = GetStringVariable("ImageRoot")
+                  assert(type(root) == "string" and root ~= "", "请设置 ImageRoot 存图根目录")
+                  local stamp = os.time()
+                  local day = os.date("%Y%m%d", stamp)
+                  local clock = os.date("%H%M%S", stamp)
+                  local index = 1
+                  local prefix = root .. "/" .. verdict .. "/" .. day .. "/" .. os.date("%H", stamp) .. "/" .. clock .. "_"
+                  local folder = prefix .. string.format("%03d", index)
+                  while FileExists(folder .. "/CCD1.jpg") or FileExists(folder .. "/检测记录.txt") do
+                    index = index + 1
+                    folder = prefix .. string.format("%03d", index)
+                  end
+                  SetString("Folder", folder)
+                  SetString("Part ID", day .. "_" .. verdict .. "_" .. clock .. "_" .. string.format("%03d", index))
+                  SetString("CCD1 File", folder .. "/CCD1.jpg")
+                  SetString("CCD2 File", folder .. "/CCD2.jpg")
+                  SetString("CCD3 File", folder .. "/CCD3.jpg")
+                  SetString("CCD4 File", folder .. "/CCD4.jpg")
+                  SetString("CCD5 File", folder .. "/CCD5.jpg")
+              bind:
+                s1: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20011, _variable: [{_array: false, _name: "State"}]}}
+                done1: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20011, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                s2: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20021, _variable: [{_array: false, _name: "State"}]}}
+                done2: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20021, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                s3: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20031, _variable: [{_array: false, _name: "State"}]}}
+                done3: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20031, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                s4: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20041, _variable: [{_array: false, _name: "State"}]}}
+                done4: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20041, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                xMm: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20052, _variable: [{_array: false, _name: "实际长度mm"}]}}
+                yMm: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20054, _variable: [{_array: false, _name: "实际长度mm"}]}}
+          9bdcb25d-b278-460a-9093-792ac8a20004:
+            driver: Call
+            version: 2
+            enabled: true
+            name: "按整件判定分类存图"
+            comment: "五张结果图进入本件同一目录，根目录由项目变量 ImageRoot 设置。"
+            parameters:
+              value:
+                Target: "分类存图"
+                Show Overlays: true
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20005:
+            driver: Lua
+            version: 1
+            enabled: true
+            name: "记录尺寸并发布整件结果"
+            comment: "五张图和本件记录保存完毕，才发布 OK 或 NG。没有分选写入。"
+            parameters:
+              value:
+                _input_names: ["judgement","directory","partId","ngFaces","xMm","yMm","s1","s2","s3","s4","file1","file2","file3","file4","file5"]
+                Script: |-
+                  -- 仅在五张图片写入成功且本件记录落盘后发布最终判定。
+                  assert(judgement == "OK" or judgement == "NG", "整件判定缺失")
+                  assert(FileSize(file1) > 0, "CCD1 结果图未保存")
+                  assert(FileSize(file2) > 0, "CCD2 结果图未保存")
+                  assert(FileSize(file3) > 0, "CCD3 结果图未保存")
+                  assert(FileSize(file4) > 0, "CCD4 结果图未保存")
+                  assert(FileSize(file5) > 0, "CCD5 结果图未保存")
+                  local path = directory .. "/检测记录.txt"
+                  local head = "工件编号,整件判定,CCD1,CCD2,CCD3,CCD4,NG位置,CCD5横向mm,CCD5纵向mm"
+                  local row = string.format("%s,%s,%s,%s,%s,%s,%s,%.6f,%.6f", partId, judgement, s1, s2, s3, s4, ngFaces, xMm, yMm)
+                  WriteLineToFile(path, head .. "\r\n" .. row)
+                  assert(FileSize(path) > 0, "检测记录未保存")
+                  SetString("Part Result", judgement)
+                  SetBool("Result", judgement == "OK")
+                  SetString("Record", path)
+                  println(row)
+              bind:
+                judgement: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "Verdict"}]}}
+                directory: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "Folder"}]}}
+                partId: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "Part ID"}]}}
+                ngFaces: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "NG Positions"}]}}
+                xMm: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "X mm"}]}}
+                yMm: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "Y mm"}]}}
+                s1: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD1"}]}}
+                s2: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD2"}]}}
+                s3: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD3"}]}}
+                s4: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD4"}]}}
+                file1: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20061, _variable: [{_array: false, _name: "File"}]}}
+                file2: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20062, _variable: [{_array: false, _name: "File"}]}}
+                file3: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20063, _variable: [{_array: false, _name: "File"}]}}
+                file4: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20064, _variable: [{_array: false, _name: "File"}]}}
+                file5: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20065, _variable: [{_array: false, _name: "File"}]}}
+    CCD1外观:
+      resultView: 5
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20011, output: "State", label: "外观判定"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20011, output: "DefectCount", label: "缺陷数"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20011, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20010, 9bdcb25d-b278-460a-9093-792ac8a20011]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20010:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD1 拍照"
+            comment: "设备管理中配置 CCD1 序列号、曝光及触发模式。"
+            parameters:
+              value:
+                Device: "camera1"
+                IM Out: 0
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20011:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 1 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 5
+                Model File: "./模型/CCD1/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD2外观:
+      resultView: 6
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20021, output: "State", label: "外观判定"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20021, output: "DefectCount", label: "缺陷数"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20021, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20020, 9bdcb25d-b278-460a-9093-792ac8a20021]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20020:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD2 拍照"
+            comment: "设备管理中配置 CCD2 序列号、曝光及触发模式。"
+            parameters:
+              value:
+                Device: "camera2"
+                IM Out: 1
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20021:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 2 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 1
+                IM Out: 6
+                Model File: "./模型/CCD2/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD3外观:
+      resultView: 7
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20031, output: "State", label: "外观判定"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20031, output: "DefectCount", label: "缺陷数"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20031, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20030, 9bdcb25d-b278-460a-9093-792ac8a20031]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20030:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD3 拍照"
+            comment: "设备管理中配置 CCD3 序列号、曝光及触发模式。"
+            parameters:
+              value:
+                Device: "camera3"
+                IM Out: 2
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20031:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 3 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 2
+                IM Out: 7
+                Model File: "./模型/CCD3/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD4外观:
+      resultView: 8
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20041, output: "State", label: "外观判定"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20041, output: "DefectCount", label: "缺陷数"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20041, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20040, 9bdcb25d-b278-460a-9093-792ac8a20041]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20040:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD4 拍照"
+            comment: "设备管理中配置 CCD4 序列号、曝光及触发模式。"
+            parameters:
+              value:
+                Device: "camera4"
+                IM Out: 3
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20041:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 4 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 3
+                IM Out: 8
+                Model File: "./模型/CCD4/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD5尺寸:
+      resultView: 4
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20051, output: "Edge.Width", label: "横向 px"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20052, output: "实际长度mm", label: "横向 mm"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20053, output: "Edge.Width", label: "纵向 px"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20054, output: "实际长度mm", label: "纵向 mm"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20050, 9bdcb25d-b278-460a-9093-792ac8a20051, 9bdcb25d-b278-460a-9093-792ac8a20052, 9bdcb25d-b278-460a-9093-792ac8a20053, 9bdcb25d-b278-460a-9093-792ac8a20054]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20050:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD5 拍照"
+            comment: "设备管理中配置 CCD5 序列号、曝光及触发模式。"
+            parameters:
+              value:
+                Device: "camera5"
+                IM Out: 4
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20051:
+            driver: Basic Edge Width
+            version: 1
+            enabled: true
+            name: "横向 · 边缘对测量"
+            comment: "示意 ROI 适用于居中亮件、暗背景。按实际视场调整位置、角度和边缘极性。"
+            parameters:
+              value:
+                IM In: 4
+                Region: {"Type":"rect2d","rect2d":{"Center":{"X":1296,"Y":972},"Size":{"Width":2580,"Height":100},"Rotation":0}}
+                Position Fix: false
+                Search Direction: "Forward"
+                Edge0: {"Polarity":"Dark -> Bright","Filter Width":3,"Min Contrast":10,"Selection":"Strongest"}
+                Edge1: {"Polarity":"Bright -> Dark","Filter Width":3,"Min Contrast":10,"Selection":"Strongest"}
+                Width Type: "Edge Pair"
+                Width Range: {"min":3,"max":999999}
+                Max Nums: 10
+                Edge Line: true
+                Distance Line: true
+                Edge Point: false
+                Text: true
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20052:
+            driver: 2D Unit Conversion
+            version: 2
+            enabled: true
+            name: "横向 · 标定换算 mm"
+            comment: "绑定上一把卡尺的像素距离。两处使用同一份 CCD5 标定文件。"
+            parameters:
+              value:
+                IM In: 4
+                File: "./标定/CCD5.escal"
+                Field Action: "直接换算长度"
+                Pixel Length: 0
+                Height Compensation: false
+                Allow Extrapolation: false
+                Size Label: "关闭"
+              bind:
+                Pixel Length: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20051, _variable: [{_array: false, _name: "Edge.Width"}]}}
+          9bdcb25d-b278-460a-9093-792ac8a20053:
+            driver: Basic Edge Width
+            version: 1
+            enabled: true
+            name: "纵向 · 边缘对测量"
+            comment: "示意 ROI 适用于居中亮件、暗背景。按实际视场调整位置、角度和边缘极性。"
+            parameters:
+              value:
+                IM In: 4
+                Region: {"Type":"rect2d","rect2d":{"Center":{"X":1296,"Y":972},"Size":{"Width":1932,"Height":100},"Rotation":90}}
+                Position Fix: false
+                Search Direction: "Forward"
+                Edge0: {"Polarity":"Dark -> Bright","Filter Width":3,"Min Contrast":10,"Selection":"Strongest"}
+                Edge1: {"Polarity":"Bright -> Dark","Filter Width":3,"Min Contrast":10,"Selection":"Strongest"}
+                Width Type: "Edge Pair"
+                Width Range: {"min":3,"max":999999}
+                Max Nums: 10
+                Edge Line: true
+                Distance Line: true
+                Edge Point: false
+                Text: true
+              bind: {}
+          9bdcb25d-b278-460a-9093-792ac8a20054:
+            driver: 2D Unit Conversion
+            version: 2
+            enabled: true
+            name: "纵向 · 标定换算 mm"
+            comment: "绑定上一把卡尺的像素距离。两处使用同一份 CCD5 标定文件。"
+            parameters:
+              value:
+                IM In: 4
+                File: "./标定/CCD5.escal"
+                Field Action: "直接换算长度"
+                Pixel Length: 0
+                Height Compensation: false
+                Allow Extrapolation: false
+                Size Label: "关闭"
+              bind:
+                Pixel Length: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20053, _variable: [{_array: false, _name: "Edge.Width"}]}}
+    分类存图:
+      resultView: 5
+      resultFields:
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20061, output: "File", label: "CCD1 结果图"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20062, output: "File", label: "CCD2 结果图"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20063, output: "File", label: "CCD3 结果图"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20064, output: "File", label: "CCD4 结果图"}
+        - {operation: 9bdcb25d-b278-460a-9093-792ac8a20065, output: "File", label: "CCD5 结果图"}
+      operations:
+        order: [9bdcb25d-b278-460a-9093-792ac8a20061, 9bdcb25d-b278-460a-9093-792ac8a20062, 9bdcb25d-b278-460a-9093-792ac8a20063, 9bdcb25d-b278-460a-9093-792ac8a20064, 9bdcb25d-b278-460a-9093-792ac8a20065]
+        define:
+          9bdcb25d-b278-460a-9093-792ac8a20061:
+            driver: Save Render Image
+            version: 2
+            enabled: true
+            name: "保存 CCD1 缺陷图"
+            comment: "随整件结果归档到同一文件夹。保留模型输出的缺陷标记。"
+            parameters:
+              value:
+                IM In: 5
+                With Overlay: false
+                Method: "Fixed"
+                File: ""
+                Format: "JPEG"
+              bind:
+                File: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD1 File"}]}}
+          9bdcb25d-b278-460a-9093-792ac8a20062:
+            driver: Save Render Image
+            version: 2
+            enabled: true
+            name: "保存 CCD2 缺陷图"
+            comment: "随整件结果归档到同一文件夹。保留模型输出的缺陷标记。"
+            parameters:
+              value:
+                IM In: 6
+                With Overlay: false
+                Method: "Fixed"
+                File: ""
+                Format: "JPEG"
+              bind:
+                File: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD2 File"}]}}
+          9bdcb25d-b278-460a-9093-792ac8a20063:
+            driver: Save Render Image
+            version: 2
+            enabled: true
+            name: "保存 CCD3 缺陷图"
+            comment: "随整件结果归档到同一文件夹。保留模型输出的缺陷标记。"
+            parameters:
+              value:
+                IM In: 7
+                With Overlay: false
+                Method: "Fixed"
+                File: ""
+                Format: "JPEG"
+              bind:
+                File: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD3 File"}]}}
+          9bdcb25d-b278-460a-9093-792ac8a20064:
+            driver: Save Render Image
+            version: 2
+            enabled: true
+            name: "保存 CCD4 缺陷图"
+            comment: "随整件结果归档到同一文件夹。保留模型输出的缺陷标记。"
+            parameters:
+              value:
+                IM In: 8
+                With Overlay: false
+                Method: "Fixed"
+                File: ""
+                Format: "JPEG"
+              bind:
+                File: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD4 File"}]}}
+          9bdcb25d-b278-460a-9093-792ac8a20065:
+            driver: Save Render Image
+            version: 2
+            enabled: true
+            name: "保存 CCD5 测量底图"
+            comment: "尺寸另记在检测记录中。为缩短存图时间，默认不把卡尺线烧录到 500 万像素底图，画面仍显示卡尺。"
+            parameters:
+              value:
+                IM In: 4
+                With Overlay: false
+                Method: "Fixed"
+                File: ""
+                Format: "JPEG"
+              bind:
+                File: {_binded: true, _global: false, _target: {_uuid: 9bdcb25d-b278-460a-9093-792ac8a20003, _variable: [{_array: false, _name: "CCD5 File"}]}}

@@ -206471,6 +206471,16 @@
       },
       {
         "field": "basic",
+        "type": "int",
+        "name": "Poll Delay Ms",
+        "display_name": "轮询等待 (ms)",
+        "depends": { "Action": "读取检测触发（回零复位）" },
+        "min": 1,
+        "max": 1000,
+        "default": 30
+      },
+      {
+        "field": "basic",
         "type": "string",
         "name": "Status Variable",
         "default": ""
@@ -206500,6 +206510,7 @@
     "parameter_values": {
       "Device": "",
       "Action": "Send / Receive",
+      "Poll Delay Ms": 30,
       "Request": "",
       "Value": 0
     },
@@ -210525,6 +210536,13 @@
         "display_name": "归档目录",
         "type": "savedirectory",
         "default": "./生产存图",
+        "field": "basic"
+      },
+      {
+        "name": "Direct Directory",
+        "display_name": "直接存到归档目录",
+        "type": "bool",
+        "default": false,
         "field": "basic"
       },
       {

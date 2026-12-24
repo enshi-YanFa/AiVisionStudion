@@ -60,6 +60,7 @@ internal static class Program
 
         Check(vm.ToolWindowKind == "list_horizontal" && Rows().Children.Count == 0, "Empty list");
         Check(Field("Shift Schedule").Value == "白班 08:00 17:00", "Default day shift");
+        Check(!Field("Direct Directory").BoolValue, "Direct layout must be opt-in");
         var plain = Save();
         Check(plain.Contains(@"\2D\未判定\") && File.Exists(plain), "Missing unclassified image");
         using (var decoded = Cv2.ImRead(plain)) Check(!decoded.Empty() && Cv2.Mean(decoded).Val0 == 0, "Unexpected caption");
@@ -67,6 +68,50 @@ internal static class Program
         using (var decoded = Cv2.ImRead(Save())) Check(decoded.Width == 960, "Missing 3D JPEG");
         Field("Mode").Value = "2D";
         Console.WriteLine("2D and 3D without bindings passed");
+
+        // Both layouts can share a root. Only the selected layout's images
+        // should participate in its retention policy.
+        {
+            string camera = Path.Combine(root, "1路");
+            string originalDirectory = Field("Directory").Value;
+            string originalTemplate = Field("File Template").Value;
+            Field("Directory").Value = camera;
+            Field("File Template").Value = "{时间戳}_CCD1_{图像类型}";
+            var nested = Save();
+            Field("Direct Directory").BoolValue = true;
+            var stored = Parse(ProjectFile.Serialize(vm.Programs));
+            Check(ParamBag.FromYaml(stored).Bool("Direct Directory", false), "Layout was not persisted");
+            var first = Save(stored);
+            var second = Save(stored);
+            Check((string)ctx.Vars.Get("Directory") == camera && Path.GetDirectoryName(first) == camera &&
+                Path.GetFileName(first) == Path.GetFileName(nested) && second == first[..^4] + "_2.jpg" &&
+                File.Exists(first) && File.Exists(second), "Direct layout, filename, output or collision");
+            using (var directImage = Cv2.ImRead(first))
+            using (var nestedImage = Cv2.ImRead(nested))
+                Check(!directImage.Empty() && Cv2.Norm(directImage, nestedImage) == 0, "Direct JPEG image content changed");
+            var unrelated = Path.Combine(camera, "20000101_123456789_CCD1_原图.jpg");
+            var text = Path.Combine(camera, "采集记录.txt");
+            var foreign = Path.Combine(camera, "分层图片.jpg");
+            Cv2.ImWrite(unrelated, image);
+            File.WriteAllText(text, "record");
+            File.Copy(nested, foreign);
+            var direct = new ProductionArchiveOptions(camera, RetentionDays: 10) { DirectDirectory = true };
+            var now = DateTimeOffset.Now;
+            ProductionArchive.PruneExpired(direct, now.AddDays(9));
+            Check(File.Exists(first) && File.Exists(second), "Recent captures prematurely deleted");
+            ProductionArchive.PruneExpired(direct, now.AddDays(10));
+            Check(!File.Exists(first) && !File.Exists(second) && File.Exists(nested), "Direct time retention");
+            var newest = Save();
+            ProductionArchive.PruneExpired(direct with { DirectDirectory = false }, now.AddDays(10));
+            Check(!File.Exists(nested) && File.Exists(newest), "Nested retention touched direct files");
+            ProductionArchive.PruneExpired(direct with { RetentionMode = "Capacity", MaxBytes = 1 }, now);
+            Check(!File.Exists(newest) && File.Exists(unrelated) && File.Exists(foreign) && File.ReadAllText(text) == "record",
+                "Direct capacity retention or unrelated file protection");
+            Field("Direct Directory").BoolValue = false;
+            Field("Directory").Value = originalDirectory;
+            Field("File Template").Value = originalTemplate;
+            Console.WriteLine("Direct save, collision, 10-day boundary, capacity and layout isolation passed");
+        }
 
         Add("产品");
         Cell("产品", "Value").Value = "0012";

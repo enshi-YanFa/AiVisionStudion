@@ -10,6 +10,8 @@ namespace AiVisionStudio.Services;
 internal sealed class InspectionCycle
 {
     internal const string ActionName = "读取检测触发（回零复位）";
+    internal const int DefaultPollDelayMs = 30;
+    public int PollDelayMs { get; private set; } = DefaultPollDelayMs;
     private bool _latched;
     private DeviceProfile _device;
     private object _epoch;
@@ -43,6 +45,7 @@ internal sealed class InspectionCycle
 
     public void Begin(OpContext context, IList<Operation> ops)
     {
+        PollDelayMs = DefaultPollDelayMs;
         _configuring = true;
         Rearmed = false;
         Accepted = false;
@@ -149,13 +152,14 @@ internal sealed class InspectionCycle
         _resetFiles.Clear();
     }
 
-    public bool Poll(OpContext context, int trigger)
+    public bool Poll(OpContext context, int trigger, int pollDelayMs = DefaultPollDelayMs)
     {
         if (trigger is < 1 or > 65535) throw new ArgumentException("检测触发值须在 1–65535，0 用于复位");
         var read = _device.Copy();
         read.RegisterCount = 1;
         var runtime = context.DeviceRuntime;
         int value = DeviceService.ReadRegistersAsync(read, context.CancellationToken, runtime).GetAwaiter().GetResult()[0];
+        PollDelayMs = Math.Clamp(pollDelayMs, 1, 1000);
         context.Vars.Set("Value", value);
         if (!SampleHeartbeat(context))
         {

@@ -1,0 +1,332 @@
+project_version: 2
+layout:
+  - {IM: 0, title: CCD1 原图, zIndex: 1, left: 0, top: 0, width: 50, height: 50}
+  - {IM: 1, title: CCD2 原图, zIndex: 2, left: 50, top: 0, width: 50, height: 50}
+  - {IM: 2, title: CCD3 原图, zIndex: 3, left: 0, top: 50, width: 50, height: 50}
+  - {IM: 3, title: CCD4 原图, zIndex: 4, left: 50, top: 50, width: 50, height: 50}
+programs:
+  default: main
+  es_devices: >-
+    [
+    {"Id":"plc","Name":"PLC 触发（待配置）","Category":"Modbus","Protocol":"Modbus TCP","Enabled":false,"Host":"127.0.0.1","Port":502,"UnitId":1,"Register":0,"RegisterCount":1,"TimeoutMs":3000},
+    {"Id":"camera1","Name":"CCD1 采图 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD1","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":0,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera2","Name":"CCD2 采图 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD2","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":1,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera3","Name":"CCD3 采图 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD3","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":2,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera4","Name":"CCD4 采图 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD4","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":3,"FrameQueueEnabled":false,"TimeoutMs":3000}
+    ]
+  recipe: []
+  variables: []
+  define:
+    main:
+      resultView: 0
+      resultFields:
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20001, output: "Response", label: "触发状态"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20005, output: "Capture State", label: "采集状态"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20005, output: "Capture Stamp", label: "采集时间戳"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20061, output: "Directory", label: "CCD1 目录"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20062, output: "Directory", label: "CCD2 目录"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20063, output: "Directory", label: "CCD3 目录"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20064, output: "Directory", label: "CCD4 目录"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20005, output: "First File", label: "CCD1 文件"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20005, output: "Record", label: "记录文件"}
+      operations:
+        order: [59c357b4-af8f-41d4-8136-792ac8a20001, 59c357b4-af8f-41d4-8136-792ac8a20002, 59c357b4-af8f-41d4-8136-792ac8a20003, 59c357b4-af8f-41d4-8136-792ac8a20004, 59c357b4-af8f-41d4-8136-792ac8a20005]
+        define:
+          59c357b4-af8f-41d4-8136-792ac8a20001:
+            driver: ES Device Exchange
+            version: 1
+            enabled: true
+            name: "Modbus TCP 读取拍照信号"
+            comment: "客户端只读保持寄存器。读取到触发值时执行一次，实际读到 0 后复位。"
+            parameters:
+              value:
+                Device: "plc"
+                Action: "读取检测触发（回零复位）"
+                Poll Delay Ms: 5
+                Value: 1
+              bind: {}
+          59c357b4-af8f-41d4-8136-792ac8a20002:
+            driver: Parallel Call
+            version: 2
+            enabled: true
+            name: "一次触发 · 四路并行拍照"
+            comment: "每路拍一张，四路全部完成再存图。"
+            parameters:
+              value:
+                Target Count: 4
+                Independent Queues: false
+                Target1: {"Program":"CCD1采图","IM Write Permission":{"IM0":true},"Show Overlays":false}
+                Target2: {"Program":"CCD2采图","IM Write Permission":{"IM1":true},"Show Overlays":false}
+                Target3: {"Program":"CCD3采图","IM Write Permission":{"IM2":true},"Show Overlays":false}
+                Target4: {"Program":"CCD4采图","IM Write Permission":{"IM3":true},"Show Overlays":false}
+              bind: {}
+          59c357b4-af8f-41d4-8136-792ac8a20003:
+            driver: Lua
+            version: 1
+            enabled: true
+            name: "校验四路来图"
+            comment: "先确认四路本次拍照都已完成，再归档同组四张图。"
+            parameters:
+              value:
+                _input_names: ["w1","h1","w2","h2","w3","h3","w4","h4"]
+                Script: |-
+                  -- 这里只检查四路图像是否有效。图像宽高表示像素数。
+                  assert(w1 > 0 and h1 > 0, "CCD1 没有有效的本次图像")
+                  assert(w2 > 0 and h2 > 0, "CCD2 没有有效的本次图像")
+                  assert(w3 > 0 and h3 > 0, "CCD3 没有有效的本次图像")
+                  assert(w4 > 0 and h4 > 0, "CCD4 没有有效的本次图像")
+              bind:
+                w1: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20010, _variable: [{_array: false, _name: "Width"}]}}
+                h1: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20010, _variable: [{_array: false, _name: "Height"}]}}
+                w2: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20020, _variable: [{_array: false, _name: "Width"}]}}
+                h2: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20020, _variable: [{_array: false, _name: "Height"}]}}
+                w3: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20030, _variable: [{_array: false, _name: "Width"}]}}
+                h3: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20030, _variable: [{_array: false, _name: "Height"}]}}
+                w4: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20040, _variable: [{_array: false, _name: "Width"}]}}
+                h4: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20040, _variable: [{_array: false, _name: "Height"}]}}
+          59c357b4-af8f-41d4-8136-792ac8a20004:
+            driver: Call
+            version: 2
+            enabled: true
+            name: "保存同组四张原图"
+            comment: "子程序内四个生产存图归档控件使用本轮触发时间和各自的机位名。"
+            parameters:
+              value:
+                Target: "四路原图存储"
+                Show Overlays: false
+              bind: {}
+          59c357b4-af8f-41d4-8136-792ac8a20005:
+            driver: Lua
+            version: 1
+            enabled: true
+            name: "核对四路归档并追加采集记录"
+            comment: "四路分目录归档。核对共同的时间戳后，将四张图的路径一起写入 CCD1 目录的采集记录。"
+            parameters:
+              value:
+                _input_names: ["directory","directory2","directory3","directory4","file1","file2","file3","file4"]
+                Script: |-
+                  -- 读取生产存图归档返回的实际路径。四张全部成功后，才追加本次记录。
+                  assert(type(file1) == "string" and file1 ~= "" and FileSize(file1) > 0, "CCD1 图片未归档")
+                  assert(type(file2) == "string" and file2 ~= "" and FileSize(file2) > 0, "CCD2 图片未归档")
+                  assert(type(file3) == "string" and file3 ~= "" and FileSize(file3) > 0, "CCD3 图片未归档")
+                  assert(type(file4) == "string" and file4 ~= "" and FileSize(file4) > 0, "CCD4 图片未归档")
+                  -- 同一轮的四个控件均以本轮触发时间命名。先检查实际落盘的目录和毫秒时间戳。
+                  local dir1 = string.lower(directory)
+                  local dir2 = string.lower(directory2)
+                  local dir3 = string.lower(directory3)
+                  local dir4 = string.lower(directory4)
+                  assert(dir1 ~= dir2 and dir1 ~= dir3 and dir1 ~= dir4 and dir2 ~= dir3 and dir2 ~= dir4 and dir3 ~= dir4, "四路归档目录重复，请检查各机位路径")
+                  local stamp1 = string.sub(file1, string.len(dir1) + 2, string.len(dir1) + 19)
+                  local stamp2 = string.sub(file2, string.len(dir2) + 2, string.len(dir2) + 19)
+                  local stamp3 = string.sub(file3, string.len(dir3) + 2, string.len(dir3) + 19)
+                  local stamp4 = string.sub(file4, string.len(dir4) + 2, string.len(dir4) + 19)
+                  assert(string.len(stamp1) == 18 and string.sub(stamp1, 9, 9) == "_" and tonumber(string.sub(stamp1, 1, 8)) and tonumber(string.sub(stamp1, 10, 18)), "文件名应以 {时间戳} 开始")
+                  assert(stamp1 == stamp2 and stamp1 == stamp3 and stamp1 == stamp4, "同件四路时间戳不一致，检查归档时间来源和文件名模板")
+                  local path = directory .. "/采集记录.txt"
+                  local head = "CCD1文件\tCCD2文件\tCCD3文件\tCCD4文件"
+                  local row = file1 .. "\t" .. file2 .. "\t" .. file3 .. "\t" .. file4
+                  if not FileExists(path) then
+                    PrintToFile(path, head .. "\r\n")
+                  end
+                  PrintToFile(path, row .. "\r\n")
+                  assert(FileSize(path) > 0, "记录未保存")
+                  SetString("Capture Stamp", stamp1)
+                  SetString("Capture State", "已保存四张原图")
+                  SetString("First File", file1)
+                  SetString("Record", path)
+                  println(row)
+              bind:
+                directory: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20061, _variable: [{_array: false, _name: "Directory"}]}}
+                directory2: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20062, _variable: [{_array: false, _name: "Directory"}]}}
+                directory3: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20063, _variable: [{_array: false, _name: "Directory"}]}}
+                directory4: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20064, _variable: [{_array: false, _name: "Directory"}]}}
+                file1: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20061, _variable: [{_array: false, _name: "Saved File"}]}}
+                file2: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20062, _variable: [{_array: false, _name: "Saved File"}]}}
+                file3: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20063, _variable: [{_array: false, _name: "Saved File"}]}}
+                file4: {_binded: true, _global: false, _target: {_uuid: 59c357b4-af8f-41d4-8136-792ac8a20064, _variable: [{_array: false, _name: "Saved File"}]}}
+    CCD1采图:
+      resultView: 0
+      resultFields:
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20010, output: "Width", label: "图像宽度 px"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20010, output: "Height", label: "图像高度 px"}
+      operations:
+        order: [59c357b4-af8f-41d4-8136-792ac8a20010]
+        define:
+          59c357b4-af8f-41d4-8136-792ac8a20010:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD1 拍照"
+            comment: "在设备配置中设置 CCD1 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera1"
+                IM Out: 0
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD2采图:
+      resultView: 1
+      resultFields:
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20020, output: "Width", label: "图像宽度 px"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20020, output: "Height", label: "图像高度 px"}
+      operations:
+        order: [59c357b4-af8f-41d4-8136-792ac8a20020]
+        define:
+          59c357b4-af8f-41d4-8136-792ac8a20020:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD2 拍照"
+            comment: "在设备配置中设置 CCD2 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera2"
+                IM Out: 1
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD3采图:
+      resultView: 2
+      resultFields:
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20030, output: "Width", label: "图像宽度 px"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20030, output: "Height", label: "图像高度 px"}
+      operations:
+        order: [59c357b4-af8f-41d4-8136-792ac8a20030]
+        define:
+          59c357b4-af8f-41d4-8136-792ac8a20030:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD3 拍照"
+            comment: "在设备配置中设置 CCD3 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera3"
+                IM Out: 2
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD4采图:
+      resultView: 3
+      resultFields:
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20040, output: "Width", label: "图像宽度 px"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20040, output: "Height", label: "图像高度 px"}
+      operations:
+        order: [59c357b4-af8f-41d4-8136-792ac8a20040]
+        define:
+          59c357b4-af8f-41d4-8136-792ac8a20040:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD4 拍照"
+            comment: "在设备配置中设置 CCD4 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera4"
+                IM Out: 3
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    四路原图存储:
+      resultView: 0
+      resultFields:
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20061, output: "Saved File", label: "CCD1 原图"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20062, output: "Saved File", label: "CCD2 原图"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20063, output: "Saved File", label: "CCD3 原图"}
+        - {operation: 59c357b4-af8f-41d4-8136-792ac8a20064, output: "Saved File", label: "CCD4 原图"}
+      operations:
+        order: [59c357b4-af8f-41d4-8136-792ac8a20061, 59c357b4-af8f-41d4-8136-792ac8a20062, 59c357b4-af8f-41d4-8136-792ac8a20063, 59c357b4-af8f-41d4-8136-792ac8a20064]
+        define:
+          59c357b4-af8f-41d4-8136-792ac8a20061:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD1 · 生产存图归档"
+            comment: "保存 IM0 的相机原图，全部保存，不做判定。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: false
+                Raw IM: 0
+                Result IM: 5
+                _input_list: []
+                State Source: "无判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD1_{图像类型}"
+                Directory: "./生产存图/1路"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind: {}
+          59c357b4-af8f-41d4-8136-792ac8a20062:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD2 · 生产存图归档"
+            comment: "保存 IM1 的相机原图，全部保存，不做判定。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: false
+                Raw IM: 1
+                Result IM: 6
+                _input_list: []
+                State Source: "无判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD2_{图像类型}"
+                Directory: "./生产存图/2路"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind: {}
+          59c357b4-af8f-41d4-8136-792ac8a20063:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD3 · 生产存图归档"
+            comment: "保存 IM2 的相机原图，全部保存，不做判定。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: false
+                Raw IM: 2
+                Result IM: 7
+                _input_list: []
+                State Source: "无判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD3_{图像类型}"
+                Directory: "./生产存图/3路"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind: {}
+          59c357b4-af8f-41d4-8136-792ac8a20064:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD4 · 生产存图归档"
+            comment: "保存 IM3 的相机原图，全部保存，不做判定。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: false
+                Raw IM: 3
+                Result IM: 8
+                _input_list: []
+                State Source: "无判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD4_{图像类型}"
+                Directory: "./生产存图/4路"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind: {}

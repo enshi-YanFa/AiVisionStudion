@@ -93,7 +93,8 @@ public static partial class ProductionArchive
         if (now < state.RetryAfter) return false;
         return state.Policy.RetentionMode == "Capacity"
             ? state.Capacity == null || now >= state.NextScan || state.Capacity.Bytes > state.Policy.MaxBytes
-            : state.CheckedDay != DateOnly.FromDateTime(now.DateTime) || state.CheckedLegacyDay != LegacyProductionDay(state.Policy, now);
+            : state.CheckedDay != DateOnly.FromDateTime(now.DateTime) ||
+                !state.Policy.DirectDirectory && state.CheckedLegacyDay != LegacyProductionDay(state.Policy, now);
     }
 
     private static void RunMaintenance(Maintenance state)
@@ -125,17 +126,20 @@ public static partial class ProductionArchive
     }
 
     public static string TakeMaintenanceWarning(string rootDirectory)
+        => TakeMaintenanceWarning(rootDirectory, false);
+
+    public static string TakeMaintenanceWarning(string rootDirectory, bool directDirectory)
     {
-        if (!Roots.TryGetValue(Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)), out var state)) return null;
+        if (!LayoutRoots(directDirectory).TryGetValue(Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)), out var state)) return null;
         lock (state) { var warning = state.Warning; state.Warning = null; return warning; }
     }
 
-    /// <summary>按指定策略同步对账和清理，仅处理约定层级中的归档 JPG 或经过校验的旧版清单。</summary>
+    /// <summary>按指定布局同步清理。直接存图仅处理根目录内有专用标记的 JPG。</summary>
     public static void PruneExpired(ProductionArchiveOptions options, DateTimeOffset now, CancellationToken token = default)
     {
         string root = Validate(options);
         if (!Directory.Exists(root)) return;
-        var state = Roots.GetOrAdd(root, _ => new());
+        var state = LayoutRoots(options.DirectDirectory).GetOrAdd(root, _ => new());
         lock (state.PruneGate) ApplyRetention(options, state, now, true, token);
     }
 
@@ -153,12 +157,12 @@ public static partial class ProductionArchive
             var legacyDay = LegacyProductionDay(policy, now);
             long revision;
             lock (state) revision = state.TimeRevision;
-            foreach (var entry in Scan(root, (Cutoff(policy, day), Cutoff(policy, legacyDay)), state, token))
+            foreach (var entry in Scan(root, policy.DirectDirectory, (Cutoff(policy, day), Cutoff(policy, legacyDay)), state, token))
             {
                 lock (state)
                 {
                     if (!force && state.Policy != policy) return;
-                    RemoveEntry(root, entry);
+                    RemoveEntry(root, policy.DirectDirectory, entry);
                 }
             }
             lock (state)
@@ -186,7 +190,7 @@ public static partial class ProductionArchive
             try
             {
                 index = new CapacityIndex();
-                foreach (var entry in Scan(root, null, state, token)) index.Add(entry);
+                foreach (var entry in Scan(root, policy.DirectDirectory, null, state, token)) index.Add(entry);
                 lock (state)
                 {
                     foreach (var entry in state.PublishedDuringScan) index.Add(entry);
@@ -207,14 +211,37 @@ public static partial class ProductionArchive
             {
                 if (!force && state.Policy != policy || index.Bytes <= policy.MaxBytes) return;
                 var oldest = index.Oldest;
-                RemoveEntry(root, oldest);
+                RemoveEntry(root, policy.DirectDirectory, oldest);
                 index.Remove(oldest);
             }
         }
     }
 
-    private static IEnumerable<ArchiveEntry> Scan(string root, (int Calendar, int Legacy)? cutoffs, Maintenance state, CancellationToken token)
+    private static IEnumerable<ArchiveEntry> Scan(string root, bool direct, (int Calendar, int Legacy)? cutoffs, Maintenance state, CancellationToken token)
     {
+        if (direct)
+        {
+            foreach (string path in Entries(root, false))
+            {
+                token.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(path);
+                if (name.StartsWith(PendingPrefix, StringComparison.Ordinal))
+                {
+                    PruneOrphanStage(root, path, state);
+                    continue;
+                }
+                // High-throughput stations can keep millions of images. The usual
+                // timestamp prefix can skip recent files, never authorize deletion.
+                if (cutoffs.HasValue && name.Length >= 18 &&
+                    DateTime.TryParseExact(name.AsSpan(0, 18), StampFormat, CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out var named) && DateOnly.FromDateTime(named).DayNumber >= cutoffs.Value.Calendar)
+                    continue;
+                if (TryLength(path, out var length) && ReadImageMarker(path, DirectMarker, out var stamp) == true &&
+                    (!cutoffs.HasValue || DateOnly.FromDateTime(stamp).DayNumber < cutoffs.Value.Calendar))
+                    yield return new ArchiveEntry(path, stamp, length);
+            }
+            yield break;
+        }
         foreach (string datePath in Directories(root))
         {
             token.ThrowIfCancellationRequested();
@@ -325,25 +352,34 @@ public static partial class ProductionArchive
         file.Write(ImageMarker(status, capturedAt.ToString(StampFormat, CultureInfo.InvariantCulture)));
     }
 
+    private static readonly byte[] DirectMarker = ImageMarker(DirectTag, new string('0', 18));
+
+    // Only an absent marker may fall back to the original dated layout's filename rules.
+    private static bool? ReadImageMarker(string path, byte[] marker, out DateTime stamp)
+    {
+        stamp = default;
+        Span<byte> tail = stackalloc byte[marker.Length];
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (file.Length < tail.Length) return null;
+            file.Seek(-tail.Length, SeekOrigin.End);
+            file.ReadExactly(tail);
+            if (!tail[..^20].SequenceEqual(marker.AsSpan()[..^20]) || !tail[^2..].SequenceEqual(marker.AsSpan()[^2..]))
+                return null;
+            return DateTime.TryParseExact(Encoding.ASCII.GetString(tail[^20..^2]), StampFormat,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp);
+        }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 or 32 or 33) { return false; }
+    }
+
     private static bool TryImageStamp(string path, DateOnly day, string shift, string status, bool legacyLayout, out DateTime stamp)
     {
         if (!legacyLayout)
         {
             var marker = ImageMarker(status, new string('0', 18));
-            Span<byte> tail = stackalloc byte[marker.Length];
-            try
-            {
-                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (file.Length >= tail.Length)
-                {
-                    file.Seek(-tail.Length, SeekOrigin.End);
-                    file.ReadExactly(tail);
-                    if (tail[..^20].SequenceEqual(marker.AsSpan()[..^20]) && tail[^2..].SequenceEqual(marker.AsSpan()[^2..]))
-                        return DateTime.TryParseExact(Encoding.ASCII.GetString(tail[^20..^2]), StampFormat,
-                            CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp) && DateOnly.FromDateTime(stamp) == day;
-                }
-            }
-            catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 or 32 or 33) { stamp = default; return false; }
+            if (ReadImageMarker(path, marker, out stamp) is bool valid)
+                return valid && DateOnly.FromDateTime(stamp) == day;
         }
         // Middle-shift and off-hours folders have no legacy filename-only archives.
         if (shift is not ("白班" or "夜班"))
@@ -456,9 +492,18 @@ public static partial class ProductionArchive
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 || pending && (ex.HResult & 0xffff) is 32 or 33) { return null; }
     }
 
-    private static void RemoveEntry(string root, ArchiveEntry entry)
+    private static void RemoveEntry(string root, bool direct, ArchiveEntry entry)
     {
         string parent = Path.GetDirectoryName(entry.Path)!;
+        if (direct)
+        {
+            if (!string.Equals(parent, root, StringComparison.OrdinalIgnoreCase) || entry.Legacy) return;
+            RejectLink(root);
+            if (TryLength(entry.Path, out var bytes) && bytes == entry.Length &&
+                ReadImageMarker(entry.Path, DirectMarker, out var captured) == true && captured == entry.Stamp)
+                File.Delete(entry.Path);
+            return;
+        }
         string[] parts = Path.GetRelativePath(root, parent).Split(Path.DirectorySeparatorChar);
         if (parts.Length is not (3 or 4) || !DateOnly.TryParseExact(parts[0], DateFormat, CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var day) || !ArchiveSchedule.IsFolder(parts[1])) return;

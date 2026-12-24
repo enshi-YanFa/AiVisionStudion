@@ -1,0 +1,412 @@
+project_version: 2
+layout:
+  - {IM: 5, title: CCD1 缺陷位 1, zIndex: 1, left: 0, top: 0, width: 50, height: 50}
+  - {IM: 6, title: CCD2 缺陷位 2, zIndex: 2, left: 50, top: 0, width: 50, height: 50}
+  - {IM: 7, title: CCD3 缺陷位 3, zIndex: 3, left: 0, top: 50, width: 50, height: 50}
+  - {IM: 8, title: CCD4 缺陷位 4, zIndex: 4, left: 50, top: 50, width: 50, height: 50}
+programs:
+  default: main
+  es_devices: >-
+    [
+    {"Id":"plc","Name":"PLC 触发（待配置）","Category":"Modbus","Protocol":"Modbus TCP","Enabled":false,"Host":"127.0.0.1","Port":502,"UnitId":1,"Register":0,"RegisterCount":1,"TimeoutMs":3000},
+    {"Id":"camera1","Name":"CCD1 缺陷位1 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD1","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":0,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera2","Name":"CCD2 缺陷位2 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD2","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":1,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera3","Name":"CCD3 缺陷位3 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD3","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":2,"FrameQueueEnabled":false,"TimeoutMs":3000},
+    {"Id":"camera4","Name":"CCD4 缺陷位4 130万","Category":"相机","Protocol":"海康 MVS","Enabled":false,"SerialNumber":"SET-SERIAL-CCD4","TriggerMode":"软触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":3,"FrameQueueEnabled":false,"TimeoutMs":3000}
+    ]
+  recipe: []
+  variables: []
+  define:
+    main:
+      resultView: 5
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20001, output: "Response", label: "触发状态"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20005, output: "Part Result", label: "整件判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20003, output: "NG Positions", label: "NG 位置"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20003, output: "CCD1", label: "缺陷位 1"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20003, output: "CCD2", label: "缺陷位 2"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20003, output: "CCD3", label: "缺陷位 3"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20003, output: "CCD4", label: "缺陷位 4"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20061, output: "Directory", label: "归档目录"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20005, output: "First File", label: "CCD1 文件"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20005, output: "Record", label: "记录文件"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20001, ebc3edb0-ec80-409d-a75e-792ac8a20002, ebc3edb0-ec80-409d-a75e-792ac8a20003, ebc3edb0-ec80-409d-a75e-792ac8a20004, ebc3edb0-ec80-409d-a75e-792ac8a20005]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20001:
+            driver: ES Device Exchange
+            version: 1
+            enabled: true
+            name: "Modbus TCP 读取拍照信号"
+            comment: "客户端只读保持寄存器。读取到触发值时执行一次，实际读到 0 后复位。"
+            parameters:
+              value:
+                Device: "plc"
+                Action: "读取检测触发（回零复位）"
+                Poll Delay Ms: 5
+                Value: 1
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20002:
+            driver: Parallel Call
+            version: 2
+            enabled: true
+            name: "同一件 · 四路并行拍照检测"
+            comment: "四面全部检测完成后再汇总。"
+            parameters:
+              value:
+                Target Count: 4
+                Independent Queues: false
+                Target1: {"Program":"CCD1外观","IM Write Permission":{"IM0":true,"IM5":true},"Show Overlays":true}
+                Target2: {"Program":"CCD2外观","IM Write Permission":{"IM1":true,"IM6":true},"Show Overlays":true}
+                Target3: {"Program":"CCD3外观","IM Write Permission":{"IM2":true,"IM7":true},"Show Overlays":true}
+                Target4: {"Program":"CCD4外观","IM Write Permission":{"IM3":true,"IM8":true},"Show Overlays":true}
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20003:
+            driver: Lua
+            version: 1
+            enabled: true
+            name: "汇总四面判定"
+            comment: "四个位置全部 OK 才通过。缺图、推理失败或结果无效按异常处理。"
+            parameters:
+              value:
+                _input_names: ["s1","done1","s2","done2","s3","done3","s4","done4"]
+                Script: |-
+                  -- 每轮只接受本次并行调用的四路明确判定。缺少任一面的有效结果则中断本件。
+                  local ng = ""
+                  assert(done1 == true and (s1 == "OK" or s1 == "NG"), "CCD1 未完成检测或返回了无效状态")
+                  if s1 == "NG" then ng = ng .. "CCD1 " end
+                  SetString("CCD1", s1)
+                  assert(done2 == true and (s2 == "OK" or s2 == "NG"), "CCD2 未完成检测或返回了无效状态")
+                  if s2 == "NG" then ng = ng .. "CCD2 " end
+                  SetString("CCD2", s2)
+                  assert(done3 == true and (s3 == "OK" or s3 == "NG"), "CCD3 未完成检测或返回了无效状态")
+                  if s3 == "NG" then ng = ng .. "CCD3 " end
+                  SetString("CCD3", s3)
+                  assert(done4 == true and (s4 == "OK" or s4 == "NG"), "CCD4 未完成检测或返回了无效状态")
+                  if s4 == "NG" then ng = ng .. "CCD4 " end
+                  SetString("CCD4", s4)
+                  local verdict = "NG"
+                  if ng == "" then
+                    verdict = "OK"
+                    ng = "无"
+                  else
+                    ng = string.sub(ng, 1, -2)
+                  end
+                  SetString("Verdict", verdict)
+                  SetString("NG Positions", ng)
+              bind:
+                s1: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20011, _variable: [{_array: false, _name: "State"}]}}
+                done1: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20011, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                s2: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20021, _variable: [{_array: false, _name: "State"}]}}
+                done2: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20021, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                s3: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20031, _variable: [{_array: false, _name: "State"}]}}
+                done3: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20031, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+                s4: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20041, _variable: [{_array: false, _name: "State"}]}}
+                done4: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20041, _variable: [{_array: false, _name: "InspectionCompleted"}]}}
+          ebc3edb0-ec80-409d-a75e-792ac8a20004:
+            driver: Call
+            version: 2
+            enabled: true
+            name: "按整件判定分类存图"
+            comment: "子程序内四个生产存图归档控件使用本轮触发时间和各自的机位名。"
+            parameters:
+              value:
+                Target: "分类存图"
+                Show Overlays: true
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20005:
+            driver: Lua
+            version: 1
+            enabled: true
+            name: "写入记录并发布整件结果"
+            comment: "四张图片和检测记录全部落盘后才发布判定。"
+            parameters:
+              value:
+                _input_names: ["directory","judgement","ngFaces","s1","s2","s3","s4","file1","file2","file3","file4"]
+                Script: |-
+                  -- 读取生产存图归档返回的实际路径。四张全部成功后，才追加本次记录。
+                  assert(judgement == "OK" or judgement == "NG", "整件判定缺失")
+                  assert(type(file1) == "string" and file1 ~= "" and FileSize(file1) > 0, "CCD1 图片未归档")
+                  assert(type(file2) == "string" and file2 ~= "" and FileSize(file2) > 0, "CCD2 图片未归档")
+                  assert(type(file3) == "string" and file3 ~= "" and FileSize(file3) > 0, "CCD3 图片未归档")
+                  assert(type(file4) == "string" and file4 ~= "" and FileSize(file4) > 0, "CCD4 图片未归档")
+                  assert(file1 ~= file2 and file1 ~= file3 and file1 ~= file4 and file2 ~= file3 and file2 ~= file4 and file3 ~= file4, "四路文件路径重复")
+                  local path = directory .. "/检测记录.txt"
+                  local head = "整件判定\t缺陷位1\t缺陷位2\t缺陷位3\t缺陷位4\tNG位置\tCCD1文件\tCCD2文件\tCCD3文件\tCCD4文件"
+                  local row = judgement .. "\t" .. s1 .. "\t" .. s2 .. "\t" .. s3 .. "\t" .. s4 .. "\t" .. ngFaces .. "\t" .. file1 .. "\t" .. file2 .. "\t" .. file3 .. "\t" .. file4
+                  if not FileExists(path) then
+                    PrintToFile(path, head .. "\r\n")
+                  end
+                  PrintToFile(path, row .. "\r\n")
+                  assert(FileSize(path) > 0, "记录未保存")
+                  SetString("Part Result", judgement)
+                  SetBool("Result", judgement == "OK")
+                  SetString("First File", file1)
+                  SetString("Record", path)
+                  println(row)
+              bind:
+                directory: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20061, _variable: [{_array: false, _name: "Directory"}]}}
+                judgement: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "Verdict"}]}}
+                ngFaces: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "NG Positions"}]}}
+                s1: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "CCD1"}]}}
+                s2: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "CCD2"}]}}
+                s3: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "CCD3"}]}}
+                s4: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "CCD4"}]}}
+                file1: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20061, _variable: [{_array: false, _name: "Saved File"}]}}
+                file2: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20062, _variable: [{_array: false, _name: "Saved File"}]}}
+                file3: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20063, _variable: [{_array: false, _name: "Saved File"}]}}
+                file4: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20064, _variable: [{_array: false, _name: "Saved File"}]}}
+    CCD1外观:
+      resultView: 5
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20011, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20011, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20011, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20010, ebc3edb0-ec80-409d-a75e-792ac8a20011]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20010:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD1 拍照"
+            comment: "在设备配置中设置 CCD1 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera1"
+                IM Out: 0
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20011:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 1 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 5
+                Model File: "./模型/CCD1/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD2外观:
+      resultView: 6
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20021, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20021, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20021, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20020, ebc3edb0-ec80-409d-a75e-792ac8a20021]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20020:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD2 拍照"
+            comment: "在设备配置中设置 CCD2 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera2"
+                IM Out: 1
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20021:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 2 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 1
+                IM Out: 6
+                Model File: "./模型/CCD2/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD3外观:
+      resultView: 7
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20031, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20031, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20031, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20030, ebc3edb0-ec80-409d-a75e-792ac8a20031]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20030:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD3 拍照"
+            comment: "在设备配置中设置 CCD3 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera3"
+                IM Out: 2
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20031:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 3 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 2
+                IM Out: 7
+                Model File: "./模型/CCD3/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD4外观:
+      resultView: 8
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20041, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20041, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20041, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20040, ebc3edb0-ec80-409d-a75e-792ac8a20041]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20040:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD4 拍照"
+            comment: "在设备配置中设置 CCD4 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera4"
+                IM Out: 3
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20041:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 4 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 3
+                IM Out: 8
+                Model File: "./模型/CCD4/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    分类存图:
+      resultView: 5
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20061, output: "Saved File", label: "CCD1 结果图"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20062, output: "Saved File", label: "CCD2 结果图"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20063, output: "Saved File", label: "CCD3 结果图"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20064, output: "Saved File", label: "CCD4 结果图"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20061, ebc3edb0-ec80-409d-a75e-792ac8a20062, ebc3edb0-ec80-409d-a75e-792ac8a20063, ebc3edb0-ec80-409d-a75e-792ac8a20064]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20061:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD1 · 生产存图归档"
+            comment: "保存 IM5 的检测结果图。四路共用整件判定，全部保存。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: true
+                Raw IM: 0
+                Result IM: 5
+                _input_list: ["整件判定"]
+                整件判定: {"Value":"","Show":"隐藏","2D X":"","2D Y":"","3D X":"","3D Y":"","3D Z":"","Digits":"原值","Unit":""}
+                State Source: "整件判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD1_{判定}_{图像类型}"
+                Directory: "./生产存图"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind:
+                整件判定: {Value: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "Verdict"}]}}}
+          ebc3edb0-ec80-409d-a75e-792ac8a20062:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD2 · 生产存图归档"
+            comment: "保存 IM6 的检测结果图。四路共用整件判定，全部保存。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: true
+                Raw IM: 1
+                Result IM: 6
+                _input_list: ["整件判定"]
+                整件判定: {"Value":"","Show":"隐藏","2D X":"","2D Y":"","3D X":"","3D Y":"","3D Z":"","Digits":"原值","Unit":""}
+                State Source: "整件判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD2_{判定}_{图像类型}"
+                Directory: "./生产存图"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind:
+                整件判定: {Value: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "Verdict"}]}}}
+          ebc3edb0-ec80-409d-a75e-792ac8a20063:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD3 · 生产存图归档"
+            comment: "保存 IM7 的检测结果图。四路共用整件判定，全部保存。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: true
+                Raw IM: 2
+                Result IM: 7
+                _input_list: ["整件判定"]
+                整件判定: {"Value":"","Show":"隐藏","2D X":"","2D Y":"","3D X":"","3D Y":"","3D Z":"","Digits":"原值","Unit":""}
+                State Source: "整件判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD3_{判定}_{图像类型}"
+                Directory: "./生产存图"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind:
+                整件判定: {Value: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "Verdict"}]}}}
+          ebc3edb0-ec80-409d-a75e-792ac8a20064:
+            driver: Production Archive
+            version: 4
+            enabled: true
+            name: "CCD4 · 生产存图归档"
+            comment: "保存 IM8 的检测结果图。四路共用整件判定，全部保存。"
+            parameters:
+              value:
+                Mode: "2D"
+                Save Rendered: true
+                Raw IM: 3
+                Result IM: 8
+                _input_list: ["整件判定"]
+                整件判定: {"Value":"","Show":"隐藏","2D X":"","2D Y":"","3D X":"","3D Y":"","3D Z":"","Digits":"原值","Unit":""}
+                State Source: "整件判定"
+                Save Condition: "全部保存"
+                Time Source: "本轮触发时间"
+                File Template: "{时间戳}_CCD4_{判定}_{图像类型}"
+                Directory: "./生产存图"
+                Retention Mode: "Time"
+                Retention Days: 10
+                Max Size GB: 10
+                Shift Schedule: "白班 08:00 17:00"
+                JPEG Quality: 90
+              bind:
+                整件判定: {Value: {_binded: true, _global: false, _target: {_uuid: ebc3edb0-ec80-409d-a75e-792ac8a20003, _variable: [{_array: false, _name: "Verdict"}]}}}

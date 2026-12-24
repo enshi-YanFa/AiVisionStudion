@@ -56,7 +56,11 @@ public sealed class ProductionArchiveOp : IOperator
         }
         var schedule = ArchiveSchedule.Read(parameters);
         var options = new ProductionArchiveOptions(directory, parameters.Int("Retention Days", 10),
-            RetentionMode: retention, MaxBytes: maxBytes) { Schedule = schedule };
+            RetentionMode: retention, MaxBytes: maxBytes)
+        {
+            Schedule = schedule,
+            DirectDirectory = parameters.Bool("Direct Directory", false)
+        };
         var shift = schedule.At(capturedAt);
         var (caption, stem) = fields.Render(capturedAt, mode, Path.GetFileNameWithoutExtension(role), shift);
         var file = ProductionArchive.SaveImage(options, capturedAt, mode, fields.Passed, role, stem, path =>
@@ -69,7 +73,7 @@ public sealed class ProductionArchiveOp : IOperator
 
         SetOutputs(ctx, file, rendered);
         ctx.Log("生产存图完成：" + file, false);
-        var warning = ProductionArchive.TakeMaintenanceWarning(directory);
+        var warning = ProductionArchive.TakeMaintenanceWarning(directory, options.DirectDirectory);
         if (!string.IsNullOrEmpty(warning))
         {
             ctx.Vars.Set("Warning", true);
