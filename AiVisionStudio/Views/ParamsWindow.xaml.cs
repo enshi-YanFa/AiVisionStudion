@@ -40,6 +40,11 @@ public partial class ParamsWindow : Window
         _vm = vm;
         _openController = openController;
         DataContext = vm;
+        if (vm.SelectedOperation?.Driver is "2D Calib Trans" or "2D Unit Conversion")
+        {
+            DistanceGuideButton.Visibility = Visibility.Visible;
+            DistanceGuideButton.IsEnabled = !vm.IsMultiShotProject;
+        }
         if (vm.SelectedOperation?.Driver == "2D Unit Conversion" &&
             vm.AllParameterNodes.FirstOrDefault(n => n.Name == "Field Action") is {} mode)
         {

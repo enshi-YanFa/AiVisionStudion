@@ -190,7 +190,7 @@ public partial class BoardGuideWindow
         {
             await StopPreview();
             var token=calibration.Token;
-            var summary=await Task.Run(()=>Generate(locked,folder,file,limit,token),token);
+            var summary=await Task.Run(()=>Generate(locked,folder,file,limit,token,distance),token);
             ExportedFile=file;
             Status.Text=summary;
             Status.ToolTip=summary;
@@ -205,7 +205,7 @@ public partial class BoardGuideWindow
         }
     }
 
-    internal static string Generate(BoardCapturePlan plan,string directory,string export,double maxError,CancellationToken token)
+    internal static string Generate(BoardCapturePlan plan,string directory,string export,double maxError,CancellationToken token,double distance=0)
     {
         if(plan.Saved(directory).Contains(false) || BoardCapturePlan.Read(directory)!=plan)
             throw new InvalidDataException("拍摄组不完整或已更改。");
@@ -216,6 +216,7 @@ public partial class BoardGuideWindow
             { "Field Directory",directory },{ "File",plan.Single?Path.Combine(directory,plan.Name(0)):"" },
             { "Export File",export },{ "Columns",Number(board.Columns) },{ "Rows",Number(board.Rows) },
             { "Spacing mm",Number(board.Spacing) },{ "Diameter mm",Number(board.Diameter) },
+            { "Effective Distance",Number(distance) },
             { "Light Dots",board.Light?"true":"false" },{ "Max Error mm",Number(maxError) }
         };
         var context=new OpContext { CancellationToken=token };

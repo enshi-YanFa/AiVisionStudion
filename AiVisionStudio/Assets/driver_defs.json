@@ -6019,6 +6019,10 @@
         "default": 0, "min": 0, "depends": { "Record Height": true }
       },
       {
+        "field": "basic", "type": "float", "name": "Effective Distance", "display_name": "有效物距 mm（0 不记录）",
+        "default": 0, "min": 0
+      },
+      {
         "field": "basic",
         "type": "int",
         "name": "Columns",
@@ -6077,6 +6081,7 @@
       }
     ],
     "outputs": [
+      { "name": "标定文件有效物距mm", "type": "float" },
       { "name": "标定板厚度mm", "type": "float" },
       { "name": "标定板垫高mm", "type": "float" },
       { "name": "图案面高度mm", "type": "float" },
@@ -6152,6 +6157,7 @@
       "Record Height": false,
       "Board Thickness": 0,
       "Board Lift": 0,
+      "Effective Distance": 0,
       "Columns": 7,
       "Rows": 7,
       "Spacing mm": 2.5,
@@ -54260,7 +54266,7 @@
         "min": -1, "default": -1, "depends": { "Height Compensation": true, "Height Method": ["单层有效物距估算","单层实测变化率"] }
       },
       {
-        "field": "basic", "type": "float", "name": "Effective Distance", "display_name": "标定时有效物距 (mm)",
+        "field": "basic", "type": "float", "name": "Effective Distance", "display_name": "有效物距 mm（0 读文件）",
         "min": 0, "default": 0, "depends": { "Height Compensation": true, "Height Method": "单层有效物距估算" }
       },
       {
@@ -54386,6 +54392,7 @@
       { "name": "高度补偿方式", "type": "string" },
       { "name": "高度估算", "type": "bool" },
       { "name": "高度补偿系数", "type": "float" },
+      { "name": "补偿有效物距mm", "type": "float" },
       { "name": "板面至物料高差mm", "type": "float" },
       { "name": "补偿前长度mm", "type": "float" },
       { "name": "原始层验证最大误差mm", "type": "float" },
@@ -54404,6 +54411,7 @@
       { "name": "长度补偿量mm", "type": "float" },
       { "name": "相邻层验证最大误差mm", "type": "float" },
       { "name": "相邻层最大间距误差mm", "type": "float" },
+      { "name": "标定文件有效物距mm", "type": "float" },
       { "name": "标定板厚度mm", "type": "float" },
       { "name": "标定板垫高mm", "type": "float" },
       { "name": "图案面高度mm", "type": "float" },

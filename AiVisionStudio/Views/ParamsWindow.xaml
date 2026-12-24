@@ -32,6 +32,9 @@
                     <TextBlock Text="{Binding ToolTitle}" ToolTip="{Binding ToolTitle}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Button x:Name="DistanceGuideButton" Content="反算有效物距" Visibility="Collapsed"
+                            Style="{StaticResource ToolActionButton}" Width="125" Margin="0,0,8,0"
+                            ToolTip="输入两次拍摄的高度差，自动识别两张原图的圆心并估算有效物距" Click="OnDistanceGuide"/>
                     <Button x:Name="HeightGuideButton" Content="多高度标定" Visibility="Collapsed"
                             Style="{StaticResource ToolActionButton}" Width="112" Margin="0,0,8,0"
                             ToolTip="分层拍摄或导入已有单层标定，按图案面高度合并为多高度文件" Click="OnHeightGuide"/>

@@ -30,8 +30,8 @@ internal static class BoxFindChecks
         return (YamlMappingNode)y.Documents.Single().RootNode;
     }
 
-    private static string Area(int x,int y,int width,int height,int angle=0) =>
-        $"Find Mode: 框选查找\nSearch Box: {{rect2d: {{Center: {{X: {x}, Y: {y}}}, Size: {{Width: {width}, Height: {height}}}, Rotation: {angle}}}}}\n";
+    private static string Area(int x,int y,int width,int height,double angle=0) =>
+        FormattableString.Invariant($"Find Mode: 框选查找\nSearch Box: {{rect2d: {{Center: {{X: {x}, Y: {y}}}, Size: {{Width: {width}, Height: {height}}}, Rotation: {angle}}}}}\n");
 
     private static VarPool Detect(Mat image,string driver,string settings,bool expected=true)
     {
@@ -115,6 +115,8 @@ internal static class BoxFindChecks
         Detect(image,Circle,radial+Inward+Rising,false);
         Console.WriteLine("PASS 同心圆、内外方向、明暗反转、半径范围和旧环形卡尺");
         LongRotatedEdge();
+        StrongestBacklitEdge();
+        ConnectedEdgeEnds();
         TightAndUnevenRims();
         LowContrastAndIsolation();
         BindAndReload();
@@ -165,6 +167,78 @@ internal static class BoxFindChecks
         Within(rings[0].Radius,r-4); Within(rings[1].Radius,r);
         Within(((CircleObj)Detect(image,Circle,area+Inward+First).Get("Circle")).Radius,r);
         Console.WriteLine("PASS 贴框圆、旋转起伏圆、实际拟合误差、手动上限、越界拒绝和窄环内外边");
+    }
+
+    // Backlight on the dark side increases the contrast of a wide caliper even
+    // when it only straddles the edge. Shift the window between successive reads.
+    private static void StrongestBacklitEdge()
+    {
+        const int w=1024,h=3400;
+        double slope=Math.Tan(4.93*Math.PI/180);
+        var data=new byte[w*h];
+        for(int y=0;y<h;y++)
+        {
+            double v=y-h*.5;
+            double x0=w*.5-v*slope-3*Math.Cos(v*Math.PI/1390);
+            double dark=49+10*Math.Cos(v*Math.PI/1700);
+            for(int x=0;x<w;x++)
+            {
+                double u=x-x0;
+                double step=Math.Abs(v-.08*u)>1390?0:.5+.5*Math.Tanh(u/3);
+                double background=dark+18*Math.Exp(-Math.Max(0,-u)/57);
+                data[y*w+x]=(byte)Math.Round(background+step*(255-background));
+            }
+        }
+        using var plate=new Mat(h,w,MatType.CV_8UC1);
+        plate.SetArray(data);
+        foreach(int x in new[]{512,499,528,499})
+        {
+            var roi=Area(x,h/2,397,3004,8.057)+"Selection: Strongest\nSearch Direction: LeftToRight\n"+Rising;
+            var found=Detect(plate,Line,roi);
+            var line=(SegmentObj)found.Get("Segment");
+            Require(found.GetDouble("Length")>2700,"最强对比度选到了截短的外边");
+            Require(found.GetDouble("CandidateCount")==1,"同一条外边出现偏斜的重复候选");
+            Within(line.Angle,-85.07,.04);
+            foreach(double y in new[]{380.0,3020.0})
+            {
+                double onLine=line.X1+(line.X2-line.X1)*(y-line.Y1)/(line.Y2-line.Y1);
+                Within(onLine,w*.5-(y-h*.5)*slope,1);
+            }
+        }
+        Console.WriteLine("PASS 逆光长边连续移框、最强对比度、线段两端位置和重复候选");
+    }
+
+    private static void ConnectedEdgeEnds()
+    {
+        const int w=840,h=3100;
+        using var image=new Mat(h,w,MatType.CV_8UC1);
+        var pixels=new byte[w*h];
+        string area=Area(420,1550,316,2800,1.5)+"Search Direction: RightToLeft\nSelection: Strongest\n"+Rising;
+        // With a small continuous drift the upper tip still belongs to the edge.
+        // With a gap, a short collinear reflection must not set the upper endpoint.
+        foreach(bool gap in new[]{false,true})
+        {
+            for(int y=0;y<h;y++)
+            {
+                double axis=420+.0135*(y-1550);
+                double edge=axis+.35*Math.Sin(y/90.0)+(gap?0:3*Math.Clamp((425-y)/120.0,0,1));
+                double dark=56+23*Math.Cos(y/730.0);
+                for(int x=0;x<w;x++)
+                {
+                    double step=y>2910||y<150?0:.5-.5*Math.Tanh((x-edge)/1.5);
+                    if(gap && y<485)
+                        step = y>162 && y<202 ? .5-.5*Math.Tanh((x-axis)/1.5) : 0;
+                    pixels[y*w+x]=(byte)Math.Round(dark+step*(247-dark));
+                }
+            }
+            image.SetArray(pixels);
+            var result=Detect(image,Line,area);
+            var segment=(SegmentObj)result.Get("Segment");
+            Within(Math.Min(segment.Y1,segment.Y2),gap?485:150,35);
+            Within(Math.Max(segment.Y1,segment.Y2),2910,35);
+            if(gap)Detect(image,Line,area+"Min Length: 2600\n",false);
+        }
+        Console.WriteLine("PASS 连续起伏端点、断开反光短段和实际最短线长");
     }
 
     private static void LongRotatedEdge()

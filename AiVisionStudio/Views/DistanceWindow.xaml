@@ -1,0 +1,105 @@
+<Window x:Class="AiVisionStudio.Views.DistanceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="反算有效物距" WindowStartupLocation="CenterOwner" Width="1000" Height="740"
+        MinWidth="880" MinHeight="650" Background="{StaticResource Bg}" Foreground="{StaticResource Text}"
+        FontFamily="Microsoft YaHei UI" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource ToolActionButton}">
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Width" Value="134"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextDim}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Panel}"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="14,12"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <DockPanel>
+                <TextBlock x:Name="Spec" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
+                <TextBlock FontSize="20" FontWeight="SemiBold" Text="两次拍摄反算有效物距"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,12"
+                       Text="适用于普通定焦镜头。固定相机、焦距、对焦和分辨率，整板居中并保持平行。只垂直垫高，勿横移或重新对焦。远心镜头请用多高度实拍。"/>
+        </StackPanel>
+        <Grid Grid.Row="1" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock VerticalAlignment="Center" Text="新增垫高量 (mm)" Margin="0,0,9,0"/>
+                <TextBox x:Name="Lift" Width="104" Height="34" Style="{StaticResource ToolTextBox}"
+                         ToolTip="第二次相对第一次向镜头升高的实际高度差，不加板厚" TextChanged="LiftChanged"/>
+                <TextBlock VerticalAlignment="Center" Text="图像来源" Margin="20,0,9,0"/>
+            </StackPanel>
+            <ComboBox x:Name="Sources" Grid.Column="1" Height="34" SelectionChanged="SourceChanged"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <CheckBox x:Name="Light" Content="亮圆点" VerticalAlignment="Center" Margin="16,0"
+                          ToolTip="黑底亮点时勾选，白底黑点保持关闭" Click="Reset"/>
+                <Button x:Name="ResetButton" Style="{StaticResource Action}" Content="重新开始" Width="98" Click="Reset"/>
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock FontSize="16" FontWeight="SemiBold" Text="1　原位拍摄"/>
+                        <TextBlock x:Name="FirstHint" Style="{StaticResource Hint}" Margin="0,5,0,10"/>
+                    </StackPanel>
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Button x:Name="FirstButton" DockPanel.Dock="Right" Style="{StaticResource Action}" Click="Take"/>
+                        <TextBlock x:Name="FirstInfo" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
+                    </DockPanel>
+                    <Grid Background="#0D1527">
+                        <TextBlock x:Name="FirstEmpty" Text="将完整圆点阵列置于画面中心" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
+                        <Image x:Name="FirstImage" Stretch="Uniform"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Card}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock FontSize="16" FontWeight="SemiBold" Text="2　垫高拍摄"/>
+                        <TextBlock x:Name="SecondHint" Style="{StaticResource Hint}" Margin="0,5,0,10"/>
+                    </StackPanel>
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <Button x:Name="SecondButton" DockPanel.Dock="Right" Style="{StaticResource Action}" Click="Take"/>
+                        <TextBlock x:Name="SecondInfo" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
+                    </DockPanel>
+                    <Grid Background="#0D1527">
+                        <TextBlock x:Name="SecondEmpty" Text="待原位图识别成功后拍摄" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Hint}"/>
+                        <Image x:Name="SecondImage" Stretch="Uniform"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,14,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="270"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="原位图案面有效物距 (mm)" Style="{StaticResource Hint}"/>
+                    <TextBox x:Name="Distance" IsReadOnly="True" Background="Transparent" BorderThickness="0" Padding="0"
+                             Foreground="{StaticResource Accent}" FontSize="24" FontWeight="SemiBold" ToolTip="可选中复制"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="Metrics" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,4,0,0" Foreground="#FFD18A"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <DockPanel Grid.Row="4">
+            <Button DockPanel.Dock="Right" Width="82" Content="关闭" Style="{StaticResource Action}" Click="Dismiss" Margin="8,0,0,0"/>
+            <Button x:Name="UseButton" DockPanel.Dock="Right" Style="{StaticResource Action}" Width="176" Click="UseResult"/>
+            <TextBlock x:Name="Usage" Style="{StaticResource Hint}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -144,7 +144,7 @@ internal sealed record HeightCalibration(string Format, HeightLayer[] Layers)
         }
         var result = a with
         {
-            LiftMm = null, ThicknessMm = null, IsHeightInterpolation = true, Field = field,
+            LiftMm = null, ThicknessMm = null, EffectiveDistanceMm = null, IsHeightInterpolation = true, Field = field,
             PitchPx = a.SpacingMm / scale, ColumnPitchPx = colPitch, RowPitchPx = rowPitch,
             RmsMm = Math.Max(a.RmsMm, b.RmsMm),
             MaxStepErrorMm = Math.Max(a.MaxStepErrorMm, b.MaxStepErrorMm),

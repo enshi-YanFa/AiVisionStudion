@@ -5,6 +5,12 @@ using AiVisionStudio.Services;
 using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
+if (args is ["--distance"])
+{
+    DistanceTests.Run();
+    return;
+}
+
 DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
 var generate = OperatorRegistry.Get("2D Calib Trans");
 var apply = OperatorRegistry.Get("2D Unit Conversion");

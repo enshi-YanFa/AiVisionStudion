@@ -156,6 +156,7 @@ internal static class GuideTests
         var parameters=new ParamsWindow(vm);
         Require(parameters.BoardGuideButton.Visibility==Visibility.Visible,"guide entry");
         Require(parameters.HeightGuideButton.Visibility==Visibility.Visible,"height guide entry");
+        Require(parameters.DistanceGuideButton.Visibility==Visibility.Visible,"generator distance entry");
         foreach(bool single in new[]{true,false})
         {
             var input=single?Path.Combine(dir,"single","P001.png"):Path.Combine(dir,"25");
@@ -209,6 +210,68 @@ internal static class GuideTests
             Dispatcher.PushFrame(loop);
             task.GetAwaiter().GetResult();
         }
+        var original=Path.Combine(dir,"25","P013.png");
+        var lifted=Path.Combine(dir,"raised","P005.png");
+        var distanceFile=Path.Combine(dir,"反算物距.escal");
+        void TestDistance(bool applyMode)
+        {
+            var editor=new DistanceWindow(vm);
+            try
+            {
+                Require(!editor.FirstButton.IsEnabled && !editor.UseButton.IsEnabled,"initial distance controls");
+                editor.Lift.Text="10";
+                Require(editor.FirstButton.IsEnabled && !editor.SecondButton.IsEnabled,"distance first shot");
+                var empty=Path.Combine(dir,"blank.png");
+                using(var blank=new Mat(900,1000,MatType.CV_8UC3,Scalar.White)) Cv2.ImWrite(empty,blank);
+                Pump(editor.AcquireAsync(true,empty,null));
+                Require(editor.FirstImage.Source!=null && !editor.SecondButton.IsEnabled,"unrecognized frame preview");
+                Pump(editor.AcquireAsync(true,null,new DeviceProfile { Name="Test",Protocol="图像文件",File=original,Enabled=true }));
+                Require(vm.CanEdit,"manual camera release");
+                Require(editor.SecondButton.IsEnabled && editor.FirstImage.Source!=null,"distance detection: "+editor.Status.Text);
+                Pump(editor.AcquireAsync(false,original,null));
+                Require(!editor.UseButton.IsEnabled && editor.Result==null,"identical images");
+                Pump(editor.AcquireAsync(false,lifted,null));
+                Require(editor.UseButton.IsEnabled && Math.Abs(editor.Result.DistanceMm-130)<1,"distance: "+editor.Status.Text);
+                editor.Lift.Text="0";
+                Require(editor.Result==null && !editor.UseButton.IsEnabled,"stale distance");
+                editor.Lift.Text="10";
+                Require(editor.UseButton.IsEnabled,"lift edit");
+                Pump(editor.AcquireAsync(false,empty,null));
+                Require(editor.SecondImage.Source!=null && !editor.UseButton.IsEnabled && editor.Result==null,
+                    "failed retake must invalidate previous result");
+                Pump(editor.AcquireAsync(false,lifted,null));
+                Require(editor.UseButton.IsEnabled,"recovered retake");
+                var view=(FrameworkElement)editor.Content;
+                var available=new System.Windows.Size(940,650);
+                view.Measure(available);
+                view.Arrange(new System.Windows.Rect(available));
+                view.UpdateLayout();
+                Require(editor.FirstImage.ActualHeight>120 && editor.SecondImage.ActualHeight>120,"preview size");
+                var bitmap=new RenderTargetBitmap(940,650,96,96,PixelFormats.Pbgra32);
+                bitmap.Render(view);
+                var encoder=new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using(var output=File.Create(Path.Combine(dir,$"distance-{applyMode}.png"))) encoder.Save(output);
+                editor.ApplyResult();
+                var settings=ParamBag.FromYaml((YamlNode)vm.SelectedOperation.ParametersRaw);
+                var distance=LengthCalibration.Number(settings,"Effective Distance",0);
+                Require(Math.Abs(distance-editor.Result.DistanceMm)<.001,"distance parameter precision");
+                if (applyMode)
+                    Require(settings.Bool("Height Compensation") && settings.Str("Height Method")=="单层有效物距估算",
+                        "select single-plane estimate");
+                else
+                {
+                    var folder=Path.Combine(dir,"25");
+                    BoardGuideWindow.Generate(BoardCapturePlan.Read(folder),folder,distanceFile,0,default,distance);
+                    Require(LengthCalibration.Load(distanceFile).EffectiveDistanceMm==distance,"distance export");
+                }
+                Pump(editor.AcquireAsync(true,original,null));
+                Require(editor.Result==null && editor.SecondImage.Source==null,"retake invalidation");
+                Console.WriteLine($"PASS WPF distance (apply={applyMode}), export / writeback {distance:F4} mm");
+            }
+            finally { editor.Close(); }
+        }
+        TestDistance(false);
         Pump(Preview());
         Require(frames==2 && vm.CanEdit && window.Advice.Text.Contains("已定位"),"preview and stop");
         for(int i=1;i<=25;i++)
@@ -238,9 +301,13 @@ internal static class GuideTests
         window.Close();
         vm.AddTool(new AiVisionStudio.Models.ToolNode { Label="2D Unit Conversion" });
         var apply=new ParamsWindow(vm);
+        Require(apply.DistanceGuideButton.Visibility==Visibility.Visible,"application distance entry");
         bool Shown(string key)=>vm.AllParameterNodes.Single(n=>n.Name==key).IsVisible;
         Require(!Shown("Board Height") && !Shown("Product Height"),"inactive height inputs");
         Set("Field Action","输出校正图");
+        Set("File",distanceFile);
+        TestDistance(true);
+        Set("Height Method","多高度实拍");
         Set("Height Compensation","true");
         Require(Shown("Product Height") && !Shown("Board Height") &&
             vm.AllParameterNodes.Single(n=>n.Name=="Product Height").CanBind,"dynamic product height");

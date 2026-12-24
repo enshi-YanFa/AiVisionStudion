@@ -22,6 +22,8 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
     public double? ThicknessMm { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string CameraSource { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? EffectiveDistanceMm { get; init; }
     [JsonIgnore] public bool IsHeightInterpolation { get; init; }
     [JsonIgnore] public bool IsHeightEstimate { get; init; }
     [JsonIgnore] public double Scale => SpacingMm / PitchPx;
@@ -69,6 +71,8 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
 
     public void Check()
     {
+        if (EffectiveDistanceMm is double distance && (!double.IsFinite(distance) || distance <= 0))
+            throw new InvalidDataException("文件中的有效物距必须为正数。");
         if (LiftMm.HasValue != ThicknessMm.HasValue || LiftMm < 0 || ThicknessMm < 0 ||
             !double.IsFinite((LiftMm + ThicknessMm) ?? 0))
             throw new InvalidDataException("标定板垫高与有效厚度必须同时填写，且为非负有限数。");
@@ -106,6 +110,7 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
 
     public void Publish(OpContext ctx)
     {
+        if (EffectiveDistanceMm is double distance) ctx.Vars.Set("标定文件有效物距mm", distance);
         if (LiftMm is double lift && ThicknessMm is double thickness)
         {
             ctx.Vars.Set("标定板厚度mm",thickness);
@@ -148,6 +153,7 @@ internal sealed record LengthCalibration(string Format, int Width, int Height, i
                 "Product Lift" => "物料垫高",
                 "Board Thickness" => "标定板厚度",
                 "Board Lift" => "标定板垫高",
+                "Effective Distance" => "有效物距",
                 "Pixel Area" => "像素面积",
                 "Pixel Length" => "像素长度",
                 _ => Models.DriverCatalog.Translate(key,"2D Calib Trans")

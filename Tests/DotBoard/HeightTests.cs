@@ -220,6 +220,17 @@ internal static class HeightTests
             p.Children["Effective Distance"] = invalid;
             Reject(() => run(p), "invalid effective distance " + invalid);
         }
+        var withDistance = Path.Combine(dir, "含物距.escal");
+        (LengthCalibration.Load(recorded) with { EffectiveDistanceMm = 500 }).Save(withDistance);
+        p.Children["File"] = withDistance;
+        p.Children["Effective Distance"] = "0";
+        var stored = Verify(p, reference * .99, "distance from file");
+        Near((double)stored.Get("补偿有效物距mm"), 500, "stored distance output");
+        p.Children["Effective Distance"] = "250";
+        var manual = Verify(p, reference * .98, "manual distance override");
+        Near((double)manual.Get("补偿有效物距mm"), 250, "manual distance output");
+        Near((double)manual.Get("标定文件有效物距mm"), 500, "file distance output");
+        p.Children["File"] = recorded;
         p.Children.Remove(new YamlScalarNode("Effective Distance"));
         p.Children["Height Method"] = rate;
         p.Add("Scale Rate", "-0.25");
@@ -302,6 +313,11 @@ internal static class HeightTests
         {
             {"IM In","1"}, {"File",multi}, {"Field Action","校正图长度换算"}, {"Pixel Length","0"}
         }, ("Pixel Length",distance,"Distance"));
+        var saved = Parameters(Path.Combine(dir, "含物距.escal"), "单图比例换算");
+        saved.Add("Height Method","单层有效物距估算");
+        saved.Add("Effective Distance","0");
+        saved.Add("Pixel Length","100");
+        var estimate = Add(Apply,"读取单层文件有效物距",saved);
         string path = Path.Combine(dir,"多高度绑定验证.aivs");
         Check(ProjectFile.SaveAll(path,project),"save multi-height project");
         var restored = ProjectFile.Load(path).Single().Operations;
@@ -311,6 +327,7 @@ internal static class HeightTests
         var output = engine.Context.OpOutputs[result.Uuid];
         Near((double)output.Get("被测面高度mm"), Mid, "height binding");
         Near((double)output.Get("实际长度mm"), 100*midScale, "project result");
+        Near((double)engine.Context.OpOutputs[estimate.Uuid].Get("实际长度mm"), 99*lowScale, "project distance fallback");
         Console.WriteLine($"PASS: {path}, Z={Mid:F3} mm, 100 px = {100*midScale:F6} mm");
     }
 }

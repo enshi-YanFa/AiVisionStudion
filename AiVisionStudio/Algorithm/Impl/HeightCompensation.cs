@@ -12,6 +12,7 @@ internal sealed record HeightCompensation(double Product, double Lift)
     private string Method { get; init; } = Measured;
     private double BoardHeight { get; init; }
     private double Factor { get; init; } = 1;
+    private double? DistanceUsed { get; init; }
 
     public static bool Apply(OpContext ctx, ParamBag p, Mat image, HeightCalibration profile,
         LengthCalibration single, Func<LengthCalibration, HeightCompensation, bool> run)
@@ -118,13 +119,16 @@ internal sealed record HeightCompensation(double Product, double Lift)
             throw new ArgumentException($"板面输入与标定文件的 {recorded:G} mm 不符，请核对或填 -1 沿用记录。");
         double delta=input.Plane-z;
         double factor=1;
+        double? used=null;
         if (Math.Abs(delta)>1e-12)
         {
             if (method == Distance)
             {
                 double d=Number("Effective Distance",0);
+                if (d==0) d=data.EffectiveDistanceMm ?? 0;
                 if (!(d>0 && d>delta))
-                    throw new ArgumentException("请输入投影中心至标定图案面的有效物距，且物料表面不能达到或越过投影中心。");
+                    throw new ArgumentException("请反算或输入有效物距，填 0 须在文件中记录物距。物距必须大于向镜头抬高的高度差。");
+                used=d;
                 factor=1-delta/d;
             }
             else
@@ -135,7 +139,7 @@ internal sealed record HeightCompensation(double Product, double Lift)
             }
         }
         if (!(factor>0 && double.IsFinite(factor))) throw new ArgumentException("高度换算比例无效，请核对方向和单位。");
-        return input with { Method=method, BoardHeight=z, Factor=factor };
+        return input with { Method=method, BoardHeight=z, Factor=factor, DistanceUsed=used };
     }
 
     private bool RunEstimate(OpContext ctx, LengthCalibration original, bool inherited,
@@ -167,6 +171,7 @@ internal sealed record HeightCompensation(double Product, double Lift)
         ctx.Vars.Set("被测面高度mm",Plane);
         ctx.Vars.Set("板面至物料高差mm",Plane-BoardHeight);
         ctx.Vars.Set("高度补偿系数",Factor);
+        if (DistanceUsed.HasValue) ctx.Vars.Set("补偿有效物距mm",DistanceUsed.Value);
         if (ctx.Vars.Get("实际长度mm") is double length)
         {
             ctx.Vars.Set("补偿前长度mm",length/Factor);

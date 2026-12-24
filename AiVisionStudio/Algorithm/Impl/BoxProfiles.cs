@@ -31,10 +31,38 @@ internal static partial class BoxSearch
         return a * b <= 0 ? 0 : Math.CopySign(Math.Min(Math.Abs(a), Math.Abs(b)), a);
     }
 
+    // Wide calipers that straddle a sharp edge can report almost identical contrast over
+    // a long plateau. Accept a point only at the actual crossing of the two flank levels.
+    private static bool StepCrossing(double[] sum, int center, int half, int range, int at,
+        int smooth, double change, out double position)
+    {
+        int w = half / 3;
+        double Level(int j, int r) => (sum[center + j + r + 1] - sum[center + j - r]) / (2 * r + 1);
+        double mid = Level(at - half, w) + change * .5;
+        int low = Math.Max(-range - 1, at - half);
+        int high = Math.Min(range + 1, at + half);
+        double prev = Level(low, smooth), best = 0;
+        position = 0;
+        for (int j = low; j < high; j++)
+        {
+            double next = Level(j + 1, smooth);
+            double slope = (next - prev) / change;
+            if (slope >= .25 / half && (prev - mid) * change <= 0 && (next - mid) * change >= 0)
+            {
+                double x = j + (mid - prev) / (next - prev);
+                double delta = (x - at) / half;
+                double score = slope / (1 + 4 * delta * delta);
+                if (Math.Abs(x) <= range + .5 && score > best) { best = score; position = x; }
+            }
+            prev = next;
+        }
+        return best > 0;
+    }
+
     // At each station collect a short strip normal to the candidate, averaging along the tangent.
     // The search is restricted to a band around the seed to avoid jumping to a neighbouring edge.
     private static List<Hit> Scan(Field image, Settings s, PairFeature seed, int targetHalf, int band, int sign,
-        int stations, int strip, CancellationToken token, out double aligned)
+        int stations, int strip, CancellationToken token, out double aligned, bool refineStep = false)
     {
         var hits = new List<Hit>(stations);
         int span = band + targetHalf + targetHalf / 3 + 1;
@@ -117,7 +145,22 @@ internal static partial class BoxSearch
             if (seed.IsCircle && half >= 3 && range == band && Math.Abs(at) == band &&
                 (at < 0 ? prev : next) * sign > response[idx] * sign && Math.Abs(change) > strongEdge) continue;
             double offset = den * sign > 1e-8 ? Math.Clamp(.5 * (next - prev) / den, -.5, .5) : 0;
-            hits.Add(new(c + n * (at + offset), change, i, half, centerChange));
+            double position = at + offset;
+            if (refineStep && half >= 4)
+            {
+                // On noisy, low-contrast strips the averaged peak is more reliable than a
+                // single crossing. Use the latter only when its two levels are separable.
+                int smooth = Math.Min(8, half / 5);
+                double noise = image.Noise / Math.Sqrt(samples * (2 * smooth + 1));
+                if (Math.Abs(change) >= Math.Max(1, 4 * noise))
+                {
+                    if (!StepCrossing(sum, span, half, range, at, smooth, change, out position)) continue;
+                    int measured = Math.Clamp((int)Math.Round(position), -range, range);
+                    change = Response(sum, span + measured, half, false);
+                    if (change * sign < Math.Max(.15, s.MinContrast * .5)) continue;
+                }
+            }
+            hits.Add(new(c + n * position, change, i, half, centerChange));
         }
         // A set of independently maximised local responses is positively biased in noise.
         // The aligned score, sampled before maximisation, must support the edge as well.
@@ -198,7 +241,7 @@ internal static partial class BoxSearch
     private static double Residual(PairFeature f, Point2d p) => f.IsCircle
         ? f.EdgeDistance(p) : Geo.PointToLine(p, f.A, f.B).dist;
 
-    private static PairFeature RobustFit(List<Hit> hits, bool circle, int minimum, double cap)
+    private static PairFeature RobustFit(List<Hit> hits, bool circle, int minimum, double cap, double endContrast = 0)
     {
         for (int iter = 0; iter < 4; iter++)
         {
@@ -208,7 +251,12 @@ internal static partial class BoxSearch
             if (iter == 3) return fit;
             double mad = Median(hits.Select(h => Residual(fit, h.Point)));
             double limit = Math.Max(.65, Math.Min(cap, 3.8 * mad));
-            if (hits.RemoveAll(h => Residual(fit, h.Point) > limit) == 0) return fit;
+            // Only automatic step edges can retain a continuous drift, bounded
+            // by both the sampling scale and the observed segment length.
+            int removed = !circle && endContrast > 0 && cap > limit
+                ? TrimLineHits(hits, fit, limit, Math.Min(cap, 1 + fit.Length * .002), endContrast)
+                : hits.RemoveAll(h => Residual(fit, h.Point) > limit);
+            if (removed == 0) return fit;
         }
         return null;
     }

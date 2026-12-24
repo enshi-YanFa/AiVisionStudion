@@ -72,6 +72,7 @@ public partial class BoardGuideWindow : Window
     private readonly MainViewModel vm;
     private readonly DotPattern pattern;
     private readonly double limit;
+    private readonly double distance;
     private readonly BoardElevation elevation;
     private string folder;
     private BoardCapturePlan locked;
@@ -93,6 +94,7 @@ public partial class BoardGuideWindow : Window
         vm = owner;
         pattern = DotPattern.Read(config);
         limit = LengthCalibration.Number(config,"Max Error mm",0);
+        distance = layer == null ? LengthCalibration.Number(config,"Effective Distance",0) : 0;
         elevation = layer?.Check() ?? BoardElevation.Read(config);
         InitializeComponent();
         WindowScreenBehavior.Attach(this);
@@ -131,7 +133,7 @@ public partial class BoardGuideWindow : Window
     }
 
     private DeviceProfile Camera => (DeviceProfile)((ComboBoxItem)Sources.SelectedItem).Tag;
-    private static string SourceId(DeviceProfile d) => d.Id==Offline ? Offline :
+    internal static string SourceId(DeviceProfile d) => d.Id==Offline ? Offline :
         $"{d.Protocol}|{d.Id}|{d.SerialNumber}|{d.CameraIndex}";
     private BoardCapturePlan Plan
     {

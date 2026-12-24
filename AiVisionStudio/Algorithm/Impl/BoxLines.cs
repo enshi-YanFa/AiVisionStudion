@@ -168,6 +168,55 @@ internal static partial class BoxSearch
         return delta.Count < 6 ? 1 : Math.Clamp(Median(delta) / signed, .08, 1);
     }
 
+    // Discard short fragments separated from the supported edge. Multiple aligned
+    // reflections at one end can otherwise extend a segment across empty space.
+    private static void TrimDetachedEnds(List<Hit> hits, int gap)
+    {
+        int first = 0, end = hits.Count;
+        for (int i = 1; i < hits.Count; i++)
+        {
+            if (hits[i].Station - hits[i - 1].Station <= gap) continue;
+            if (hits[i - 1].Station - hits[first].Station < gap) first = i;
+            else if (hits[^1].Station - hits[i].Station < gap) { end = i; break; }
+        }
+        hits.RemoveRange(end, hits.Count - end);
+        hits.RemoveRange(0, first);
+    }
+
+    // Smooth, connected runs near the tips of a long edge may deviate more than
+    // the straight middle. Require consecutive measurements and a strong response.
+    private static int TrimLineHits(List<Hit> hits, PairFeature fit, double limit, double cap, double contrast)
+    {
+        var n = Normal((fit.B - fit.A) * (1 / fit.Length));
+        double Distance(Hit h) => Math.Abs((h.Point - fit.A).DotProduct(n));
+        bool Supported(Hit h) => Math.Abs(h.Change) >= contrast && Distance(h) <= cap;
+        bool Connected(Hit a, Hit b)
+        {
+            if (b.Station != a.Station + 1 || !Supported(b)) return false;
+            // Limit transverse motion to about four degrees of local drift,
+            // with pixel bounds for very dense or very sparse sampling.
+            var delta = b.Point - a.Point;
+            return Math.Abs(delta.DotProduct(n)) <= Math.Clamp(b.Point.DistanceTo(a.Point) * .07, .65, 1.5);
+        }
+        int kept = 0;
+        for (int start = 0, end; start < hits.Count; start = end)
+        {
+            end = start + 1;
+            if (Supported(hits[start]))
+                while (end < hits.Count && Connected(hits[end - 1], hits[end])) end++;
+            int inliers = 0;
+            for (int i = start; i < end; i++)
+                if (Distance(hits[i]) <= limit) inliers++;
+            // Require at least three ordinary inliers covering at least half of the run.
+            bool keep = end - start >= 6 && 2 * inliers >= end - start;
+            for (int i = start; i < end; i++)
+                if (keep || Distance(hits[i]) <= limit) hits[kept++] = hits[i];
+        }
+        int removed = hits.Count - kept;
+        hits.RemoveRange(kept, removed);
+        return removed;
+    }
+
     private static int FineBand(int half) => Math.Clamp((int)Math.Ceiling(half * FineBandRatio), 2, 48);
 
     private static List<Match> Lines(Field image, Settings s, CancellationToken token, out string rejection)
@@ -251,19 +300,22 @@ internal static partial class BoxSearch
                 if (probe.Count >= sampleCount * s.MinCoverage && small * sign > .72 * Math.Abs(aligned)) half = probeHalf;
             }
             int finalBand = FineBand(half);
-            hits = Scan(image, s, corrected, half, finalBand, sign, stations, strip, token, out aligned);
+            hits = Scan(image, s, corrected, half, finalBand, sign, stations, strip, token, out aligned, refineStep: !s.Thin);
             if (aligned * sign < minSupport) continue;
             double peak = Median(hits.Select(q => Math.Abs(q.Change)));
             double floor = Math.Max(Math.Abs(aligned) * .34, peak * .25);
             hits.RemoveAll(q => q.Change * sign < floor);
             // Do not extend a finite scratch to a stray response far beyond either end.
-            if (hits.Count > minimum)
+            int gap = Math.Max(3, stations / 25);
+            if (autoStep) TrimDetachedEnds(hits, gap);
+            else if (hits.Count > minimum)
             {
-                int gap = Math.Max(3, stations / 25);
                 while (hits.Count > minimum && hits[1].Station - hits[0].Station > gap) hits.RemoveAt(0);
                 while (hits.Count > minimum && hits[^1].Station - hits[^2].Station > gap) hits.RemoveAt(hits.Count - 1);
             }
-            fit = RobustFit(hits, false, minimum, Math.Max(1.25, half * .65));
+            double endContrast = Math.Max(Math.Max(10, 2.5 * image.Noise), peak * .5);
+            fit = RobustFit(hits, false, minimum, Math.Max(1.25, half * .65),
+                autoStep && peak >= endContrast ? endContrast : 0);
             if (fit == null)
             {
                 if (hits.Count < minimum && hits.Count >= Math.Max(5, minimum / 2))

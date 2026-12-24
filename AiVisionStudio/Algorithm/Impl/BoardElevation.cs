@@ -28,13 +28,16 @@ internal sealed record BoardElevation([property: JsonRequired] double LiftMm, [p
                 throw new InvalidDataException($"本组拍摄记录为垫高 {plan.Elevation.LiftMm:G} mm、板厚 {plan.Elevation.ThicknessMm:G} mm，与当前参数不同。请核对拍摄组。");
             height = plan.Elevation;
         }
-        string source = null;
-        if (plan?.Source is { } value && value != "离线原图")
-        {
-            var parts = value.Split('|');
-            source = parts.Length == 4 && !string.IsNullOrWhiteSpace(parts[2])
-                ? parts[0] + "|" + parts[2] : value;
-        }
-        return data with { LiftMm = height?.LiftMm, ThicknessMm = height?.ThicknessMm, CameraSource = source };
+        var distance = LengthCalibration.Number(p,"Effective Distance",0);
+        return data with { LiftMm = height?.LiftMm, ThicknessMm = height?.ThicknessMm,
+            CameraSource = CameraId(plan?.Source), EffectiveDistanceMm = distance > 0 ? distance : null };
+    }
+
+    internal static string CameraId(string value)
+    {
+        if (value == null || value == "离线原图") return null;
+        var parts = value.Split('|');
+        return parts.Length == 4 && !string.IsNullOrWhiteSpace(parts[2])
+            ? parts[0] + "|" + parts[2] : value;
     }
 }
