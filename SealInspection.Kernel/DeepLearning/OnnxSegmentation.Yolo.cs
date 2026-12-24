@@ -6,23 +6,14 @@ namespace SealInspection.DeepLearning;
 public sealed partial class OnnxSegmentation
 {
     private readonly string? prototypeName;
-    private static readonly float[] UnitRgb = Enumerable.Range(0, 256).Select(v => (float)(v / 255d)).ToArray();
-    private sealed class InputBuffer(int length)
-    {
-        public readonly float[] Data = GC.AllocateUninitializedArray<float>(length);
-        public (int Width, int Height) ContentSize;
-    }
-
-    private InputBuffer? yoloInput;
-
     private static void ValidateYolo(ModelContract config, NodeMetadata head, NodeMetadata proto)
     {
         var d = head.Dimensions;
         var p = proto.Dimensions;
-        if (head.ElementType != typeof(float) || proto.ElementType != typeof(float) ||
+        if (!IsFloatingTensor(head) || !IsFloatingTensor(proto) ||
             d.Length != 3 || p.Length != 4 || d[0] != 1 || p[0] != 1 ||
             d[2] <= 0 || p.Skip(1).Any(v => v <= 0))
-            throw new InvalidDataException("需要 YOLO float32 输出 [1,4+类别数+M,N] 和 [1,M,H,W]");
+            throw new InvalidDataException("需要 YOLO FP32 或 FP16 输出 [1,4+类别数+M,N] 和 [1,M,H,W]");
         int classes = d[1] - 4 - p[1];
         if (config.Labels.Length != classes + 1)
             throw new InvalidDataException($"Labels 第 0 项为背景，之后需按模型顺序配置 {classes} 个类别");
@@ -38,7 +29,7 @@ public sealed partial class OnnxSegmentation
         }
     }
 
-    private List<Box> SelectBoxes(ReadOnlySpan<float> data, int n, CancellationToken token)
+    private List<Box> SelectBoxes(FloatValues data, int n, CancellationToken token)
     {
         var boxes = new List<Box>();
         for (int i = 0; i < n; i++)
@@ -65,35 +56,6 @@ public sealed partial class OnnxSegmentation
         return kept;
     }
 
-    private IDisposableReadOnlyCollection<OrtValue> RunYolo(ImageRgb image, int left, int top, int right,
-        int bottom, int rw, int rh, int dx, int dy, CancellationToken token)
-    {
-        int iw = contract.InputWidth, ih = contract.InputHeight;
-        // Concurrent callers must never share a writable input buffer.
-        var buffer = Interlocked.Exchange(ref yoloInput, null) ?? new InputBuffer(3 * iw * ih);
-        try
-        {
-            // Letterbox padding is unchanged until the resized crop changes dimensions.
-            var input = buffer.Data;
-            if (buffer.ContentSize != (rw, rh))
-            {
-                if (rw != iw || rh != ih) Array.Fill(input, 114f / 255);
-                buffer.ContentSize = (rw, rh);
-            }
-            Resize(image, left, top, right, bottom, rw, rh, dx, dy, token, input);
-            using var tensor = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, ih, iw });
-            using var run = new RunOptions();
-            using var registration = token.Register(() => run.Terminate = true);
-            token.ThrowIfCancellationRequested();
-            var timer = System.Diagnostics.Stopwatch.StartNew();
-            var outputs = session.Run(run, new Dictionary<string, OrtValue> { [inputName] = tensor },
-                new[] { outputName, prototypeName! });
-            LastInferenceMs = timer.Elapsed.TotalMilliseconds;
-            return outputs;
-        }
-        finally { Interlocked.CompareExchange(ref yoloInput, buffer, null); }
-    }
-
     private AppearanceResult DetectInstances(ImageRgb image, int left, int top, int right, int bottom,
         byte[]? mask, Annulus? roi, CancellationToken token)
     {
@@ -101,9 +63,9 @@ public sealed partial class OnnxSegmentation
         double scale = Math.Min((double)iw / width, (double)ih / height);
         int rw = Math.Max(1, (int)Math.Round(width * scale)), rh = Math.Max(1, (int)Math.Round(height * scale));
         int dx = (iw - rw) / 2, dy = (ih - rh) / 2;
-        using var outputs = RunYolo(image, left, top, right, bottom, rw, rh, dx, dy, token);
-        var data = outputs[0].GetTensorDataAsSpan<float>();
-        var proto = outputs[1].GetTensorDataAsSpan<float>();
+        using var outputs = RunModel(image, left, top, right, bottom, rw, rh, dx, dy, [outputName, prototypeName!], token);
+        var data = new FloatValues(outputs[0], session.OutputMetadata[outputName]);
+        var proto = new FloatValues(outputs[1], session.OutputMetadata[prototypeName!]);
         int n = session.OutputMetadata[outputName].Dimensions[2];
         var dims = session.OutputMetadata[prototypeName!].Dimensions;
         int ph = dims[2], pw = dims[3];

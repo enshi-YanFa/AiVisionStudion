@@ -111,8 +111,9 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
                 throw new InvalidDataException("当前适配器只接收一个 RGB 图像输入");
             inputName = session.InputNames[0]; outputName = config.OutputName ?? session.OutputNames[0];
             var m = session.InputMetadata[inputName];
-            if (m.ElementType != typeof(float) || m.Dimensions.Length != 4 || m.Dimensions[0] > 1 || m.Dimensions[1] != 3 || (m.Dimensions[2] > 0 && m.Dimensions[2] != config.InputHeight) || (m.Dimensions[3] > 0 && m.Dimensions[3] != config.InputWidth))
-                throw new InvalidDataException("输入尺寸不符合 model.json：需要 [1,3,H,W] float32");
+            halfInput = m.ElementType == typeof(Float16);
+            if (!IsFloatingTensor(m) || m.Dimensions.Length != 4 || m.Dimensions[0] > 1 || m.Dimensions[1] != 3 || (m.Dimensions[2] > 0 && m.Dimensions[2] != config.InputHeight) || (m.Dimensions[3] > 0 && m.Dimensions[3] != config.InputWidth))
+                throw new InvalidDataException("输入尺寸不符合 model.json：需要 [1,3,H,W] FP32 或 FP16");
             if (config.InputName != null && config.InputName != inputName)
                 throw new InvalidDataException($"InputName 与模型不一致，实际为 {inputName}");
             if (!session.OutputMetadata.TryGetValue(outputName, out var output))
@@ -128,8 +129,8 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
             {
                 if (output.Dimensions.Length == 3)
                     throw new InvalidDataException("检测到三维输出，请检查配置 Task 是否应为 instance_segmentation");
-                if (output.ElementType != typeof(float) || output.Dimensions.Length != 4)
-                    throw new InvalidDataException("语义分割输出必须是 [1,C,H,W] float32");
+                if (!IsFloatingTensor(output) || output.Dimensions.Length != 4)
+                    throw new InvalidDataException("语义分割输出必须是 [1,C,H,W] FP32 或 FP16");
                 if (output.Dimensions[1] > 0 && output.Dimensions[1] != contract.Labels.Length)
                     throw new InvalidDataException("输出类别数与 Labels 不一致");
             }
@@ -434,16 +435,17 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
             throw new ArgumentException("RGB数据尺寸或长度错误");
     }
 
-    private float[] Resize(ImageRgb image, int left, int top, int right, int bottom,
-        int iw, int ih, int padX, int padY, CancellationToken token, float[]? destination = null)
+    private void Resize<T>(ImageRgb image, int left, int top, int right, int bottom,
+        int iw, int ih, int padX, int padY, CancellationToken token, Span<T> input)
+        where T : unmanaged, System.Numerics.IFloatingPointIeee754<T>
     {
         int cw = right - left, ch = bottom - top;
-        var input = destination ?? new float[contract.InputWidth * contract.InputHeight * 3];
         if (prototypeName != null && cw == iw && ch == ih)
         {
             // Letterbox at scale 1: split RGB directly into the padded CHW planes.
             int stride = contract.InputWidth, plane = stride * contract.InputHeight;
             var pixels = image.Pixels;
+            var unitRgb = RgbLookup<T>.Values;
             for (int y = 0; y < ih; y++)
             {
                 token.ThrowIfCancellationRequested();
@@ -451,12 +453,12 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
                 int dst = (padY + y) * stride + padX;
                 for (int x = 0; x < iw; x++, src += 3, dst++)
                 {
-                    input[dst] = UnitRgb[pixels[src]];
-                    input[dst + plane] = UnitRgb[pixels[src + 1]];
-                    input[dst + 2 * plane] = UnitRgb[pixels[src + 2]];
+                    input[dst] = unitRgb[pixels[src]];
+                    input[dst + plane] = unitRgb[pixels[src + 1]];
+                    input[dst + 2 * plane] = unitRgb[pixels[src + 2]];
                 }
             }
-            return input;
+            return;
         }
 
         // Reuse the same horizontal interpolation coordinates for every row.
@@ -484,11 +486,10 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
                 {
                     double v = rgb[first + a + c] * (1 - fx) * (1 - fy) + rgb[first + b + c] * fx * (1 - fy)
                              + rgb[next + a + c] * (1 - fx) * fy + rgb[next + b + c] * fx * fy;
-                    input[c * channelSize + dst + x] = ((float)(v / 255) - contract.Mean[c]) / contract.Std[c];
+                    input[c * channelSize + dst + x] = T.CreateTruncating(((float)(v / 255) - contract.Mean[c]) / contract.Std[c]);
                 }
             }
         }
-        return input;
     }
 
     // Common RGB normalization, model execution and pixel decoding for full-frame and ROI inference.
@@ -496,19 +497,11 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
         ImageRgb image, int left, int top, int right, int bottom, CancellationToken token)
     {
         int iw = contract.InputWidth, ih = contract.InputHeight;
-        var input = Resize(image, left, top, right, bottom, iw, ih, 0, 0, token);
-        using var tensor = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, ih, iw }); 
-        using var run = new RunOptions(); using var registration = token.Register(() => run.Terminate = true);
-        token.ThrowIfCancellationRequested(); 
-        var runTimer = System.Diagnostics.Stopwatch.StartNew(); 
-        using var output = session.Run(run, new Dictionary<string, OrtValue> { { inputName, tensor } }, 
-            new[] { outputName }); 
-        LastInferenceMs = runTimer.Elapsed.TotalMilliseconds;
-       
+        using var output = RunModel(image, left, top, right, bottom, iw, ih, 0, 0, [outputName], token);
         var shape = output[0].GetTensorTypeAndShape().Shape;
         if (shape.Length != 4 || shape[0] != 1 || shape[1] != contract.Labels.Length || shape[2] <= 0 || shape[3] <= 0 || shape[2] > 16_000_000 / shape[3]) 
             throw new InvalidDataException("实际输出不是有效的多类分割图");
-        var values = output[0].GetTensorDataAsSpan<float>(); 
+        var values = new FloatValues(output[0], session.OutputMetadata[outputName]); 
         int oh = (int)shape[2], ow = (int)shape[3], classes = (int)shape[1];
         var ids = new byte[ow * oh]; var confidence = new float[ids.Length];
         for (int i = 0; i < ids.Length; i++)
