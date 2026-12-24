@@ -199,6 +199,7 @@ public class CaliperLineOp : IOperator
             _ => (dy, -dx) // 沿卡尺法向
         };
 
+        var transform = AiVisionStudio.Views.ImageRoiTransform.From(p);
         const int search = 20;
         var edgePoints = new List<Point2d>();
         int samples = Math.Max(4, (int)len / 4);
@@ -211,15 +212,16 @@ public class CaliperLineOp : IOperator
             double bestGrad = 0, bestOffset = 0;
             for (int k = -search; k <= search; k++)
             {
-                var x = (int)Math.Round(bx + nx * k);
-                var y = (int)Math.Round(by + ny * k);
+                var sample = transform.ToImage(bx + nx * k, by + ny * k);
+                var x = (int)Math.Round(sample.X);
+                var y = (int)Math.Round(sample.Y);
                 if (x < 1 || y < 1 || x >= blur.Width - 1 || y >= blur.Height - 1) continue;
                 var g = Math.Abs((int)blur.At<byte>(y, x + 1) - blur.At<byte>(y, x - 1))
                       + Math.Abs((int)blur.At<byte>(y + 1, x) - blur.At<byte>(y - 1, x));
                 if (g > bestGrad) { bestGrad = g; bestOffset = k; }
             }
             if (bestGrad >= threshold)
-                edgePoints.Add(new Point2d(bx + nx * bestOffset, by + ny * bestOffset));
+                edgePoints.Add(transform.ToImage(bx + nx * bestOffset, by + ny * bestOffset));
         }
 
         if (edgePoints.Count < 2) { ctx.Log($"1D直线：有效边缘点 {edgePoints.Count} 个，未找到直线", true); return false; }

@@ -6,15 +6,17 @@ namespace AiVisionStudio.Algorithm.Impl;
 internal static class EdgeProfile2D
 {
     internal sealed record Edge(double Offset,double Gradient,Point2d Position);
-    public static List<Edge> Find(Mat gray,Point2d center,Point2d direction,int start,int end,int threshold,string polarity,int width=1)
+    public static List<Edge> Find(Mat gray,Point2d center,Point2d direction,int start,int end,int threshold,string polarity,int width=1,AiVisionStudio.Views.ImageRoiTransform transform=null)
     {
         width=Math.Clamp(width,1,31);var imageWidth=gray.Width;var imageHeight=gray.Height;
+        Point2d Map(double x, double y) => transform?.ToImage(x, y) ?? new Point2d(x, y);
         double Sample(int offset)
         {
             double sum=0;var count=0;
             for(var i=-(width/2);i<=width/2;i++)
             {
-                var x=(int)Math.Round(center.X+direction.X*offset-direction.Y*i);var y=(int)Math.Round(center.Y+direction.Y*offset+direction.X*i);
+                var point=Map(center.X+direction.X*offset-direction.Y*i,center.Y+direction.Y*offset+direction.X*i);
+                var x=(int)Math.Round(point.X);var y=(int)Math.Round(point.Y);
                 if(x>=0&&y>=0&&x<imageWidth&&y<imageHeight){sum+=gray.At<byte>(y,x);count++;}
             }
             return count>0?sum/count:double.NaN;
@@ -26,7 +28,7 @@ internal static class EdgeProfile2D
             var magnitude=polarity.Contains("Bright -> Dark",StringComparison.OrdinalIgnoreCase)||polarity.Contains("white to black",StringComparison.OrdinalIgnoreCase)?-gradient
                 :polarity.Contains("Dark -> Bright",StringComparison.OrdinalIgnoreCase)||polarity.Contains("black to white",StringComparison.OrdinalIgnoreCase)?gradient:Math.Abs(gradient);
             if(double.IsFinite(magnitude)&&magnitude>=Math.Max(1,threshold))
-            {if(best==null||magnitude>Math.Abs(best.Gradient))best=new(offset,gradient,new(center.X+direction.X*offset,center.Y+direction.Y*offset));}
+            {if(best==null||magnitude>Math.Abs(best.Gradient))best=new(offset,gradient,Map(center.X+direction.X*offset,center.Y+direction.Y*offset));}
             else if(best!=null){found.Add(best);best=null;}
         }
         if(best!=null)found.Add(best);return found;
@@ -52,10 +54,11 @@ public sealed class EdgePointFind2DOp:IOperator
         using var gray=Img.ToGray8(image);var rect=EdgeProfile2D.Rect(p,gray);var rad=rect.rotation*Math.PI/180;var direction=new Point2d(Math.Cos(rad),Math.Sin(rad));
         if(p.Str("Search Direction")=="Backward")direction=new(-direction.X,-direction.Y);
         var points=new List<Point2d>();var profiles=Math.Clamp((int)rect.height,1,512);
+        var transform = AiVisionStudio.Views.ImageRoiTransform.From(p);
         for(var i=0;i<profiles;i++)
         {
             var y=(i+.5)*rect.height/profiles-rect.height/2;var center=new Point2d(rect.center.X-direction.Y*y,rect.center.Y+direction.X*y);
-            var edges=EdgeProfile2D.Find(gray,center,direction,-(int)(rect.width/2),(int)(rect.width/2),p.Int("Min Contrast",10),p.Str("Polarity","All"),p.Int("Filter Width",3));
+            var edges=EdgeProfile2D.Find(gray,center,direction,-(int)(rect.width/2),(int)(rect.width/2),p.Int("Min Contrast",10),p.Str("Polarity","All"),p.Int("Filter Width",3),transform);
             if(p.Str("Selection")=="All")points.AddRange(edges.Select(e=>e.Position));else if(EdgeProfile2D.Select(edges,p.Str("Selection","First")) is { } edge)points.Add(edge.Position);
         }
         ctx.Vars.Set("Points",points.Select(q=>(object)new PointObj{X=q.X,Y=q.Y}).ToList());ctx.Vars.Set("Point Count",points.Count);

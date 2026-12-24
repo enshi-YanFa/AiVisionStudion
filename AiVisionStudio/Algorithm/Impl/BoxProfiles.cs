@@ -267,7 +267,7 @@ internal static partial class BoxSearch
     // Signed calipers for saved projects. "Forward" follows the caliper normal or the radial
     // vector, "Backward" reverses it. Traverse in scan order before applying First/Last.
     internal static bool Caliper(Mat gray, ParamBag p, Point2d c, Point2d n, double height, double contrast,
-        out Point2d point, double minOffset = double.NegativeInfinity)
+        AiVisionStudio.Views.ImageRoiTransform transform, out Point2d point, double minOffset = double.NegativeInfinity)
     {
         point = default;
         int pol = Sign(p.Str("Polarity"));
@@ -282,6 +282,13 @@ internal static partial class BoxSearch
             "Auto" => (Math.Abs(n.X) > Math.Abs(n.Y) ? n.X : n.Y) < 0 ? -1 : 1,
             _ => 1
         };
+        // Choose the traversal order in the saved ROI. Map the full scan to the
+        // current image by transforming its center and its (scaled) step vector.
+        if (!transform.IsIdentity)
+        {
+            c = transform.ToImage(c.X, c.Y);
+            n = transform.ToImageVector(n.X, n.Y);
+        }
         double half = Math.Min(height * .5, Math.Max(gray.Width, gray.Height) * 2.0);
         double best = 0;
         double Value(double off)

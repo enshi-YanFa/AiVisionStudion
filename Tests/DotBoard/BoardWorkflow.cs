@@ -15,9 +15,20 @@ internal static class BoardWorkflow
         var ctx = new OpContext();
         using var images = ctx.Images;
         var line = OperatorRegistry.Get("Basic Line Find");
-        SegmentObj Edge(string side)
+        SegmentObj Edge(string side, bool savedCaliper = false)
         {
-            var p=ParamBag.FromYaml(new YamlMappingNode {{"Board Side",side}});
+            var values = new YamlMappingNode {{"Board Side",side}};
+            if (savedCaliper)
+            {
+                // A saved caliper must not shift a board edge already located in the current image.
+                values.Add("Region", new YamlMappingNode {{"line_caliper", new YamlMappingNode()}});
+                values.Add("Position Fix", "true");
+                values.Add("Points Information", new YamlMappingNode {
+                    {"Base Point", new YamlMappingNode {{"Point", new YamlMappingNode {{"X","0"},{"Y","0"}}}}},
+                    {"Run Point", new YamlMappingNode {{"Point", new YamlMappingNode {{"X","50"},{"Y","70"}}}}}
+                });
+            }
+            var p=ParamBag.FromYaml(values);
             ctx.Vars = new();
             if (!line.Run(ctx,p)) throw new Exception("edge");
             return (SegmentObj)ctx.Vars.Get("Segment");
@@ -37,6 +48,13 @@ internal static class BoardWorkflow
             foreach (var (one,two,expected) in new[]{("左边","右边",650),("上边","下边",420)})
             {
                 var a=Edge(one); var b=Edge(two);
+                if (angle == 0)
+                {
+                    var same = Edge(one, savedCaliper: true);
+                    if (Math.Abs(a.X1 - same.X1) + Math.Abs(a.Y1 - same.Y1) +
+                        Math.Abs(a.X2 - same.X2) + Math.Abs(a.Y2 - same.Y2) > 0.01)
+                        throw new Exception("Board edge received a second position correction");
+                }
                 var d=Geo.PointToLine(new((b.X1+b.X2)/2,(b.Y1+b.Y2)/2),new(a.X1,a.Y1),new(a.X2,a.Y2)).dist;
                 if (Math.Abs(d-expected)>2.1) throw new Exception($"wrong contour {d}");
             }

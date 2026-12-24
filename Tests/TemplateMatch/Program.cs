@@ -1,6 +1,7 @@
 using System.IO;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Algorithm.Impl;
+using AiVisionStudio.Views;
 using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
@@ -296,6 +297,7 @@ void Verify(string mode, int angle, bool invert = false, bool blank = false, boo
     double Read(string key) => Convert.ToDouble(ctx.Vars.Get(key));
     Console.WriteLine($"{mode ?? "Legacy"} {angle}° -> {Read("X")}, {Read("Y")}, {Read("Angle"):F2}° score={Read("Score"):F3} {Read("MatchTime"):F1} ms");
     if (ok == blank || (bool)ctx.Vars.Get("MatchStatus") != ok) throw new Exception("Incorrect detection status");
+    if (blank || scale != 1) VerifyPositionFix(ctx.Vars);
     if (!ok) return;
     var expectedX = duplicate && !restrict && Read("X") < 100 ? 58 : x;
     var expected = customOrigin ? new Point2d(
@@ -320,4 +322,45 @@ void Verify(string mode, int angle, bool invert = false, bool blank = false, boo
     var pose = (Dictionary<string,object>)ctx.Vars.Get("FiducialPoint");
     if ((double)pose["Angle"] != Read("ShapeMatch.Angle") || Read("MatchCount") != (duplicate && !restrict ? 2 : 1))
         throw new Exception("Inconsistent results");
+}
+
+static void VerifyPositionFix(VarPool match)
+{
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var runtime = ctx.DeviceRuntime;
+    ctx.OpOutputs["match"] = match;
+    foreach (string field in new[] { "Center", "FiducialPoint" })
+    {
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader($$"""
+            value:
+              Base Point: {Point: {X: 10, Y: 20}, Angle: 90, ScaleX: 2, ScaleY: 4}
+            bind:
+              Run Point:
+                _binded: true
+                _target:
+                  _uuid: match
+                  _variable:
+                    - _name: {{field}}
+            """));
+        var input = ParamBag.FromYaml(yaml.Documents[0].RootNode, null, ctx);
+        ctx.Vars = new VarPool();
+        bool accepted;
+        try { accepted = new PositionFixOp().Run(ctx, input); }
+        catch (InvalidOperationException) when (match.Get("MatchStatus") is false && ctx.Vars.Get("Points Information") == null) { continue; }
+        if (!accepted || match.Get("MatchStatus") is not true) throw new Exception($"Unexpected {field} binding result");
+
+        ctx.OpOutputs["fix"] = ctx.Vars;
+        var roi = ParamBag.FromYaml(new YamlMappingNode { { "Position Fix", "true" } }, null, ctx);
+        roi.Bindings["Points Information"] = ("fix", "Points Information");
+        var mapped = ImageRoiTransform.From(roi).ToImage(new ImageGeometrySelection("segment2d", new(10, 20), new(2, 26)));
+        var origin = new System.Windows.Point(match.GetDouble("X"), match.GetDouble("Y"));
+        // Undoing the base rotation and scales maps (-8, 6) to (3, 2) in template coordinates.
+        var (sin, cos) = Math.SinCos(match.GetDouble("Angle") * Math.PI / 180);
+        var offset = field == "Center" ? new System.Windows.Vector(-8, 6)
+            : new System.Windows.Vector(3 * cos - 2 * sin, 3 * sin + 2 * cos) * match.GetDouble("Scale");
+        if ((mapped.Start - origin).Length > 1e-6 || (mapped.End - origin - offset).Length > 1e-6)
+            throw new Exception($"Incorrect {field} position correction");
+    }
 }

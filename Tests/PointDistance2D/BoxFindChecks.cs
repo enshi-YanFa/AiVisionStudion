@@ -114,12 +114,42 @@ internal static class BoxFindChecks
         Within(Round(radial+Inward+Falling).Radius,77,.5);
         Detect(image,Circle,radial+Inward+Rising,false);
         Console.WriteLine("PASS 同心圆、内外方向、明暗反转、半径范围和旧环形卡尺");
+        PositionFixedCalipers();
         LongRotatedEdge();
         StrongestBacklitEdge();
         ConnectedEdgeEnds();
         TightAndUnevenRims();
         LowContrastAndIsolation();
         BindAndReload();
+    }
+
+    private static void PositionFixedCalipers()
+    {
+        const string pose="Position Fix: true\nPoints Information:\n"+
+            "  Base Point: {Point: {X: 60, Y: 60}}\n"+
+            "  Run Point: {Point: {X: 199.5, Y: 120}, Angle: 90, ScaleX: 2, ScaleY: 2}\n";
+        using var image=new Mat(260,320,MatType.CV_8UC1,Scalar.All(30));
+        Cv2.Rectangle(image,new Rect(180,0,32,260),Scalar.All(190),-1);
+        // 基准图向下扫描，旋转后从右向左穿过亮带。端点沿线投影到实际边缘。
+        const string line=pose+"Region: {line_caliper: {Start: {X: 20, Y: 60}, End: {X: 100, Y: 60}, Caliper Height: 32}}\n";
+        const string auto=line+"Search Direction: Auto\n";
+        SegmentObj Segment(string p) => (SegmentObj)Detect(image,Line,p).Get("Segment");
+        var edge=Segment(auto+Rising);
+        Within(edge.X1,211.5); Within(edge.Y1,40);
+        Within(edge.X2,211.5); Within(edge.Y2,200);
+        Within(Segment(auto+Falling).X1,179.5);
+        Within(Segment(auto+First).X1,211.5);
+        Within(Segment(auto+Last).X1,179.5);
+        Within(Segment(line+Inward+Rising).X1,179.5);
+
+        image.SetTo(Scalar.All(190));
+        Cv2.Circle(image,new Point(170,150),56,Scalar.All(30),-1);
+        const string radial=pose+"Region: {circle_caliper: {Center: {X: 75, Y: 74.75}, Radius: 26, Caliper Height: 16, Caliper Count: 48}}\n";
+        var circle=(CircleObj)Detect(image,Circle,radial+Rising).Get("Circle");
+        Within(circle.CenterX,170); Within(circle.CenterY,150); Within(circle.Radius,56,.5);
+        Within(Detect(image,Circle,radial+Inward+Falling).GetDouble("Radius"),56,.5);
+        Detect(image,Circle,radial+Inward+Rising,false);
+        Console.WriteLine("PASS 位置修正后直线和圆卡尺的坐标、尺寸、方向、极性和选边顺序");
     }
 
     // A complete circle may have little room for a caliper at the four sides.

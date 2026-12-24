@@ -64,6 +64,7 @@ public class LineFindOp : IOperator
         }
         else if (cal != null)
         {
+            var transform = AiVisionStudio.Views.ImageRoiTransform.From(p);
             var s = cal.TryGetValue("Start", out var sv) ? sv as IReadOnlyDictionary<string, object> : null;
             var e = cal.TryGetValue("End", out var ev) ? ev as IReadOnlyDictionary<string, object> : null;
             x1 = N(s, "X", 0); y1 = N(s, "Y", 0);
@@ -81,9 +82,13 @@ public class LineFindOp : IOperator
                 var t = (i + 0.5) / count;
                 var bx = x1 + (x2 - x1) * t;
                 var by = y1 + (y2 - y1) * t;
-                if (BoxSearch.Caliper(blur, p, new(bx,by), new(nx,ny), height, minContrast, out var hit))
+                if (BoxSearch.Caliper(blur, p, new(bx,by), new(nx,ny), height, minContrast, transform, out var hit))
                     pts.Add(hit);
             }
+            // BoardEdge and the full-image fallback already return image coordinates.
+            var start = transform.ToImage(x1, y1);
+            var end = transform.ToImage(x2, y2);
+            (x1, y1, x2, y2) = (start.X, start.Y, end.X, end.Y);
         }
         else
         {
@@ -119,7 +124,7 @@ public class LineFindOp : IOperator
             if (keep.Count >= 2) { pts = keep; fit = LineFitOp.FitLine(pts); }
         }
 
-        // 端点：把原卡尺端点投影到拟合线上
+        // 将当前图像中的端点投影到拟合线上。
         var t1 = (x1 - fit.x) * fit.vx + (y1 - fit.y) * fit.vy;
         var t2 = (x2 - fit.x) * fit.vx + (y2 - fit.y) * fit.vy;
         var seg = new SegmentObj
@@ -175,6 +180,7 @@ public class CircleFindOp : IOperator
 
         if (cal != null)
         {
+            var transform = AiVisionStudio.Views.ImageRoiTransform.From(p);
             var ctr = cal.TryGetValue("Center", out var cv) ? cv as IReadOnlyDictionary<string, object> : null;
             cx0 = N(ctr, "X", gray.Width / 2.0);
             cy0 = N(ctr, "Y", gray.Height / 2.0);
@@ -187,7 +193,7 @@ public class CircleFindOp : IOperator
                 var ang = 2 * Math.PI * i / count;
                 var ca = Math.Cos(ang);
                 var sa = Math.Sin(ang);
-                if (BoxSearch.Caliper(blur, p, new(cx0+ca*r0,cy0+sa*r0), new(ca,sa), height, minContrast, out var hit, -r0))
+                if (BoxSearch.Caliper(blur, p, new(cx0+ca*r0,cy0+sa*r0), new(ca,sa), height, minContrast, transform, out var hit, -r0))
                     pts.Add(hit);
             }
         }
