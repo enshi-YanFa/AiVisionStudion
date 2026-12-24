@@ -57,6 +57,8 @@ public partial class MainViewModel
         IReadOnlyList<DeviceProfile> devices = null;
         DeviceProfile signalDevice = null;
         CaptureSignalGate signals = null;
+        CameraQueueSession queues = null;
+        string queueError = null;
         bool multiRunning = false;
         try
         {
@@ -80,6 +82,8 @@ public partial class MainViewModel
             await DeviceRuntime.RestoreManualTriggersAsync();
             cancellation.Token.ThrowIfCancellationRequested();
             devices = ReadDevices();
+            var queuedCameras = PlanFrameQueues(devices);
+            var independentCall = IndependentQueueCall(devices, queuedCameras);
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
             if (sources.Length > 1) throw new InvalidOperationException("请只启用一个连续运行拍照指令源");
             signalDevice = sources.SingleOrDefault();
@@ -136,6 +140,8 @@ public partial class MainViewModel
             {
                 // 准备相机取流也需要时间，进入循环前再确认已有连接。
                 if (!UseNativeKernel && !CheckInspectionConnections(devices, DeviceRuntime)) return Status;
+                if (queuedCameras.Any(d => !AvailableForInspection(d)))
+                    throw new InvalidOperationException("队列相机未全部就绪，请检查连接后重新启动。" + InspectionWarning);
                 if (HasInspectionWarning)
                 {
                     if (NotifyInspectionOffline != null)
@@ -145,6 +151,8 @@ public partial class MainViewModel
                         cancellation.Token.ThrowIfCancellationRequested();
                         // 提示可能停留较久，尤其要防止在此期间掉线的触发源被当作可用。
                         if (!UseNativeKernel && !CheckInspectionConnections(devices, DeviceRuntime)) return Status;
+                        if (queuedCameras.Any(d => !AvailableForInspection(d)))
+                            throw new InvalidOperationException("队列相机已离线，请检查连接后重新启动。" + InspectionWarning);
                     }
                     if (!UseNativeKernel)
                         DeviceRuntime.FinishInspectionCheck(devices.Where(d => _inspectionOffline.ContainsKey(d.Id)).ToArray(), started: false);
@@ -156,8 +164,18 @@ public partial class MainViewModel
                 if (signalDevice != null) signals = DeviceRuntime.StartCaptureSignals(signalDevice, timeFromSignal);
                 if (!UseNativeKernel) DeviceRuntime.FinishInspectionCheck(devices, started: true);
                 InspectionProgress = 1;
-                SetCycleState(cancellation);
             }
+            if (queuedCameras.Length > 0)
+            {
+                Status = $"正在启动 {queuedCameras.Length} 台相机的硬触发图像队列";
+                var preparing = DeviceRuntime.StartFrameQueuesAsync(queuedCameras, cancellation.Token,
+                    cancellation.Cancel, message => Log(message, true), independentCall);
+                queues = DeviceRuntime.FrameQueues;
+                await preparing;
+                cancellation.Token.ThrowIfCancellationRequested();
+                Log($"图像队列已就绪，等待外部触发：{string.Join("、", queuedCameras.Select(d => d.Name))}");
+            }
+            if (checkDevices) SetCycleState(cancellation);
             StartConfiguredHeartbeats(devices, signalDevice);
             HasRunCurrentProject = true;
             // 自检后已排除的离线相机不能中断其余设备的拍照等待。
@@ -179,6 +197,7 @@ public partial class MainViewModel
                         DeviceRuntime.ModbusProgramCommand = (signalDevice.Id, signalDevice.Register, programNumber);
                 }
                 multiRunning = !UseNativeKernel && Operations.FirstOrDefault()?.Driver == MultiShotSession.Trigger;
+                long before = queues?.Taken ?? 0;
                 try { if (!interrupted) await RunInteractiveAsync(false, signals != null); }
                 finally { DeviceRuntime.ModbusProgramCommand = null; }
                 if (IsExecutionPaused || cancellation.IsCancellationRequested) break;
@@ -186,6 +205,11 @@ public partial class MainViewModel
                 var lost = DeviceRuntime.InterruptedDevices(devices, Log);
                 if (lost.Length > 0)
                 {
+                    if (queues != null)
+                    {
+                        queues.Fail("检测设备断线，已停止队列。请核对在途工件后重新启动。");
+                        break;
+                    }
                     // 丢弃本次失败采集，不重放触发或回传；保留检测触发的回零锁存。
                     await DeviceRuntime.EndCameraBatchAsync();
                     if (!await RecoverDetectionAsync(lost, cancellation.Token)) break;
@@ -213,7 +237,7 @@ public partial class MainViewModel
                     await PrepareAfterCaptureTimeoutAsync(devices, stopOnFailure, cancellation.Token);
                 if (stopOnFailure && !recovered) break;
                 // 识别 NG 也是已交付的一帧。仅在未成功取图或普通轮询时保留等待。
-                if (signals == null && _hikPreviewSource?.State != OpState.Ok)
+                if (signals == null && _hikPreviewSource?.State != OpState.Ok && (queues == null || queues.Taken == before))
                     await Task.Delay(30, cancellation.Token);
             }
         }
@@ -233,6 +257,23 @@ public partial class MainViewModel
         }
         finally
         {
+            if (DeviceRuntime.FrameQueues is { } running)
+            {
+                try { await DeviceRuntime.StopFrameQueuesAsync(); }
+                catch (Exception error)
+                {
+                    queueError = "图像队列释放失败：" + error.Message;
+                    Status = queueError;
+                    Log(queueError, true);
+                }
+                if (_engine.IsPaused) _engine.Stop();
+                if (running.Error != null)
+                {
+                    queueError = "图像队列异常，检测已停止：" + running.Error;
+                    Status = queueError;
+                    Log(queueError, true);
+                }
+            }
             if (multiRunning && !_engine.IsPaused && _engine.Context.Inspection is { Multi: not null } cycle)
             {
                 try { await Task.Run(() => cycle.EndMultiShot(_engine.Context)); }
@@ -269,7 +310,7 @@ public partial class MainViewModel
                 }
             }
         }
-        return null;
+        return queueError;
     }
 
     // 按连续完成的帧之间的实际间隔统计，包含显示和调度时间，不用单个算子耗时反推帧率。

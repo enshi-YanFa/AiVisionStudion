@@ -34,6 +34,10 @@ public static partial class DeviceService
         if (token.IsCancellationRequested)
             return DeviceFrame.Canceled();
 
+        if (snapshot.IsAreaCamera && runtime?.FrameQueues?.TryReadAsync(snapshot, token) is { } queued)
+            return await queued.ConfigureAwait(false);
+        if (snapshot.IsAreaCamera && snapshot.FrameQueueEnabled && runtime?.TracksCaptureSeries == true)
+            throw new InvalidOperationException($"{snapshot.Name}：队列未启动，请使用固定设备和静态调用的采集流程。");
         try
         {
             var frame = await AcquireFrameAsync(snapshot, directory, token, runtime, requestedAt, onCaptureWorker).ConfigureAwait(false);

@@ -182,6 +182,8 @@ public partial class MainViewModel
             Specification = spec,
             ToolTip = name == "IM Out" && DriverCatalog.Get(driver)?.HasOverlayOutput == true
                 ? "跟随输入时在原图上显示标注。另选 IM 会替换该层底图，标注不改变图像像素。"
+                : driver == "ES Device Acquire" && name == "AcquisitionMode" ? "跟随设备使用相机的队列开关。指定队列取图需要硬触发 FrameStart。单次、单步仍直接取图。"
+                : driver == "Parallel Call" && name == "Independent Queues" ? "连续运行时各分支分别取图、检测，不等待其他相机。主程序只放本调用，每个子程序以独立的硬触发队列取图开始。各分支输出只供分站查看，不做整件合并。"
                 : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
                 : BoxSearch.Supports(driver) ? FindHint(name)
                 : driver is DistancePair.Circles or DistancePair.Lines ? name switch

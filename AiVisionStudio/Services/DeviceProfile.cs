@@ -150,6 +150,14 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         get; set;
     }
     public int TimeoutMs { get; set; } = 3000;
+    // 仅在连续运行时按当前流程启动。编辑、手动试拍、单步不创建队列。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FrameQueueEnabled { get; set; }
+    public int FrameQueueCapacity { get; set; } = 8;
+    public int FrameQueueWarningDepth { get; set; }
+    public int FrameQueueReadTimeoutMs { get; set; }
+    public int FrameQueueMaxAgeMs { get; set; }
+    internal int QueueWarningDepth => FrameQueueWarningDepth == 0 ? Math.Min(3, FrameQueueCapacity) : FrameQueueWarningDepth;
     public int CaptureBudgetMs { get; set; }
     public bool CaptureBudgetFromRequest { get; set; }
     public int InspectionDeadlineMs { get; set; }
@@ -314,6 +322,17 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     /// <summary>检查采集输入和面阵触发的必要字段，不假设所有相机支持同一选择器。</summary>
     private void ValidateCamera()
     {
+        if (FrameQueueEnabled && IsAreaCamera)
+        {
+            if (TriggerMode != "硬触发" || TriggerSelector != "FrameStart" || TriggerSource == "Software")
+                throw new ArgumentException($"{Name}：图像队列需要外部硬触发和 FrameStart。");
+            if (FrameQueueCapacity is < 1 or > 256 || FrameQueueWarningDepth < 0 || FrameQueueWarningDepth > FrameQueueCapacity)
+                throw new ArgumentException($"{Name}：图像队列容量须为 1–256 张，预警张数须在 0 到容量之间。");
+            if (FrameQueueReadTimeoutMs is < 0 or > 3600000 || FrameQueueMaxAgeMs is < 0 or > 3600000)
+                throw new ArgumentException($"{Name}：队列取图超时和图像时限须为 0–3600000 ms，0 表示不限制。");
+            if (SupportsCaptureBudget && CaptureBudgetMs > 0)
+                throw new ArgumentException($"{Name}：请将单次取图预算设为 0，改用队列取图超时和图像时限。");
+        }
         if (Protocol is "图像文件" or "点云 PCD" && string.IsNullOrWhiteSpace(File))
             throw new ArgumentException("请选择采集文件");
         if ((Protocol == "USB / DirectShow" || IsAreaCamera) && CameraIndex < 0)

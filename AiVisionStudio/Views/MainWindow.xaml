@@ -904,6 +904,9 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <DockPanel>
+                    <TextBlock x:Name="FrameQueueText" DockPanel.Dock="Right" MaxWidth="235" VerticalAlignment="Center"
+                               FontSize="11" Margin="8,0,0,0" ToolTipService.ShowDuration="60000"
+                               TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                     <TextBlock x:Name="OptStatusText" DockPanel.Dock="Right" MaxWidth="230" VerticalAlignment="Center"
                                FontSize="11" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                     <TextBlock Text="{Binding StatusPath}" Foreground="{StaticResource TextDim}" FontSize="11"

@@ -1018,6 +1018,16 @@ public partial class MainWindow : Window
             try
             {
                 var opt = _vm.DeviceRuntime.OptSummary();
+                var queues = _vm.DeviceRuntime.GetQueueStatus();
+                FrameQueueText.Visibility = queues.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                if (queues.Length > 0)
+                {
+                    var state = queues.Any(q => q.Error != null) ? "异常" : queues.All(q => q.Stopped) ? "已停止" :
+                        queues.Any(q => q.Warning) ? "积压" : "运行中";
+                    FrameQueueText.Text = $"图像队列{state} · {queues.Length} 台 · {queues.Sum(q => q.Depth)}/{queues.Sum(q => q.Capacity)} 张";
+                    FrameQueueText.ToolTip = string.Join("\n\n", queues.Select(q => q.Description));
+                    FrameQueueText.SetResourceReference(TextBlock.ForegroundProperty, state is "异常" or "积压" ? "Warn" : "TextDim");
+                }
                 OptStatusText.Text = opt.Summary;
                 OptStatusText.Visibility = opt.Summary.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 OptStatusText.ToolTip = opt.Details;

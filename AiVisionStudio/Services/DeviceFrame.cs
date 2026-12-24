@@ -18,10 +18,21 @@ public sealed class DeviceFrame : IDisposable
     public string FailureMessage { get; init; }
     internal bool ConnectionFailed { get; init; }
     public double? CaptureElapsedMs { get; internal set; }
+    public ulong? FrameId { get; internal set; }
+    public ulong? DeviceTimestamp { get; internal set; }
+    internal QueueDelivery Delivery { get; set; }
     internal AcquisitionTiming? Timing { get; set; }
+
+    internal void LabelQueuedImage(OpContext context, DeviceProfile device, int slot)
+    {
+        if (Delivery is { } item)
+            context.InputSourceLabels[slot] = $"{device.Name} · 帧 {FrameId} · 排队 {item.WaitMs:F1} ms";
+    }
 
     internal void ConfirmReady(DeviceProfile device, long requestedAt, long readyAt)
     {
+        // 多通道算子需等待最后一个通道，到整批发布时再校验一次先到的帧。
+        if (Delivery is { } delivery) delivery.Owner.CheckAge(delivery.BufferReady, readyAt);
         if (device.TimesCaptureRequest)
             CaptureElapsedMs = CaptureBudget.ConfirmFrameReady(device, requestedAt, readyAt);
         else CaptureElapsedMs ??= Stopwatch.GetElapsedTime(requestedAt, readyAt).TotalMilliseconds;
@@ -32,9 +43,21 @@ public sealed class DeviceFrame : IDisposable
     {
         if (CaptureElapsedMs is not double elapsed) return;
         set("CaptureElapsedMs", elapsed);
+        if (FrameId is ulong id) set("FrameID", id);
+        if (DeviceTimestamp is ulong timestamp) set("DeviceTimestamp", timestamp);
+        if (Delivery is { } delivery)
+        {
+            set("QueueWaitMs", delivery.WaitMs);
+            set("FrameAgeMs", Stopwatch.GetElapsedTime(delivery.BufferReady, readyAt).TotalMilliseconds);
+            set("QueueCount", delivery.Depth);
+            set("QueuePeak", delivery.Peak);
+            set("QueueReceived", delivery.Received);
+            set("QueueTaken", delivery.Taken);
+            set("LostFrameCount", delivery.Missing);
+        }
         if (Timing is { } timing)
         {
-            set("CameraPrepareMs", Stopwatch.GetElapsedTime(requestedAt, timing.WaitStarted).TotalMilliseconds);
+            set("CameraPrepareMs", Stopwatch.GetElapsedTime(Delivery?.CaptureStarted ?? requestedAt, timing.WaitStarted).TotalMilliseconds);
             set("FrameWaitMs", Stopwatch.GetElapsedTime(timing.WaitStarted, timing.BufferReady).TotalMilliseconds);
             set("FrameCopyMs", Stopwatch.GetElapsedTime(timing.BufferReady, timing.CopyFinished).TotalMilliseconds);
             set("FrameHandoffMs", Stopwatch.GetElapsedTime(timing.CopyFinished, readyAt).TotalMilliseconds);

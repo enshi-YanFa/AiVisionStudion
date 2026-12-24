@@ -63,7 +63,11 @@ public sealed class NativeCaptureOp : IOperator
                 foreach (var channel in channels) context.ClearCaptureSlot(channel.Slot);
                 throw;
             }
-            foreach (var entry in completed) PublishOutput(context, entry, requestedAt, readyAt);
+            foreach (var entry in completed)
+            {
+                entry.Frame.LabelQueuedImage(context, entry.Channel.Device, entry.Channel.Slot);
+                PublishOutput(context, entry, requestedAt, readyAt);
+            }
             return true;
         }
         finally

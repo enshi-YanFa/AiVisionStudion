@@ -125,7 +125,23 @@ internal static class Program
             using var frame = camera.Call(manual: mode == "硬触发");
             Check(frame.Image != null && camera.Triggers == 0 && camera.Frees == 1, $"Changed {mode} capture");
         }
-        Console.WriteLine("Verified soft-trigger ownership, cancellation, recovery, concurrency and full-size copy.");
+        foreach (string fault in new[] { "loss", "truncated" })
+        {
+            using var camera = new Camera(mode: "硬触发");
+            camera.Profile.TriggerSelector = "FrameStart";
+            camera.Profile.FrameQueueEnabled = true;
+            camera.Stamp = _ => 12345;
+            using var prepared = camera.Call(queueStart: true);
+            using var first = camera.Call();
+            using var second = camera.Call();
+            Check(camera.Starts == 1 && camera.Clears == 1 && camera.Stops == 0 && camera.Triggers == 0 &&
+                first.FrameId == 1 && second.FrameId == 2 && first.DeviceTimestamp == 12345,
+                "Queued frame identity or stream lifetime");
+            camera.Fault = fault;
+            Reject<InvalidDataException>(() => camera.Call());
+            Check(camera.Closed && camera.Frees == 3, "Leaked invalid hardware frame on " + fault);
+        }
+        Console.WriteLine("Verified soft-trigger ownership, cancellation, recovery, concurrency, full-size copy and queued hardware capture.");
     }
 
     private sealed class Camera : IDisposable
@@ -174,9 +190,10 @@ internal static class Program
             if (mode == "软触发") Set("_soft", Activator.CreateInstance(Nested("SoftTriggerSession"), device, Profile));
         }
 
-        public DeviceFrame Call(bool connect = false, bool manual = false)
+        public DeviceFrame Call(bool connect = false, bool manual = false, bool queueStart = false)
         {
-            var request = Enum.Parse(Nested("CameraRequest"), connect ? "Connect" : manual ? "Manual" : "Capture");
+            if (queueStart) batch.GetType().GetProperty("ReuseFreeRunDevice", Private).SetValue(batch, true);
+            var request = Enum.Parse(Nested("CameraRequest"), queueStart ? "PrepareStream" : connect ? "Connect" : manual ? "Manual" : "Capture");
             try
             {
                 return (DeviceFrame)slot.GetType().GetMethod("Capture").Invoke(slot,

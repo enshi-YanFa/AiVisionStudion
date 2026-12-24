@@ -26,6 +26,13 @@ public sealed class DeviceAcquireOp : IOperator
         if (device.IsAreaCamera)
         {
             device = device.Copy();
+            device.FrameQueueEnabled = p.Str("AcquisitionMode", "跟随设备") switch
+            {
+                "跟随设备" => device.FrameQueueEnabled,
+                "直接采集" => false,
+                "队列取图" => true,
+                _ => throw new ArgumentException("采集方式无效。")
+            };
             device.TriggerMode = p.Str("TriggerMode", device.TriggerMode);
             device.TriggerSource = p.Str("TriggerSource", device.TriggerSource);
             device.TriggerSelector = p.Str("TriggerSelector", device.TriggerSelector);
@@ -92,6 +99,7 @@ public sealed class DeviceAcquireOp : IOperator
             throw;
         }
         frame.WriteTimings(device, ctx.DeviceRuntime, ctx.OperationUuid, requestedAt, readyAt, ctx.Vars.Set);
+        frame.LabelQueuedImage(ctx, device, slot);
         ctx.Vars.Set("IM Out", slot);
         ctx.Vars.Set("Device", device.Name);
         ctx.Log($"设备采集：{device.Name} -> IM{slot}", false);

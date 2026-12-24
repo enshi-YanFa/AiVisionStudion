@@ -191470,6 +191470,7 @@
         "name": "Target Count",
         "default": 2
       },
+      { "field": "basic", "name": "Independent Queues", "display_name": "各相机独立循环", "type": "bool", "default": false },
       {
         "field": "basic",
         "type": "group",
@@ -206024,6 +206025,7 @@
         "name": "IM Out",
         "default": 0
       },
+      { "field": "basic", "name": "AcquisitionMode", "display_name": "连续运行取图方式", "type": "enum", "items": ["跟随设备", "直接采集", "队列取图"], "translate": false },
       { "field": "basic", "name": "TriggerMode", "display_name": "触发模式", "type": "enum", "items": ["连续", "软触发", "硬触发"], "translate": false },
       { "field": "basic", "name": "TriggerSource", "display_name": "硬触发输入源", "type": "enum", "items": ["Line0", "Line1", "Line2", "Line3", "EncoderModuleOut"], "translate": false },
       { "field": "basic", "name": "TriggerSelector", "display_name": "触发选择器", "type": "enum", "items": ["FrameStart", "FrameBurstStart", "LineStart"], "translate": false },
@@ -206038,6 +206040,15 @@
       { "name": "FrameHandoffMs", "display_name": "帧数据交付耗时（ms）", "type": "float" },
       { "name": "MaxCaptureElapsedMs", "display_name": "最长成功采集耗时（ms）", "type": "float" },
       { "name": "TimedCaptureCount", "display_name": "已计时的成功采集次数", "type": "int" },
+      { "name": "FrameID", "display_name": "相机帧号", "type": "int" },
+      { "name": "DeviceTimestamp", "display_name": "相机原始时间戳", "type": "int" },
+      { "name": "QueueCount", "display_name": "出队后剩余张数", "type": "int" },
+      { "name": "QueuePeak", "display_name": "队列峰值", "type": "int" },
+      { "name": "QueueReceived", "display_name": "队列累计接收张数", "type": "int" },
+      { "name": "QueueTaken", "display_name": "队列累计取出张数", "type": "int" },
+      { "name": "QueueWaitMs", "display_name": "本帧排队时间（ms）", "type": "float" },
+      { "name": "FrameAgeMs", "display_name": "收到图像至交付（ms）", "type": "float" },
+      { "name": "LostFrameCount", "display_name": "累计帧号缺口", "type": "int" },
       { "name": "Width", "display_name": "采集宽度（列）", "type": "int" },
       { "name": "Height", "display_name": "采集高度（行）", "type": "int" },
       { "name": "Device", "display_name": "设备名称", "type": "string" },

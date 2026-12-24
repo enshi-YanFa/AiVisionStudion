@@ -13,9 +13,9 @@ public partial class MainViewModel
 
     // Only walk fixed program targets. Never evaluate user scripts, take a frame,
     // open a device or publish outputs while opening the project.
-    private IEnumerable<(ProgramModel Program, Operation Op, OpContext Scope)> StaticRunPaths()
+    private IEnumerable<(ProgramModel Program, Operation Op, OpContext Scope)> StaticRunPaths(bool includeNative = false)
     {
-        if (SelectedProgram == null || UseNativeKernel) yield break;
+        if (SelectedProgram == null || (UseNativeKernel && !includeNative)) yield break;
         var byName = Programs.ToDictionary(p => p.Name, StringComparer.Ordinal);
         var visited = new HashSet<(ProgramModel, OpContext)>();
         var stack = new HashSet<ProgramModel>();

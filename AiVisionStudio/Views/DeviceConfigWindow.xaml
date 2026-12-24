@@ -300,6 +300,52 @@
                   </ComboBox.ItemTemplate>
                 </ComboBox>
                 <Button x:Name="_searchCameras" Content="搜索相机" HorizontalAlignment="Right" Margin="0,4" Click="OnEnumerateCameras" />
+                <GroupBox Header="硬触发图像队列" Style="{StaticResource DeviceSection}">
+                  <StackPanel>
+                    <CheckBox x:Name="_frameQueueEnabled" Content="连续运行时后台取图，按接收顺序交给流程"
+                              IsChecked="{Binding FrameQueueEnabled, Mode=TwoWay}" />
+                    <TextBlock Text="适用于外部硬触发 FrameStart。单次运行、单步和设备试拍仍直接采集。"
+                               TextWrapping="Wrap" Foreground="{DynamicResource TextDim}" Margin="0,4,0,2" />
+                    <StackPanel>
+                      <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=_frameQueueEnabled}" Value="False">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </StackPanel.Style>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="队列容量 (张)" Style="{StaticResource FieldLabel}" />
+                        <TextBox Style="{StaticResource FieldInput}" AutomationProperties.Name="队列容量"
+                                 Text="{Binding FrameQueueCapacity, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                                 ToolTip="每台相机独立缓存 1–256 张完整图像，按分辨率和内存设置。" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="积压预警 (张)" Style="{StaticResource FieldLabel}" />
+                        <TextBox Style="{StaticResource FieldInput}" AutomationProperties.Name="积压预警"
+                                 Text="{Binding FrameQueueWarningDepth, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                                 ToolTip="0 自动取 3 和容量中的较小值。首次达到阈值写日志。" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="等图超时 (ms)" Style="{StaticResource FieldLabel}" />
+                        <TextBox Style="{StaticResource FieldInput}" AutomationProperties.Name="队列等图超时"
+                                 Text="{Binding FrameQueueReadTimeoutMs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                                 ToolTip="从算子请求取图开始，0 表示无来料时持续等待。" />
+                      </DockPanel>
+                      <DockPanel Style="{StaticResource FieldRow}">
+                        <TextBlock Text="图像时限 (ms)" Style="{StaticResource FieldLabel}" />
+                        <TextBox Style="{StaticResource FieldInput}" AutomationProperties.Name="队列图像时限"
+                                 Text="{Binding FrameQueueMaxAgeMs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"
+                                 ToolTip="从 SDK 返回图像到交付 IM，含复制、排队和等待其他通道。0 表示不限制。" />
+                      </DockPanel>
+                      <TextBlock Text="预警填 0 时自动设置。两项时限填 0 时不限制。溢出、帧号异常或超时会停止视觉检测，机台停料需控制器配合。"
+                                 Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="FrameQueueStatusText" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0" />
+                  </StackPanel>
+                </GroupBox>
                 <StackPanel x:Name="OptNetworkSection" Visibility="Collapsed">
                   <TextBlock Text="GigE 传输设置" FontWeight="SemiBold" Margin="0,8,0,4" />
                   <DockPanel Style="{StaticResource FieldRow}">

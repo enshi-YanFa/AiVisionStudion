@@ -41,6 +41,7 @@
   <Import Project="Drivers\OPT\OptCamera.props" />
   <ItemGroup>
     <InternalsVisibleTo Include="OptCameraProbe" />
+    <InternalsVisibleTo Include="FrameQueue" />
     <InternalsVisibleTo Include="DotBoard" />
   </ItemGroup>
 

@@ -37,6 +37,7 @@ public sealed partial class DeviceRuntime : IDisposable
 
     internal void BeginStandaloneCaptureSeries(bool hikPreview)
     {
+        Volatile.Write(ref _lastQueueStatus, []);
         lock (_operationTimings) _operationTimings.Clear();
         _standaloneCaptureSeries = true;
         IsHikPreview = hikPreview;
@@ -220,6 +221,7 @@ public sealed partial class DeviceRuntime : IDisposable
     internal bool ReconcileDevices(IReadOnlyList<DeviceProfile> profiles)
     {
         var devices = profiles.ToDictionary(profile => profile.Id, StringComparer.Ordinal);
+        if (FrameQueues == null) Volatile.Write(ref _lastQueueStatus, []);
         bool listenerStopped = false;
         lock (_gate)
         {
@@ -338,6 +340,8 @@ public sealed partial class DeviceRuntime : IDisposable
 
     internal void Reset(IReadOnlyList<DeviceProfile> keepModbusClients)
     {
+        StopFrameQueuesAsync().GetAwaiter().GetResult();
+        _lastQueueStatus = [];
         _watched.Clear();
         _disconnects.Clear();
         // Dispose 先通知硬触发等待退出，再等待该相机的锁。

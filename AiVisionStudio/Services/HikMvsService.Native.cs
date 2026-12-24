@@ -506,6 +506,9 @@ public static partial class HikMvsService
                 if (token.IsCancellationRequested) return Cancel();
                 if (request == CameraRequest.PrepareStream)
                 {
+                    // 开始新队列时清除上次运行可能残留的 SDK 帧。就绪后逐帧读取，绝不逐张清缓存。
+                    if (hardware && profile.FrameQueueEnabled)
+                        Check(_device.StreamGrabber.ClearImageBuffer(), "清除队列启动前的旧图");
                     keepDevice = true;
                     return new DeviceFrame();
                 }
@@ -546,7 +549,12 @@ public static partial class HikMvsService
                     {
                         long bufferReady = Stopwatch.GetTimestamp();
                         var image = software ? _soft.VerifyFrame(frame, waitStarted, bufferReady, waitMs) : frame.Image;
+                        if (hardware && profile.FrameQueueEnabled &&
+                            (frame.LostPacket != 0 || image == null || frame.FrameLen < image.ImageSize))
+                            throw new InvalidDataException($"海康第 {frame.FrameNum} 帧不完整（丢包 {frame.LostPacket}）。");
                         var copied = CopyImage(_device, image, destination);
+                        copied.FrameId = frame.FrameNum;
+                        copied.DeviceTimestamp = frame.DevTimeStamp;
                         if (ReferenceEquals(copied.Image, destination)) destination = null;
                         copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
                         return copied;

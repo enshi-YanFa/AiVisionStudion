@@ -107,10 +107,20 @@ public partial class MainViewModel : INotifyPropertyChanged
         _recentFile = Path.Combine(settingsDirectory ?? Path.Combine(AppContext.BaseDirectory, "UserData"), "recent-projects.json");
         if (DriverCatalog.Count == 0)
             DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json"));
+        _engine.QueuePreviewReady = (commit, slots) => OnUiAsync(() =>
+        {
+            if (HmiCycleToken.IsCancellationRequested || _disposeRequested) return;
+            commit();
+            _studioRunPanelsPending = true;
+            if (StudioRunDisplaySuspended) return;
+            RefreshSelectedOutputs();
+            foreach (int slot in slots)
+                ImageChanged?.Invoke(this, Images.Has(slot) ? ImageUpdateEventArgs.Loaded(slot) : ImageUpdateEventArgs.Cleared(slot));
+        }).GetAwaiter().GetResult();
         _engine.LocalOperationCompleted += operation =>
         {
             // 连续预览在 FinishRun 一次发布图像和本帧识别结果，避免原图与结果图交替显示。
-            if (operation == _hikPreviewSource ||
+            if (operation == _hikPreviewSource || DeviceRuntime.FrameQueues != null ||
                 (operation.Driver == "ES Device Acquire" && Operations.All(o => !o.Enabled || o == operation)) ||
                 _engine.Context.Shot != null ||
                 (IsCycling && DeviceRuntime.ShotReceivedAt != 0 && !CaptureDiagnostics)) return;
@@ -216,7 +226,9 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (_disposeRequested || _disposed || IsRunning || IsConnectingDevices || !ApplyParameters() || Operations.Count == 0)
             return;
         if (!IsCycling && !CheckBeforeRun()) return;
-        using var cancellation = new CancellationTokenSource();
+        using var cancellation = DeviceRuntime.FrameQueues != null
+            ? CancellationTokenSource.CreateLinkedTokenSource(HmiCycleToken)
+            : new CancellationTokenSource();
         _interactiveCancellation = cancellation;
         IsRunning = true;
         var operations = Operations.ToArray();
@@ -229,7 +241,8 @@ public partial class MainViewModel : INotifyPropertyChanged
             if (!IsCycling && !IsExecutionPaused) await AwaitModelsAsync(cancellation.Token);
             PrepareRun(configurationReady, manualRun);
             if (!IsCycling) HasRunCurrentProject = true;
-            Status = step ? "单步执行中" : "运行中";
+            bool separate = DeviceRuntime.FrameQueues?.IndependentCall != null;
+            Status = step ? "单步执行中" : separate ? "各相机独立运行中，等待硬触发" : "运行中";
             if (UseNativeKernel)
                 await ExecuteNativeAsync(step, Log, cancellation.Token);
             else
@@ -242,7 +255,15 @@ public partial class MainViewModel : INotifyPropertyChanged
             });
             await OnUiAsync(() =>
             {
-                FinishRun(timer.Elapsed);
+                if (separate || (DeviceRuntime.FrameQueues != null && cancellation.IsCancellationRequested))
+                {
+                    // 各站最新帧没有工件关联。取消时的半批图像也不能向 HMI 发布整件结果。
+                    FlushLogs();
+                    RefreshDeferredStudioRunPanels();
+                    if (!cancellation.IsCancellationRequested)
+                        DeviceRuntime.FrameQueues?.Fail("相机独立循环意外结束。");
+                }
+                else FinishRun(timer.Elapsed);
                 keepManualCamera = manualRun && _engine.IsCompleted && ExecutionFailureCount == 0;
                 if (cancellation.IsCancellationRequested)
                     Status = "运行已停止";
@@ -617,7 +638,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         // 单步暂停会在本轮结果发布后选中下一行，取消运行也可能没有经过 FinishRun。
         if ((_selectedOutputsPending || _pinnedOutputPending) && !_disposeRequested && !StudioRunDisplaySuspended)
             RefreshSelectedOutputs(refreshPanel: _pinnedOutputPending);
-        if (_disposeRequested)
+        if (_disposeRequested && DeviceRuntime.FrameQueues == null)
             DisposeIdleResources();
     }
     /// <summary>先请求停止；有运行任务时延迟释放其仍在使用的图像、设备和内核。</summary>
@@ -630,7 +651,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         _cycleCancellation?.Cancel();
         _interactiveCancellation?.Cancel();
         _engine.Stop();
-        if (!IsRunning && !IsConnectingDevices)
+        if (!IsRunning && !IsConnectingDevices && DeviceRuntime.FrameQueues == null)
             DisposeIdleResources();
     }
     /// <summary>仅在空闲时执行一次资源释放，避免停止和关闭之间重复释放缓冲区。</summary>
@@ -1301,6 +1322,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                         continue;
                     node ??= new YamlScalarNode(spec.Name switch
                     {
+                        "AcquisitionMode" => "跟随设备",
                         "TriggerMode" => camera.TriggerMode,
                         "TriggerSource" => camera.TriggerSource,
                         "TriggerSelector" => camera.TriggerSelector,

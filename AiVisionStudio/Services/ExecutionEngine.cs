@@ -543,6 +543,8 @@ public partial class ExecutionEngine
         catch (Exception ex)
         {
             aborted = true;
+            if (Context.DeviceRuntime?.FrameQueues is { IndependentCall: not null } queues)
+                queues.Fail("分支运行失败：" + ex.Message);
             if (_parallelDepth == 0) Context.Inspection?.Fault(Context, ex.Message);
             if (NextOperation is { } op)
             {
@@ -763,6 +765,8 @@ public partial class ExecutionEngine
         }
         catch (Exception ex)
         {
+            if (Context.DeviceRuntime?.FrameQueues is { IndependentCall: not null } queues)
+                queues.Fail($"{op.Name}：{ex.Message}");
             if (traceTicket == null)
                 Trace?.MissingOperation(op, ex, Context);
             Finish(op, false, ex is InspectionOfflineException ? ex.Message : ex.GetType().Name + ": " + ex.Message);

@@ -187,6 +187,9 @@ public partial class ExecutionEngine
         int count = ParallelCallSettings.ReadCount(p.Raw("Target Count"));
         if(_parallelDepth+_frames.Count>=128)throw new InvalidOperationException("子程序调用超过 128 层");
         var initialGlobals=Context.Globals;string callId=Context.OperationUuid;
+        var queues = Context.DeviceRuntime?.FrameQueues;
+        bool independent = _parallelDepth == 0 && queues?.IndependentCall is { } selected && selected == callId;
+        var previews = independent ? new QueuePreview[count] : null;
         if(_callOutputs.Remove(callId,out var previous))foreach(var entry in previous)
             if(_outputVersions.TryGetValue(entry.Key,out var version)&&version==entry.Value)
             {Context.OpOutputs.Remove(entry.Key);_outputVersions.Remove(entry.Key);}
@@ -214,6 +217,16 @@ public partial class ExecutionEngine
                 targets[i-1] = new(name, targetProgram, reads, writes, target.GetValueOrDefault("Show Overlays") is not false);
             }
 
+            if (independent)
+            {
+                // 延迟工位在新一轮首次触发前应显示空图，避免上次停机画面与本次首帧混看。
+                var slots = owners.Keys.ToArray();
+                QueuePreviewReady?.Invoke(() =>
+                {
+                    foreach (int slot in slots) Context.ClearCaptureSlot(slot);
+                    OutputImages(Context).PurgeOwner(callId);
+                }, slots);
+            }
             var workers = (_workerScope ??= new WorkerScope()).Prepare(callId, count);
             int active = 0, peak = 0;
             var progressGate = new object();
@@ -287,6 +300,11 @@ public partial class ExecutionEngine
                 if (Interlocked.Decrement(ref preparing) == 0) start.TrySetResult(true);
                 if (!start.Task.GetAwaiter().GetResult()) return;
                 Context.CancellationToken.ThrowIfCancellationRequested();
+                if (independent)
+                {
+                    RunQueueBranch(branch, queues, previews, index, log);
+                    return;
+                }
                 lock (progressGate) peak = Math.Max(peak, ++active);
                 branch.Watch.Start();
                 try{engine.Run(branch.Program,branch.Logs.Add,Context.CancellationToken);}
@@ -312,13 +330,15 @@ public partial class ExecutionEngine
             void Work(int index)
             {
                 try { RunTarget(index); }
-                catch
+                catch (Exception error)
                 {
                     start.TrySetResult(false);
+                    if (independent && !Context.CancellationToken.IsCancellationRequested)
+                        queues.Fail($"分支 {index + 1}：{error.Message}");
                     throw;
                 }
             }
-            if (count == 1) Work(0);
+            if (count == 1 && !independent) Work(0);
             else
             {
                 // Camera SDKs and inference operators can block synchronously. Give
@@ -340,7 +360,18 @@ public partial class ExecutionEngine
                 {
                     // Even on a partial launch, join before disposing any branch.
                     if (tasks.Count < count) start.TrySetResult(false);
-                    Task.WhenAll(tasks).GetAwaiter().GetResult();
+                    var all = Task.WhenAll(tasks);
+                    try
+                    {
+                        if (independent && tasks.Count == count)
+                            PublishQueuePreviews(callId, previews, all);
+                    }
+                    catch (Exception error)
+                    {
+                        queues.Fail("分支显示失败：" + error.Message);
+                        throw;
+                    }
+                    finally { all.GetAwaiter().GetResult(); }
                 }
             }
             Context.CancellationToken.ThrowIfCancellationRequested();
@@ -445,6 +476,8 @@ public partial class ExecutionEngine
         }
         finally
         {
+            if (previews != null)
+                foreach (var preview in previews) preview?.Dispose();
             foreach(var branch in branches)
             {
                 if (branch == null) continue;

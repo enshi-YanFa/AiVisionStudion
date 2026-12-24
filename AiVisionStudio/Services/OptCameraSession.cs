@@ -268,7 +268,7 @@ internal sealed partial class OptCameraSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
-    internal void Prepare(DeviceProfile profile, CancellationToken token, bool manual = false)
+    internal void Prepare(DeviceProfile profile, CancellationToken token, bool manual = false, bool queueStart = false)
     {
         lock (_gate)
         {
@@ -277,10 +277,14 @@ internal sealed partial class OptCameraSession : IDisposable
                 EnsureConfigured(profile, token);
                 if (manual) ArmSingleFrame(profile);
                 else EndManualStandby();
-                if (_lease.Streaming) return;
+                if (_lease.Streaming)
+                {
+                    if (queueStart) Check(_camera.ClearPayloadBuffer(), "清除队列启动前的旧图");
+                    return;
+                }
                 Check(_camera.StartGrabbing(), "开始取流");
                 _lease.StopGrabbing = _camera.StopGrabbing;
-                if (_singleFrames != null) Check(_camera.ClearPayloadBuffer(), "清除切换模式前的缓存");
+                if (_singleFrames != null || queueStart) Check(_camera.ClearPayloadBuffer(), "清除切换模式前的缓存");
                 RegisterEvents(true);
                 Status.State = "取流中";
             }
@@ -337,11 +341,12 @@ internal sealed partial class OptCameraSession : IDisposable
                     }
                     Check(result, "取图");
                     long ready = Stopwatch.GetTimestamp();
+                    ulong frameId = 0, deviceTimestamp = 0;
                     var image = _lease.CopyPayload(payload, source =>
                     {
                         if (_singleFrames != null && Stopwatch.GetElapsedTime(started, ready).TotalMilliseconds >= profile.TimeoutMs)
                             throw new TimeoutException($"奥普特软触发超时（{profile.TimeoutMs} ms），已丢弃迟到帧。");
-                        return ReadImage(source, destination);
+                        return ReadImage(source, destination, out frameId, out deviceTimestamp);
                     }, _camera.FreePayload, _singleFrames != null && _multipleBuffers);
                     if (ReferenceEquals(image, destination)) destination = null;
                     if (Status.Link.Offline)
@@ -353,7 +358,8 @@ internal sealed partial class OptCameraSession : IDisposable
                     {
                         if (manual) _connection = profile;
                         Status.State = _singleFrames == null ? "取流中" : "软触发待命";
-                        return new DeviceFrame { Image = image, Timing = new(started, ready, Stopwatch.GetTimestamp()) };
+                        return new DeviceFrame { Image = image, FrameId = frameId, DeviceTimestamp = deviceTimestamp,
+                            Timing = new(started, ready, Stopwatch.GetTimestamp()) };
                     }
                     image.Dispose();
                     break;
@@ -390,10 +396,12 @@ internal sealed partial class OptCameraSession : IDisposable
         }
     }
 
-    private Mat ReadImage(IntPtr payload, Mat prepared)
+    private Mat ReadImage(IntPtr payload, Mat prepared, out ulong frameId, out ulong deviceTimestamp)
     {
         var frame = new SciCam.SCI_CAM_PAYLOAD_ATTRIBUTE();
         Check(SciCam.PayloadGetAttribute(payload, ref frame), "读取帧信息");
+        frameId = frame.frameID;
+        deviceTimestamp = frame.timeStamp;
         RecordFrame(payload, frame);
         if (!frame.isComplete || frame.payloadMode != SciCam.SciCamPayloadMode.SciCam_PayloadMode_2D)
             throw new InvalidDataException($"奥普特第 {frame.frameID} 帧不完整或非二维图像");
@@ -550,7 +558,7 @@ internal sealed partial class OptCameraSession : IDisposable
     internal DeviceProfile Connection => null;
     internal static IReadOnlyList<AreaCameraInfo> Enumerate() => throw MissingSdk();
     internal bool Connect(DeviceProfile profile, CancellationToken token) => throw MissingSdk();
-    internal void Prepare(DeviceProfile profile, CancellationToken token, bool manual = false) => throw MissingSdk();
+    internal void Prepare(DeviceProfile profile, CancellationToken token, bool manual = false, bool queueStart = false) => throw MissingSdk();
     internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token, bool manual = false) => throw MissingSdk();
     internal void StopStream() { }
     public void Dispose() { }

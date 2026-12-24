@@ -333,6 +333,11 @@ public sealed partial class DeviceConfigWindow : Window
                 heartbeat?.State == HeartbeatState.TimedOut ? "Warn" : "Text");
         }
         if (!showStatus) return;
+        var queue = camera ? _vm.DeviceRuntime.GetQueueStatus().FirstOrDefault(s => s.DeviceId == device.Id) : null;
+        FrameQueueStatusText.Visibility = queue == null ? Visibility.Collapsed : Visibility.Visible;
+        FrameQueueStatusText.Text = queue?.Description ?? "";
+        FrameQueueStatusText.SetResourceReference(TextBlock.ForegroundProperty,
+            queue is { Warning: true } or { Error: not null } ? "Warn" : "Text");
         ListenerStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Text");
         if (device.Protocol == DeviceProfile.OptProtocol)
         {

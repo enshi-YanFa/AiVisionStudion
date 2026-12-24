@@ -1,0 +1,110 @@
+project_version: 2
+layout:
+  - {IM: 0, title: CCD1, zIndex: 1, left: 0, top: 0, width: 33, height: 50}
+  - {IM: 1, title: CCD2, zIndex: 2, left: 33, top: 0, width: 33, height: 50}
+  - {IM: 2, title: CCD3, zIndex: 3, left: 66, top: 0, width: 33, height: 50}
+  - {IM: 3, title: CCD4, zIndex: 4, left: 0, top: 50, width: 33, height: 50}
+  - {IM: 4, title: CCD5, zIndex: 5, left: 33, top: 50, width: 33, height: 50}
+programs:
+  default: main
+  es_devices: >-
+    [
+    {"Id":"camera1","Name":"CCD1","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD1","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":0,"FrameQueueEnabled":true,"FrameQueueCapacity":8},
+    {"Id":"camera2","Name":"CCD2","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD2","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":1,"FrameQueueEnabled":true,"FrameQueueCapacity":8},
+    {"Id":"camera3","Name":"CCD3","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD3","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":2,"FrameQueueEnabled":true,"FrameQueueCapacity":8},
+    {"Id":"camera4","Name":"CCD4","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD4","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":3,"FrameQueueEnabled":true,"FrameQueueCapacity":8},
+    {"Id":"camera5","Name":"CCD5","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD5","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":4,"FrameQueueEnabled":true,"FrameQueueCapacity":8}
+    ]
+  recipe: []
+  variables: []
+  define:
+    main:
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078000]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078000:
+            driver: Parallel Call
+            name: 五路硬触发队列取图
+            version: 1
+            enabled: true
+            comment: 先按实机配置协议、相机序列号、触发线和边沿。示例仅验证取图，不按到达次序配对产品，不输出分选信号。
+            parameters:
+              value:
+                Target Count: 5
+                Independent Queues: true
+                Target1: {Program: CCD1, IM Write Permission: {IM0: true}}
+                Target2: {Program: CCD2, IM Write Permission: {IM1: true}}
+                Target3: {Program: CCD3, IM Write Permission: {IM2: true}}
+                Target4: {Program: CCD4, IM Write Permission: {IM3: true}}
+                Target5: {Program: CCD5, IM Write Permission: {IM4: true}}
+              bind: {}
+    CCD1:
+      resultView: 0
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078001]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078001:
+            driver: ES Device Acquire
+            version: 1
+            name: CCD1 取图
+            enabled: true
+            comment: 取图后可添加该面的定位和检测工具。仅将帧号用于本相机诊断。
+            parameters:
+              value: {Device: camera1, IM Out: 0}
+              bind: {}
+    CCD2:
+      resultView: 1
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078002]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078002:
+            driver: ES Device Acquire
+            version: 1
+            name: CCD2 取图
+            enabled: true
+            comment: 取图后可添加该面的定位和检测工具。仅将帧号用于本相机诊断。
+            parameters:
+              value: {Device: camera2, IM Out: 1}
+              bind: {}
+    CCD3:
+      resultView: 2
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078003]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078003:
+            driver: ES Device Acquire
+            version: 1
+            name: CCD3 取图
+            enabled: true
+            comment: 取图后可添加该面的定位和检测工具。仅将帧号用于本相机诊断。
+            parameters:
+              value: {Device: camera3, IM Out: 2}
+              bind: {}
+    CCD4:
+      resultView: 3
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078004]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078004:
+            driver: ES Device Acquire
+            version: 1
+            name: CCD4 取图
+            enabled: true
+            comment: 取图后可添加该面的定位和检测工具。仅将帧号用于本相机诊断。
+            parameters:
+              value: {Device: camera4, IM Out: 3}
+              bind: {}
+    CCD5:
+      resultView: 4
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078005]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078005:
+            driver: ES Device Acquire
+            version: 1
+            name: CCD5 取图
+            enabled: true
+            comment: 取图后可添加该面的定位和检测工具。仅将帧号用于本相机诊断。
+            parameters:
+              value: {Device: camera5, IM Out: 4}
+              bind: {}
