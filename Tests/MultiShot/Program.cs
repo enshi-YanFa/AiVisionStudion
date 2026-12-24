@@ -310,7 +310,29 @@ internal static partial class Program
         var shape=Op("Basic Shape Match","{IM In: 1, Model File: missing-test-fixture.aiv2dmodel}");
         ops=[trigger,capture,crop,policy,shape,delay,summary];
         Expect(Cycle(1,91,2,true).Last()[8]==4 && delay.State!=OpState.Ok, "missing model must fault"); Ready();
-        Console.WriteLine("PASS bound false, NG replacement, circle miss continues, missing model aborts");
+        var temp = Directory.CreateTempSubdirectory("aivs-multishot-match-");
+        var modelPath = Path.Combine(temp.FullName, "target.png");
+        try
+        {
+            using var model = new Mat(32, 32, MatType.CV_8UC1, Scalar.Black);
+            Cv2.Circle(model, new Point(16, 16), 9, Scalar.White, -1);
+            File.WriteAllBytes(modelPath, model.ImEncode(".png"));
+            shape.ParametersRaw = new YamlMappingNode
+            {
+                { "value", new YamlMappingNode { { "IM In", "1" }, { "Model File", modelPath }, { "Match Method", "Gray" } } }
+            };
+            Image(0, true);
+            var reply = Cycle(1,91,2).Last();
+            var match = e.Context.OpOutputs[shape.Uuid];
+            Expect(reply[4] == 2 && delay.State == OpState.Ok && match.Get("Result") is false &&
+                match.Get("MatchStatus") is false && match.Get("MatchCount") is 0 &&
+                match.Get("X") == null && match.Get("Y") == null && match.Get("Center") == null &&
+                match.Get("ShapeMatch.X") == null && match.Get("ShapeMatch.Y") == null && match.Get("FiducialPoint") == null,
+                "template miss must continue as NG without publishing coordinates");
+            Ready();
+        }
+        finally { File.Delete(modelPath); temp.Delete(); }
+        Console.WriteLine("PASS bound false, NG replacement, circle and template misses continue, missing model aborts");
         trigger.ParametersRaw=Data("{value: {Device: PLC, Reply Address: 12, Shots: 2}}");
         Expect(Cycle(fail:true).Length==0,"overlapping addresses");
         var old = Op("ES Device Exchange","{Device: PLC, Action: 读取检测触发（回零复位）, Value: 1}");

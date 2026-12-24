@@ -325,7 +325,7 @@
   "Basic Roberts Filter": "Roberts滤波",
   "Basic Rotate": "图像旋转",
   "Basic Sauvola Threshold": "Sauvola二值化",
-  "Basic Shape Match": "形状模板匹配",
+  "Basic Shape Match": "模板匹配",
   "Basic Shape Model": "形状模板创建",
   "Basic Sharpen": "图像锐化",
   "Basic 16Gray To 8Gray": "16位转8位",

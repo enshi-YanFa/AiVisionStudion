@@ -743,6 +743,15 @@ public partial class ExecutionEngine
             }
             if (success || op.Driver == "Parallel Call" || implementation is IInspectionOperator && Context.Vars.Get("InspectionCompleted") is true)
                 Context.OpOutputs[op.Uuid] = Context.Vars;
+            else if (op.Driver == "Basic Shape Match" && Context.Vars.Get("PresenceState") is string)
+            {
+                // Publish completed presence diagnostics only. Never expose failed poses.
+                var status = new VarPool();
+                foreach (var key in new[] { "PresenceState", "ConfirmedFrames", "ImageQuality", "EnhancedRetry",
+                    "FeatureCoverage", "KeyRegionCoverage", "MatchConfidence", "MatchDiagnostic", "MatchStatus" })
+                    status.Set(key, Context.Vars.Get(key));
+                Context.OpOutputs[op.Uuid] = status;
+            }
             if (!deferred)
                 Finish(op, success, errors.Count > 0 ? string.Join("; ", errors) : "返回 NG");
         }
@@ -817,7 +826,9 @@ public partial class ExecutionEngine
     {
         // Failed operators expose status, never stale or partially computed measurement values.
         var completedInspection = implementation is IInspectionOperator && Context.OpOutputs.TryGetValue(op.Uuid, out var inspection) && inspection.Get("InspectionCompleted") is true;
-        var output = (op.State == OpState.Ok || op.Driver is "Call" or "Parallel Call" || completedInspection) && Context.OpOutputs.TryGetValue(op.Uuid, out var values) ? values : new VarPool();
+        var presenceStatus = op.Driver == "Basic Shape Match" && Context.OpOutputs.TryGetValue(op.Uuid, out var status)
+            && status.Get("PresenceState") is string && status.Get("MatchStatus") is false;
+        var output = (op.State == OpState.Ok || op.Driver is "Call" or "Parallel Call" || completedInspection || presenceStatus) && Context.OpOutputs.TryGetValue(op.Uuid, out var values) ? values : new VarPool();
         if (output.Get("Result") == null)
             output.Set("Result", op.State == OpState.Ok);
         if (output.Get("Warning") == null)

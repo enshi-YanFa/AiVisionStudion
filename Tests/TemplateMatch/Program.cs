@@ -1,0 +1,323 @@
+using System.IO;
+using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
+using OpenCvSharp;
+using YamlDotNet.RepresentationModel;
+
+using var model = new Mat(82, 106, MatType.CV_8UC1, Scalar.All(34));
+Cv2.Rectangle(model, new Rect(8, 8, 24, 63), Scalar.All(220), -1);
+Cv2.Rectangle(model, new Rect(10, 50, 85, 21), Scalar.All(220), -1);
+Cv2.Circle(model, new Point(67, 22), 13, Scalar.All(145), -1);
+Cv2.Circle(model, new Point(20, 19), 6, Scalar.All(34), -1);
+var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".aiv2dmodel");
+Cv2.ImEncode(".bmp", model, out var bytes);
+File.WriteAllBytes(file, bytes);
+try
+{
+    Verify(null, 0);
+    Verify("Gray", 37);
+    Verify("Shape", 37);
+    Verify("Shape", -62);
+    Verify("Shape", 0, invert: true);
+    Verify("Shape", 0, blank: true);
+    Verify("Shape", 0, duplicate: true);
+    Verify("Shape", 0, duplicate: true, restrict: true);
+    Verify("Gray", 0, duplicate: true, restrict: true);
+    VerifyOptions();
+    VerifyShapeOptions();
+    VerifyPresence();
+    VerifyRefinement();
+    VerifyScaleAndMask();
+    var custom = TemplateOrigin.Write(bytes, new Point2d(67.25, 22));
+    if (!TemplateOrigin.Write(custom, null).SequenceEqual(bytes)) throw new Exception("Reset failed");
+    File.WriteAllBytes(file, custom);
+    Verify("Shape", -62, customOrigin:true);
+    Verify("Gray", 37, customOrigin:true);
+    Verify("Shape", 37, customOrigin:true, scale:1.2);
+    Verify("Gray", -62, customOrigin:true, scale:.8);
+}
+finally { File.Delete(file); }
+
+void VerifyPresence()
+{
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var runtime = ctx.DeviceRuntime;
+    var op = new ShapeMatchOp();
+    var settings = new YamlMappingNode {
+        {"Model File",file},{"Match Method","Shape"},{"Presence Check","true"},
+        {"Shape Start Angle","0"},{"Shape End Angle","0"},{"Presence Frames","3"}
+    };
+    var stamp = typeof(OpContext).GetProperty("FrameStartedAt",System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    var start = DateTimeOffset.UtcNow;
+    using var frame = new Mat(180,240,MatType.CV_8UC1,Scalar.All(34));
+    using (var roi = new Mat(frame,new Rect(40,50,model.Width,model.Height))) model.CopyTo(roi);
+    void Check(int index,Mat image,string expected)
+    {
+        stamp.SetValue(ctx,start.AddMilliseconds(index*100));
+        ctx.SetImage(0,image.Clone());
+        bool found = op.Run(ctx,ParamBag.FromYaml(settings));
+        if (found != (expected=="存在") || !Equals(ctx.Vars.Get("PresenceState"),expected) ||
+            !found && ctx.Vars.Get("X")!=null || found && ctx.Vars.GetDouble("MatchConfidence")<.6)
+            throw new Exception($"Frame {index}: {ctx.Vars.Get("MatchDiagnostic")}");
+    }
+    Check(0,frame,"等待确认");
+    Check(0,frame,"等待确认");
+    Check(1,frame,"等待确认");
+    Check(2,frame,"存在");
+    using var white = new Mat(frame.Size(),frame.Type(),Scalar.All(255));
+    Check(3,white,"无法判定");
+    Check(4,frame,"等待确认");
+    using var other = new Mat(frame.Size(),frame.Type(),Scalar.All(120));
+    Cv2.Circle(other,new Point(30,30),15,Scalar.White,-1);
+    Check(5,other,"等待确认");
+    Check(6,other,"等待确认");
+    Check(7,other,"不存在");
+    Console.WriteLine("Presence confirmation passed");
+}
+
+void VerifyRefinement()
+{
+    const double x = 154.38, y = 123.72, angle = 13.67, ratio = 1.037;
+    using var matrix = Cv2.GetRotationMatrix2D(new Point2f(53,41), -angle, ratio);
+    matrix.Set(0,2,matrix.At<double>(0,2)+x-53);
+    matrix.Set(1,2,matrix.At<double>(1,2)+y-41);
+    foreach (string method in new[]{"Gray","Shape"})
+    {
+        var ctx = new OpContext();
+        using var images = ctx.Images;
+        using var devices = ctx.DeviceRuntime;
+        var source = new Mat();
+        ctx.SetImage(0,source);
+        Cv2.WarpAffine(model,source,matrix,new Size(300,240),borderValue:Scalar.All(34));
+        var values = new YamlMappingNode
+        {
+            {"Model File",file},{"Match Method",method},{"Search Profile","Accurate"},
+            {"Scale Search","true"},{"Scale Minimum","0.9"},{"Scale Maximum","1.1"},{"Scale Increment","0.1"},
+            {method+" Start Angle","0"},{method+" End Angle","25"}
+        };
+        bool Run() => new ShapeMatchOp().Run(ctx,ParamBag.FromYaml(values));
+        double Read(string name) => Convert.ToDouble(ctx.Vars.Get(name));
+        if (!Run()) throw new Exception("Refinement missed " + method);
+        Console.WriteLine($"{method} refine {Read("X"):F3}, {Read("Y"):F3}, {Read("Angle"):F3}, {Read("Scale"):F4}, {Read("Score"):F4}");
+        if (Math.Abs(Read("X")-x)>.8 || Math.Abs(Read("Y")-y)>.8 ||
+            Math.Abs(Read("Angle")-angle)>.6 || Math.Abs(Read("Scale")-ratio)>.01)
+            throw new Exception("Refined pose inaccurate: "+method);
+        values.Add(method=="Shape" ? "Shape Min Score" : "Min Score","1");
+        if (Run() || ctx.Vars.Get("X") != null || ctx.Vars.Get("CandidateScore") == null ||
+            !ctx.Vars.Get("MatchDiagnostic").ToString().Contains("最高候选")) throw new Exception("Unsafe failure outputs");
+        Console.WriteLine(ctx.Vars.Get("MatchDiagnostic"));
+    }
+}
+
+void VerifyShapeOptions()
+{
+    bool Match(string mode = "LegacyOutline", string grain = "AutoGrain", bool border = false,
+        bool partial = false, int visible = 70, int contrast = 0, int low = 20, int x = 25, bool cover = false, bool blank = false)
+    {
+        var ctx = new OpContext();
+        using var images = ctx.Images;
+        using var devices = ctx.DeviceRuntime;
+        var source = new Mat(150, 170, MatType.CV_8UC1, Scalar.All(34));
+        ctx.SetImage(0, source);
+        int width = Math.Min(model.Width, source.Width - x);
+        using var dst = new Mat(source, new Rect(x,30,width,model.Height));
+        using var src = new Mat(model, new Rect(0,0,width,model.Height));
+        if (!blank) src.CopyTo(dst);
+        if (cover) Cv2.Rectangle(dst, new Rect(50,0,45,42), Scalar.All(34), -1);
+        var values = new YamlMappingNode
+        {
+            {"Model File",file}, {"Match Method","Shape"}, {"Outline Mode",mode}, {"Feature Grain",grain},
+            {"Edge Threshold","80"}, {"Edge Low",low.ToString()}, {"Search Contrast",contrast.ToString()},
+            {"Partial Match",partial.ToString()}, {"Allow Border",border.ToString()}, {"Visible Percent",visible.ToString()},
+            {"Shape Start Angle","0"}, {"Shape End Angle","0"}, {"Shape Min Score","0.9"}
+        };
+        bool ok = new ShapeMatchOp().Run(ctx, ParamBag.FromYaml(values));
+        if (ok && (Math.Abs(Convert.ToDouble(ctx.Vars.Get("X")) - x - 53) > 1 ||
+                   Math.Abs(Convert.ToDouble(ctx.Vars.Get("Y")) - 71) > 1))
+            throw new Exception("False shape match");
+        return ok;
+    }
+    foreach (string mode in new[]{"AutoOutline","AllEdges","MainOutline","OuterOnly","EnhancedOutline"})
+    foreach (string grain in new[]{"AutoGrain","CoarseGrain","MediumGrain","FineGrain"})
+        if (!Match(mode,grain)) throw new Exception(mode + " " + grain);
+    try { Match(low:90); throw new Exception("Invalid low threshold accepted"); }
+    catch (ArgumentException ex) when (ex.Message.Contains("低阈值")) { }
+    if (Match(contrast:1020) || !Match(contrast:5)) throw new Exception("Search gradient gate");
+    if (Match(x:96) || !Match(x:96,border:true) || Match(x:96,border:true,visible:100))
+        throw new Exception("Border coverage");
+    if (!Match(cover:true,partial:true,visible:60) || Match(cover:true,partial:true,visible:100) ||
+        Match(blank:true,partial:true,border:true)) throw new Exception("Partial support");
+    Console.WriteLine("Shape modes, contrast, grain, border and partial coverage OK");
+}
+
+void VerifyScaleAndMask()
+{
+    using var alpha = new Mat(model.Size(), MatType.CV_8UC1, Scalar.All(255));
+    Cv2.Rectangle(alpha, new Rect(44,0,48,44), Scalar.All(0), -1);
+    using var packed = new Mat();
+    Cv2.Merge(new[] {model, model, model, alpha}, packed);
+    Cv2.ImEncode(".png", packed, out var masked);
+    File.WriteAllBytes(file, masked);
+    using var changed = model.Clone();
+    Cv2.Rectangle(changed, new Rect(48,4,40,36), Scalar.All(250), -1);
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var devices = ctx.DeviceRuntime;
+    foreach (var ratio in new[] { .8, 1.2 })
+    {
+        using var scaled = new Mat();
+        Cv2.Resize(changed, scaled, new Size(), ratio, ratio, ratio < 1 ? InterpolationFlags.Area : InterpolationFlags.Linear);
+        var source = new Mat(200,280,MatType.CV_8UC1,Scalar.All(34));
+        ctx.SetImage(0,source);
+        using var target = new Mat(source, new Rect(77,48,scaled.Width,scaled.Height));
+        scaled.CopyTo(target);
+        foreach (var mode in new[] { "Gray", "Shape" })
+        foreach (var profile in new[] { "Fast", "Balanced", "Accurate" })
+        {
+            var values = new YamlMappingNode
+            {
+                {"Model File", file}, {"Match Method", mode}, {"Search Profile", profile},
+                {"Scale Search", "true"}, {"Scale Minimum","0.8"}, {"Scale Maximum","1.2"}, {"Scale Increment","0.1"},
+                {"Shape Start Angle","0"}, {"Shape End Angle","0"}, {"Shape Num Matches","2"}, {"Num Matches","2"},
+                {"Min Score","0.9"}, {"Shape Min Score","0.85"}
+            };
+            bool ok = new ShapeMatchOp().Run(ctx, ParamBag.FromYaml(values));
+            double Read(string name) => Convert.ToDouble(ctx.Vars.Get(name));
+            Console.WriteLine($"{mode} {profile} expected {ratio} got {Read("Scale")} score {Read("Score"):F4}");
+            if (!ok || Read("MatchCount") != 1 || Math.Abs(Read("Scale")-ratio)>.001 ||
+                Math.Abs(Read("X")-77-scaled.Width*.5)>1 || Math.Abs(Read("Y")-48-scaled.Height*.5)>1 ||
+                Read("Width")!=scaled.Width || Read("Height")!=scaled.Height)
+                throw new Exception("Masked scale search failed");
+            var point = (Dictionary<string,object>)ctx.Vars.Get("FiducialPoint");
+            if ((double)point["ScaleX"] != Read("Scale")) throw new Exception("Wrong downstream scale");
+        }
+    }
+}
+
+void VerifyOptions()
+{
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var devices = ctx.DeviceRuntime;
+    var source = new Mat(220,360,MatType.CV_8UC1,Scalar.All(34));
+    ctx.SetImage(0,source);
+    foreach (var x in new[] { 20,200 })
+    {
+        using var roi = new Mat(source, new Rect(x,60,model.Width,model.Height));
+        model.CopyTo(roi);
+    }
+    var values = new YamlMappingNode { { "Model File", file }, { "Check Count", "true" } };
+    bool Run() => new ShapeMatchOp().Run(ctx, ParamBag.FromYaml(values));
+    double Read(string name) => Convert.ToDouble(ctx.Vars.Get(name));
+    foreach (var mode in new[] { "Gray", "Shape" })
+    {
+        values.Children["Match Method"] = new YamlScalarNode(mode);
+        var key = mode == "Gray" ? "Num Matches" : "Shape Num Matches";
+        values.Children[key] = new YamlScalarNode("1");
+        values.Children["Count Upper"] = new YamlScalarNode("1");
+        if (Run() || Read("DetectedCount") != 2 || Read("MatchCount") != 1 || ctx.Vars.Get("CountOK") is not false)
+            throw new Exception("Excess target hidden by output cap");
+        values.Children[key] = new YamlScalarNode("2");
+        values.Children["Count Upper"] = new YamlScalarNode("2");
+        values.Children["Match Order"] = new YamlScalarNode("RightFirst");
+        if (!Run() || Read("X") != 253 || Read("Matched Num") != 2) throw new Exception("Right first");
+        values.Children["Match Order"] = new YamlScalarNode("LeftFirst");
+        if (!Run() || Read("X") != 73) throw new Exception("Left first");
+    }
+    using var affine = Cv2.GetRotationMatrix2D(new Point2f(53,41),0,1);
+    affine.Set(0,2,110.3);
+    affine.Set(1,2,85.7);
+    Cv2.WarpAffine(model,source,affine,source.Size(),borderValue:Scalar.All(34));
+    values.Children["Match Method"] = new YamlScalarNode("Gray");
+    values.Add("Sub Pixel","true");
+    if (!Run() || Math.Abs(Read("X")-163.3)>.15 || Math.Abs(Read("Y")-126.7)>.15)
+        throw new Exception("Subpixel refinement");
+    Console.WriteLine($"Subpixel {Read("X"):F3}, {Read("Y"):F3}");
+    values.Children["Match Method"] = new YamlScalarNode("Shape");
+    values.Add("Limit Levels","true");
+    values.Add("Num Levels","2");
+    values.Add("Shape Angle Step","3");
+    if (!Run() || Math.Abs(Read("X")-163.3)>.5 || Math.Abs(Read("Y")-126.7)>.5)
+        throw new Exception("Shape refinement");
+    Console.WriteLine($"Shape {Read("X"):F3}, {Read("Y"):F3}");
+    values.Add("Match Timeout","1");
+    try { Run(); throw new Exception("Expected timeout"); }
+    catch (TimeoutException) { Console.WriteLine("Timeout OK"); }
+}
+
+void Verify(string mode, int angle, bool invert = false, bool blank = false, bool duplicate = false, bool restrict = false, bool customOrigin = false, double scale = 1)
+{
+    const int x = 187, y = 109;
+    using var affine = Cv2.GetRotationMatrix2D(new Point2f(53,41), -angle, scale);
+    affine.Set(0, 2, affine.At<double>(0,2) + x - 53);
+    affine.Set(1, 2, affine.At<double>(1,2) + y - 41);
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var devices = ctx.DeviceRuntime;
+    var source = new Mat();
+    ctx.SetImage(0, source);
+    Cv2.WarpAffine(model, source, affine, new Size(320,240), borderValue: Scalar.All(34));
+    if (invert) Cv2.BitwiseNot(source, source);
+    if (blank) source.SetTo(Scalar.All(34));
+    if (duplicate)
+    {
+        using var left = new Mat(source, new Rect(5, 68, model.Width, model.Height));
+        model.CopyTo(left);
+    }
+    var values = new YamlMappingNode { { "Model File", file }, { "Display Rect Region", "true" }, { "Display Contours", "true" } };
+    if (scale != 1)
+    {
+        var ratio = scale.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        values.Add("Scale Search","true");
+        values.Add("Scale Minimum",ratio);
+        values.Add("Scale Maximum",ratio);
+    }
+    if (mode != null) values.Add("Match Method", mode);
+    if (mode == "Gray" && angle != 0) { values.Add("Gray Start Angle", "-90"); values.Add("Gray End Angle", "90"); }
+    if (duplicate) values.Add(mode == "Shape" ? "Shape Num Matches" : "Num Matches", "2");
+    if (restrict)
+    {
+        values.Add("Use Region", "true");
+        values.Add("Region", new YamlMappingNode
+        {
+            { "Type", "rect2d" },
+            { "rect2d", new YamlMappingNode
+                {
+                    { "Center", new YamlMappingNode { { "X", "187" }, { "Y", "109" } } },
+                    { "Size", new YamlMappingNode { { "Width", "24" }, { "Height", "24" } } },
+                    { "Rotation", "0" }
+                }
+            }
+        });
+    }
+    if (invert) values.Add("Polarity", "Ignore Global Polarity");
+    bool ok = new ShapeMatchOp().Run(ctx, ParamBag.FromYaml(values));
+    double Read(string key) => Convert.ToDouble(ctx.Vars.Get(key));
+    Console.WriteLine($"{mode ?? "Legacy"} {angle}° -> {Read("X")}, {Read("Y")}, {Read("Angle"):F2}° score={Read("Score"):F3} {Read("MatchTime"):F1} ms");
+    if (ok == blank || (bool)ctx.Vars.Get("MatchStatus") != ok) throw new Exception("Incorrect detection status");
+    if (!ok) return;
+    var expectedX = duplicate && !restrict && Read("X") < 100 ? 58 : x;
+    var expected = customOrigin ? new Point2d(
+        x + scale * (14.25 * Math.Cos(angle*Math.PI/180) + 19 * Math.Sin(angle*Math.PI/180)),
+        y + scale * (14.25 * Math.Sin(angle*Math.PI/180) - 19 * Math.Cos(angle*Math.PI/180))) : new Point2d(expectedX,y);
+    // Resizing to integral dimensions can shift the detected center by another half pixel.
+    double tolerance = scale == 1 ? 1 : 1.5;
+    if (customOrigin)
+    {
+        File.WriteAllBytes(file, bytes);
+        if (!new ShapeMatchOp().Run(ctx, ParamBag.FromYaml(values))) throw new Exception("Missing center");
+        var cx = Read("X"); var cy = Read("Y"); var score = Read("Score");
+        File.WriteAllBytes(file, TemplateOrigin.Write(bytes, new Point2d(67.25,22)));
+        if (!new ShapeMatchOp().Run(ctx, ParamBag.FromYaml(values))) throw new Exception("Missing origin");
+        var (sin,cos) = Math.SinCos(Read("Angle")*Math.PI/180);
+        if (Math.Abs(Read("X") - cx - scale*(14.25*cos + 19*sin)) > 1e-6 ||
+            Math.Abs(Read("Y") - cy - scale*(14.25*sin - 19*cos)) > 1e-6 ||
+            Math.Abs(Read("Score") - score) > 1e-6) throw new Exception("Origin transform or score");
+    }
+    if (Math.Abs(Read("X") - expected.X) > tolerance || Math.Abs(Read("Y") - expected.Y) > tolerance || Math.Abs(Read("Angle") - angle) > 2)
+        throw new Exception("Incorrect pose");
+    var pose = (Dictionary<string,object>)ctx.Vars.Get("FiducialPoint");
+    if ((double)pose["Angle"] != Read("ShapeMatch.Angle") || Read("MatchCount") != (duplicate && !restrict ? 2 : 1))
+        throw new Exception("Inconsistent results");
+}
