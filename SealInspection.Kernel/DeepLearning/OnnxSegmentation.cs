@@ -1,27 +1,72 @@
 using Microsoft.ML.OnnxRuntime;
 using SealInspection.Contracts;
-using System.Collections.Concurrent;
+using System.Text.Json.Serialization;
 using System.Text.Json;
 namespace SealInspection.DeepLearning;
 
 public sealed record ModelContract
 {
-    public int InputWidth { get; init; } = 640; public int InputHeight { get; init; } = 640;
+    public int InputWidth { get; init; } = 1184; public int InputHeight { get; init; } = 1184;
     public string[] Labels { get; init; } = ["背景", "局部暗穴外观", "局部凸亮外观", "焊道不连续外观", "划痕"];
     public float[] Mean { get; init; } = [.485f, .456f, .406f]; public float[] Std { get; init; } = [.229f, .224f, .225f];
     public bool OutputIsLogits { get; init; } = true; public float Confidence { get; init; } = .65f;
     public int MinAreaPixels { get; init; } = 20; public int CropMarginPixels { get; init; } = 32;
     public string Layout { get; init; } = "NCHW"; public string? OutputName { get; init; }
+    public string Task { get; init; } = "semantic_segmentation";
+    public string? InputName { get; init; }
+    public string? PrototypeName { get; init; }
+    public float MaskThreshold { get; init; } = .5f;
+    public float NmsIou { get; init; } = .45f;
+    // GPU Tensor Core acceleration is opt-in: rounding can change borderline detections.
+    public bool UseTf32 { get; init; }
     public string? Experiment { get; init; }
     public bool ProductionValidated { get; init; } = false;
-    public void Validate() { if (Layout != "NCHW" || InputWidth < 32 || InputHeight < 32 || InputWidth > 2048 || InputHeight > 2048 || Mean.Length != 3 || Std.Length != 3 || Std.Any(v => !float.IsFinite(v) || v <= 0) || Mean.Any(v => !float.IsFinite(v)) || Labels.Length < 2 || Labels.Length > 255 || Confidence <= 0 || Confidence > 1 || MinAreaPixels < 1 || CropMarginPixels < 0) throw new ArgumentException("模型配置无效；需要 float RGB NCHW 分割模型"); }
+    public void Validate()
+    {
+        if (Task is not ("semantic_segmentation" or "instance_segmentation"))
+            throw new InvalidDataException($"无法识别的分割任务 Task={Task}");
+        if (Layout != "NCHW" || InputWidth is < 32 or > 2048 || InputHeight is < 32 or > 2048 ||
+            Mean is not { Length: 3 } || Std is not { Length: 3 } ||
+            Std.Any(v => !float.IsFinite(v) || v <= 0) || Mean.Any(v => !float.IsFinite(v)) ||
+            Labels is not { Length: >= 2 and <= 255 } || Labels.Any(string.IsNullOrWhiteSpace) ||
+            !(Confidence > 0 && Confidence <= 1) || MinAreaPixels < 1 || CropMarginPixels < 0)
+            throw new InvalidDataException("请检查模型尺寸、归一化参数、Labels、Confidence 和面积设置");
+        if (Task != "instance_segmentation") return;
+        if (string.IsNullOrWhiteSpace(InputName) || string.IsNullOrWhiteSpace(OutputName) ||
+            string.IsNullOrWhiteSpace(PrototypeName) || OutputName == PrototypeName)
+            throw new InvalidDataException("实例分割需配置 InputName、OutputName 和独立的 PrototypeName");
+        if (OutputIsLogits || Mean.Any(v => v != 0) || Std.Any(v => v != 1))
+            throw new InvalidDataException("YOLO 需要 RGB / 255，Mean 全 0，Std 全 1，OutputIsLogits 为 false");
+        if (!(NmsIou > 0 && NmsIou <= 1 && MaskThreshold > 0 && MaskThreshold < 1))
+            throw new InvalidDataException("NmsIou 需在 (0,1]，MaskThreshold 需在 (0,1)");
+    }
 }
-public sealed class OnnxSegmentation : IAppearanceDetector
+public sealed partial class OnnxSegmentation : IAppearanceDetector
 {
     readonly InferenceSession session; readonly ModelContract contract; readonly string inputName, outputName, sha;
     public ModelContract Contract => contract;
     public double LastInferenceMs { get; private set; }
-    public static ModelContract LoadContract(string path) => JsonSerializer.Deserialize<ModelContract>(File.ReadAllText(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("模型配置为空");
+    public static ModelContract LoadContract(string path)
+    {
+        var json = File.ReadAllText(path);
+        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        try
+        {
+            var config = JsonSerializer.Deserialize<ModelContract>(json, options)
+                ?? throw new InvalidDataException("模型配置为空");
+            if (config.Task == "instance_segmentation")
+            {
+                var strict = new JsonSerializerOptions(options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+                config = JsonSerializer.Deserialize<ModelContract>(json, strict)!;
+            }
+            config.Validate();
+            return config;
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"模型配置 {path} 解析失败：{ex.Message}", ex);
+        }
+    }
     /// <summary>
     /// 模型加载
     /// </summary>
@@ -33,13 +78,17 @@ public sealed class OnnxSegmentation : IAppearanceDetector
         config.Validate(); contract = config; 
         using var opts = new SessionOptions { 
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL, IntraOpNumThreads = Math.Min(4, Environment.ProcessorCount) };
-        if (device == InferenceDevice.Cuda)
+        if (device == InferenceDevice.Gpu)
         {
+            // UpdateOptions already loads the CUDA provider and its native dependencies.
+            CudaDependencies.Prepare(AppContext.BaseDirectory);
             using var cuda = new OrtCUDAProviderOptions();
-            cuda.UpdateOptions(new Dictionary<string, string>{
-                {"device_id","0"},{"cudnn_conv_algo_search","HEURISTIC"}
-                ,{"cudnn_conv_use_max_workspace","0"}
-                ,{"use_tf32","0"}
+            cuda.UpdateOptions(new Dictionary<string, string>
+            {
+                { "device_id", "0" },
+                { "cudnn_conv_algo_search", "HEURISTIC" },
+                { "cudnn_conv_use_max_workspace", config.UseTf32 ? "1" : "0" },
+                { "use_tf32", config.UseTf32 ? "1" : "0" }
             });
             opts.AppendExecutionProvider_CUDA(cuda);
         }
@@ -62,10 +111,29 @@ public sealed class OnnxSegmentation : IAppearanceDetector
                 throw new InvalidDataException("当前适配器只接收一个 RGB 图像输入");
             inputName = session.InputNames[0]; outputName = config.OutputName ?? session.OutputNames[0];
             var m = session.InputMetadata[inputName];
-            if (m.ElementType != typeof(float) || m.Dimensions.Length != 4 || m.Dimensions[0] > 1 || m.Dimensions[1] != 3 || (m.Dimensions[2] > 0 && m.Dimensions[2] != config.InputHeight) || (m.Dimensions[3] > 0 && m.Dimensions[3] != config.InputWidth))
-                throw new InvalidDataException("输入尺寸不符合 model.json：需要 [1,3,H,W] float32");
-            if (!session.OutputMetadata.TryGetValue(outputName, out var output) || output.ElementType != typeof(float) || output.Dimensions.Length != 4) throw new InvalidDataException("输出必须是 [1,C,H,W] float32 logits/probabilities；YOLO实例分割需单独适配器");
-            if (output.Dimensions[1] > 0 && output.Dimensions[1] != contract.Labels.Length) throw new InvalidDataException("输出类别数与 Labels 不一致");
+            halfInput = m.ElementType == typeof(Float16);
+            if (!IsFloatingTensor(m) || m.Dimensions.Length != 4 || m.Dimensions[0] > 1 || m.Dimensions[1] != 3 || (m.Dimensions[2] > 0 && m.Dimensions[2] != config.InputHeight) || (m.Dimensions[3] > 0 && m.Dimensions[3] != config.InputWidth))
+                throw new InvalidDataException("输入尺寸不符合 model.json：需要 [1,3,H,W] FP32 或 FP16");
+            if (config.InputName != null && config.InputName != inputName)
+                throw new InvalidDataException($"InputName 与模型不一致，实际为 {inputName}");
+            if (!session.OutputMetadata.TryGetValue(outputName, out var output))
+                throw new InvalidDataException($"找不到模型输出 {outputName}");
+            if (config.Task == "instance_segmentation")
+            {
+                prototypeName = config.PrototypeName!;
+                if (!session.OutputMetadata.TryGetValue(prototypeName, out var proto))
+                    throw new InvalidDataException($"找不到掩膜原型输出 {prototypeName}");
+                ValidateYolo(config, output, proto);
+            }
+            else
+            {
+                if (output.Dimensions.Length == 3)
+                    throw new InvalidDataException("检测到三维输出，请检查配置 Task 是否应为 instance_segmentation");
+                if (!IsFloatingTensor(output) || output.Dimensions.Length != 4)
+                    throw new InvalidDataException("语义分割输出必须是 [1,C,H,W] FP32 或 FP16");
+                if (output.Dimensions[1] > 0 && output.Dimensions[1] != contract.Labels.Length)
+                    throw new InvalidDataException("输出类别数与 Labels 不一致");
+            }
             sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(modelPath)));
         }
         catch
@@ -93,6 +161,7 @@ public sealed class OnnxSegmentation : IAppearanceDetector
         if (left < 0 || top < 0 || right > image.Width || bottom > image.Height)
             throw new ArgumentException("焊道上下文裁剪范围超出相机图像，请修改ROI");
         int cw = right - left, ch = bottom - top;
+        if (prototypeName != null) return DetectInstances(image, left, top, right, bottom, null, roi, token);
         var (ow, oh, ids, confidence) = Predict(image, left, top, right, bottom, token);
         var labels = new byte[image.Width * image.Height]; var scores = new float[cw * ch];
         for (int y = top; y < bottom; y++) { token.ThrowIfCancellationRequested(); for (int x = left; x < right; x++) if (roi.Contains(x, y)) { int px = Math.Min(ow - 1, (int)((x - left + .5) * ow / cw)), py = Math.Min(oh - 1, (int)((y - top + .5) * oh / ch)), p = py * ow + px; labels[y * image.Width + x] = ids[p]; scores[(y - top) * cw + x - left] = confidence[p]; } }
@@ -119,6 +188,7 @@ public sealed class OnnxSegmentation : IAppearanceDetector
     public AppearanceResult DetectFullFrame(ImageRgb image, CancellationToken token)
     {
         ValidateImage(image);
+        if (prototypeName != null) return DetectInstances(image, 0, 0, image.Width, image.Height, null, null, token);
         var (outputWidth, outputHeight, classes, probabilities) =
             Predict(image, 0, 0, image.Width, image.Height, token);
 
@@ -214,7 +284,7 @@ public sealed class OnnxSegmentation : IAppearanceDetector
         };
     }
 
-    /// <summary>按原图 ROI 的包围框推理，仅对实际选中像素计算连通域和面积。</summary>
+    /// <summary>按原图 ROI 的包围框推理，仅统计选中像素。</summary>
     public AppearanceResult DetectRegion(ImageRgb image, byte[] mask, CancellationToken token)
     {
         ValidateImage(image);
@@ -235,6 +305,7 @@ public sealed class OnnxSegmentation : IAppearanceDetector
         }
         if (right <= left) throw new ArgumentException("ONNX 检测区域在原图中没有有效像素", nameof(mask));
 
+        if (prototypeName != null) return DetectInstances(image, left, top, right, bottom, mask, null, token);
         var (ow, oh, classes, probabilities) = Predict(image, left, top, right, bottom, token);
         int width = right - left, height = bottom - top;
         int[] columns = FrameAxis.Create(width, ow).PixelIndices();
@@ -364,38 +435,73 @@ public sealed class OnnxSegmentation : IAppearanceDetector
             throw new ArgumentException("RGB数据尺寸或长度错误");
     }
 
+    private void Resize<T>(ImageRgb image, int left, int top, int right, int bottom,
+        int iw, int ih, int padX, int padY, CancellationToken token, Span<T> input)
+        where T : unmanaged, System.Numerics.IFloatingPointIeee754<T>
+    {
+        int cw = right - left, ch = bottom - top;
+        if (prototypeName != null && cw == iw && ch == ih)
+        {
+            // Letterbox at scale 1: split RGB directly into the padded CHW planes.
+            int stride = contract.InputWidth, plane = stride * contract.InputHeight;
+            var pixels = image.Pixels;
+            var unitRgb = RgbLookup<T>.Values;
+            for (int y = 0; y < ih; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                int src = ((top + y) * image.Width + left) * 3;
+                int dst = (padY + y) * stride + padX;
+                for (int x = 0; x < iw; x++, src += 3, dst++)
+                {
+                    input[dst] = unitRgb[pixels[src]];
+                    input[dst + plane] = unitRgb[pixels[src + 1]];
+                    input[dst + 2 * plane] = unitRgb[pixels[src + 2]];
+                }
+            }
+            return;
+        }
+
+        // Reuse the same horizontal interpolation coordinates for every row.
+        Span<(int First, int Next, double Fraction)> columns = stackalloc (int, int, double)[iw];
+        for (int x = 0; x < iw; x++)
+        {
+            double sx = left + (x + .5) * cw / iw - .5;
+            int x0 = Math.Clamp((int)Math.Floor(sx), left, right - 1);
+            columns[x] = (x0 * 3, Math.Min(x0 + 1, right - 1) * 3, Math.Clamp(sx - x0, 0, 1));
+        }
+        var rgb = image.Pixels;
+        int channelSize = contract.InputWidth * contract.InputHeight;
+        for (int y = 0; y < ih; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            double sy = top + (y + .5) * ch / ih - .5;
+            int y0 = Math.Clamp((int)Math.Floor(sy), top, bottom - 1);
+            int first = y0 * image.Width * 3, next = Math.Min(y0 + 1, bottom - 1) * image.Width * 3;
+            double fy = Math.Clamp(sy - y0, 0, 1);
+            int dst = (y + padY) * contract.InputWidth + padX;
+            for (int x = 0; x < iw; x++)
+            {
+                var (a, b, fx) = columns[x];
+                for (int c = 0; c < 3; c++)
+                {
+                    double v = rgb[first + a + c] * (1 - fx) * (1 - fy) + rgb[first + b + c] * fx * (1 - fy)
+                             + rgb[next + a + c] * (1 - fx) * fy + rgb[next + b + c] * fx * fy;
+                    input[c * channelSize + dst + x] = T.CreateTruncating(((float)(v / 255) - contract.Mean[c]) / contract.Std[c]);
+                }
+            }
+        }
+    }
+
     // Common RGB normalization, model execution and pixel decoding for full-frame and ROI inference.
     private (int Width, int Height, byte[] Classes, float[] Probabilities) Predict(
         ImageRgb image, int left, int top, int right, int bottom, CancellationToken token)
     {
-        int cw = right - left, ch = bottom - top, iw = contract.InputWidth, ih = contract.InputHeight;
-        var input = new float[iw * ih * 3];
-        
-        for (int y = 0; y < ih; y++)
-        {
-            token.ThrowIfCancellationRequested(); for (int x = 0; x < iw; x++)
-            {
-                // Pixel-centre bilinear resize, matching Python align_corners=False.
-                double sx = left + (x + .5) * cw / iw - .5, sy = top + (y + .5) * ch / ih - .5;
-                int x0 = Math.Clamp((int)Math.Floor(sx), left, right - 1),
-                        y0 = Math.Clamp((int)Math.Floor(sy), top, bottom - 1),
-                        x1 = Math.Min(x0 + 1, right - 1), y1 = Math.Min(y0 + 1, bottom - 1);
-                double fx = Math.Clamp(sx - x0, 0, 1), fy = Math.Clamp(sy - y0, 0, 1);
-                for (int c = 0; c < 3; c++) { double v = image.Pixels[(y0 * image.Width + x0) * 3 + c] * (1 - fx) * (1 - fy) + image.Pixels[(y0 * image.Width + x1) * 3 + c] * fx * (1 - fy) + image.Pixels[(y1 * image.Width + x0) * 3 + c] * (1 - fx) * fy + image.Pixels[(y1 * image.Width + x1) * 3 + c] * fx * fy; input[c * iw * ih + y * iw + x] = ((float)(v / 255) - contract.Mean[c]) / contract.Std[c]; }
-            }
-        }
-        using var tensor = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, ih, iw }); 
-        using var run = new RunOptions(); using var registration = token.Register(() => run.Terminate = true);
-        token.ThrowIfCancellationRequested(); 
-        var runTimer = System.Diagnostics.Stopwatch.StartNew(); 
-        using var output = session.Run(run, new Dictionary<string, OrtValue> { { inputName, tensor } }, 
-            new[] { outputName }); 
-        LastInferenceMs = runTimer.Elapsed.TotalMilliseconds;
-       
+        int iw = contract.InputWidth, ih = contract.InputHeight;
+        using var output = RunModel(image, left, top, right, bottom, iw, ih, 0, 0, [outputName], token);
         var shape = output[0].GetTensorTypeAndShape().Shape;
         if (shape.Length != 4 || shape[0] != 1 || shape[1] != contract.Labels.Length || shape[2] <= 0 || shape[3] <= 0 || shape[2] > 16_000_000 / shape[3]) 
             throw new InvalidDataException("实际输出不是有效的多类分割图");
-        var values = output[0].GetTensorDataAsSpan<float>(); 
+        var values = new FloatValues(output[0], session.OutputMetadata[outputName]);
         int oh = (int)shape[2], ow = (int)shape[3], classes = (int)shape[1];
         var ids = new byte[ow * oh]; var confidence = new float[ids.Length];
         for (int i = 0; i < ids.Length; i++)
@@ -422,4 +528,4 @@ public sealed class OnnxSegmentation : IAppearanceDetector
     public string EndProfiling() => session.EndProfiling();
 }
 
-public enum InferenceDevice { Cpu, Cuda, RensorRT }
+public enum InferenceDevice { Cpu, Gpu, RensorRT, Cuda = Gpu }

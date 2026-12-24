@@ -5,31 +5,72 @@ namespace SealInspection.DeepLearning;
 public static class CudaDependencies
 {
     static readonly object Gate = new();
-    static readonly List<nint> Handles = []; // Keep runtime libraries loaded for the process lifetime.
     static string? loadedDirectory;
+
+    // cuDNN loads these by name on first use. Keep a single matching set, in dependency
+    // order, so a missing component is reported before native inference starts.
+    static readonly string[] Cudnn =
+    [
+        "cudnn64_9.dll", "cudnn_graph64_9.dll", "cudnn_ops64_9.dll", "cudnn_cnn64_9.dll",
+        "cudnn_adv64_9.dll", "cudnn_heuristic64_9.dll", "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll"
+    ];
 
     public static string Prepare(string root)
     {
         lock (Gate)
         {
             if (loadedDirectory is not null) return loadedDirectory;
-            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("当前 CUDA 部署使用 Windows x64 运行库。");
-            string? configured = Environment.GetEnvironmentVariable("ENS_CUDA_DLL_DIR");
-            string directory = configured ?? Path.Combine(root, "SealInspection/.venv-train/Lib/site-packages/torch/lib");
-            directory = Path.GetFullPath(directory);
-            string[] required = ["zlibwapi.dll", "cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll", "cufft64_11.dll", "cudnn64_9.dll"];
-            foreach (string name in required)
-                if (!File.Exists(Path.Combine(directory, name))) throw new FileNotFoundException($"缺少 CUDA/cuDNN 运行库 {name}；请设置 ENS_CUDA_DLL_DIR 为包含 CUDA 12 和 cuDNN 9 DLL 的目录。", directory);
-            // Only the current process search path is changed; no system installation/PATH edits.
-            Environment.SetEnvironmentVariable("PATH", directory + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+            if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+                throw new PlatformNotSupportedException("当前 CUDA 部署使用 Windows x64 运行库。");
+
+            var directories = SearchDirectories(Path.GetFullPath(root))
+                .Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            string? Find(string file) => directories.FirstOrDefault(dir => File.Exists(Path.Combine(dir, file)));
+            string Required(string file) => Find(file) ?? throw new FileNotFoundException(
+                $"缺少 {file}，请检查程序目录下的 cuda_dlls、ENS_CUDA_DLL_DIR 或 CUDA 12 / cuDNN 9 安装。", file);
+
+            // HALCON supplies cuBLAS and cuDNN, but cuFFT and the CUDA runtime can be separate.
+            string runtime = Required("cudart64_12.dll");
+            string fft = Required("cufft64_11.dll");
+            string blas = Required("cublas64_12.dll");
+            string dnn = Required(Cudnn[0]);
             var added = new List<nint>();
+            void Load(string directory, string name)
+            {
+                string path = Path.Combine(directory, name);
+                if (!File.Exists(path)) throw new FileNotFoundException($"缺少 CUDA 运行库 {path}", path);
+                added.Add(NativeLibrary.Load(path));
+            }
+
             try
             {
-                foreach (string name in required) added.Add(NativeLibrary.Load(Path.Combine(directory, name)));
-                Handles.AddRange(added); loadedDirectory = directory;
-                return directory;
+                Load(runtime, "cudart64_12.dll");
+                Load(fft, "cufft64_11.dll");
+                Load(blas, "cublasLt64_12.dll");
+                Load(blas, "cublas64_12.dll");
+                const string nvrtc = "nvrtc64_120_0.dll";
+                if (Find(nvrtc) is { } compiler) Load(compiler, nvrtc);
+                foreach (string name in Cudnn) Load(dnn, name);
+                // Hold the native references for the process lifetime. No PATH or SetDllDirectory changes.
+                return loadedDirectory = dnn;
             }
             catch { foreach (nint handle in added.AsEnumerable().Reverse()) NativeLibrary.Free(handle); throw; }
         }
+    }
+
+    static IEnumerable<string> SearchDirectories(string root)
+    {
+        static string[] Paths(string key) => (Environment.GetEnvironmentVariable(key) ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string dir in Paths("ENS_CUDA_DLL_DIR")) yield return dir;
+        yield return root;
+        yield return Path.Combine(root, "cuda_dlls");
+        yield return Path.Combine(root, "runtimes", "cuda");
+        yield return Path.Combine(root, "SealInspection/.venv-train/Lib/site-packages/torch/lib");
+        foreach (string dir in Paths("CUDA_PATH")) yield return Path.Combine(dir, "bin");
+        foreach (string dir in Paths("PATH")) yield return dir;
+        foreach (string dir in Paths("HALCONROOT"))
+            yield return Path.Combine(dir, "bin", "x64-win64", "thirdparty", "cuda12_8");
     }
 }

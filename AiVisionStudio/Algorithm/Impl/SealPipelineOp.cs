@@ -78,7 +78,7 @@ public sealed class SealPipelineOp(string stage) : IInspectionOperator
                 var result=c.SealInference.Detect(c.ResolvePath(p.Str("Model File")),input.Image,input.Roi,c.CancellationToken,device);
                 Emit(c,new(){Description=$"ONNX 候选 {result.Candidates.Count}",Image=input.Image,Roi=input.Roi,Appearance=result,LocalizationValidated=input.LocalizationValidated});
                 c.Vars.Set("Candidates",SealInspectionData.Output(result.Candidates));c.Vars.Set("Count",result.Candidates.Count);
-                c.Vars.Set("ModelSha256",result.ModelSha256);c.Vars.Set("ModelLoads",c.SealInference.ModelLoads);c.Vars.Set("Device",c.SealInference.LoadedDevice?.ToString());return true;
+                c.Vars.Set("ModelSha256",result.ModelSha256);c.Vars.Set("ModelLoads",c.SealInference.ModelLoads);c.Vars.Set("Device",c.SealInference.Provider);return true;
             }
             case "2D Filter":
             {

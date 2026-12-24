@@ -4,7 +4,7 @@ using SealInspection.DeepLearning;
 
 namespace AiVisionStudio.Algorithm.Impl;
 
-/// <summary>One bounded session owned by its context/batch. CPU by default; CUDA is an explicit request.</summary>
+/// <summary>One reusable session per operator. GPU requests use ONNX Runtime's CUDA provider.</summary>
 public sealed class SealInferenceSession : IDisposable
 {
     private readonly object gate = new();
@@ -14,9 +14,37 @@ public sealed class SealInferenceSession : IDisposable
     public int ModelLoads { get; private set; }
     public double LastInferenceMs { get { lock (gate) return detector?.LastInferenceMs ?? 0; } }
     public InferenceDevice? LoadedDevice { get; private set; }
+    public string Provider => LoadedDevice switch
+    {
+        InferenceDevice.Gpu => "GPU",
+        InferenceDevice.Cpu => "CPU",
+        _ => null
+    };
+
+    // Older projects store "Cuda" as the device.
+    internal static bool IsGpu(string value) =>
+        string.Equals(value, "GPU", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(value, "Cuda", StringComparison.OrdinalIgnoreCase);
+
     public static InferenceDevice ParseDevice(string value)
-        => Enum.TryParse<InferenceDevice>(value,true,out var device)&&device is InferenceDevice.Cpu or InferenceDevice.Cuda
-            ?device:throw new ArgumentException("ONNX计算设备仅支持 Cpu 或 Cuda："+value);
+    {
+        if (IsGpu(value)) return InferenceDevice.Gpu;
+        if (string.Equals(value, "CPU", StringComparison.OrdinalIgnoreCase)) return InferenceDevice.Cpu;
+        throw new ArgumentException("ONNX 推理设备仅支持 CPU 或 GPU：" + value);
+    }
+
+    internal void WarmGpu(string path, CancellationToken token)
+    {
+        lock (gate)
+        {
+            var model = GetDetector(path, token, InferenceDevice.Gpu);
+            if (model.LastInferenceMs > 0) return;
+            int width = model.Contract.InputWidth, height = model.Contract.InputHeight;
+            // Exercise the first GPU run before accepting a camera trigger. No frame is published.
+            model.DetectFullFrame(new ImageRgb(width, height, new byte[width * height * 3]), token);
+        }
+    }
+
     public AppearanceResult Detect(string path, ImageRgb image, Annulus roi, CancellationToken token)
         => Detect(path,image,roi,token,InferenceDevice.Cpu);
     public AppearanceResult Detect(string path, ImageRgb image, Annulus roi, CancellationToken token, InferenceDevice device)
@@ -45,7 +73,8 @@ public sealed class SealInferenceSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         token.ThrowIfCancellationRequested();
-        if(device is not(InferenceDevice.Cpu or InferenceDevice.Cuda))throw new ArgumentException("ONNX计算设备仅支持 Cpu 或 Cuda");
+        if (device is not (InferenceDevice.Cpu or InferenceDevice.Gpu))
+            throw new ArgumentException("ONNX 推理设备仅支持 CPU 或 GPU");
         path = Path.GetFullPath(path);
         var file = new FileInfo(path);
         if (!file.Exists)
@@ -58,9 +87,11 @@ public sealed class SealInferenceSession : IDisposable
         {
             detector?.Dispose(); detector = null; identity = null; LoadedDevice = null;
             var contract=OnnxSegmentation.LoadContract(contractFile.FullName);
-            try{detector = new OnnxSegmentation(path,contract,device);}
-            catch(Exception ex) when(device==InferenceDevice.Cuda)
-            {throw new InvalidOperationException("CUDA模型会话创建失败，请检查显卡驱动、CUDA/cuDNN与ONNX Runtime依赖，或将计算设备改为Cpu；未自动回退CPU。原始错误："+ex.Message,ex);}
+            try { detector = new OnnxSegmentation(path, contract, device); }
+            catch (Exception ex) when (device == InferenceDevice.Gpu && ex is not InvalidDataException)
+            {
+                throw new InvalidOperationException($"GPU 初始化失败：{ex.Message}（未回退到 CPU）", ex);
+            }
             identity = key; LoadedDevice=device; ModelLoads++;
         }
         return detector;

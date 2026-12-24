@@ -143,6 +143,7 @@ public partial class MainViewModel
     {
         // 只核验静态引用。绑定到运行结果的参数由对应算子在实际执行时解析。
         var issues = new List<string>();
+        var gpuModels = new List<(OpContext Scope, string Uuid, string Name, string File)>();
         foreach (var (program, op, scope) in StaticRunPaths())
         {
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
@@ -151,6 +152,9 @@ public partial class MainViewModel
             if (op.Driver is "ONNX Segmentation" or "Seal 2D Inference" or "Seal 2D Inspection" or "Seal Joint Inspection"
                 && Fixed("Model File") && !File.Exists(scope.ResolvePath(p.Str("Model File"))))
                 issue = "找不到模型，请检查模型文件路径：" + p.Str("Model File");
+            if (op.Driver == "ONNX Segmentation" && issue == null && Fixed("Model File") && Fixed("Inference Device")
+                && SealInferenceSession.IsGpu(p.Str("Inference Device")))
+                gpuModels.Add((scope, op.Uuid, op.Name, scope.ResolvePath(p.Str("Model File"))));
             if (op.Driver is "ES Device Acquire" or "ES Device Exchange" or SerialLightOp.DriverName or MultiShotSession.Trigger && Fixed("Device"))
             {
                 var key = p.Str("Device");
@@ -172,6 +176,12 @@ public partial class MainViewModel
         {
             ReportStartupError("未启动检测：" + string.Join(Environment.NewLine, issues.Distinct()));
             return false;
+        }
+        foreach (var model in gpuModels)
+        {
+            Status = $"正在预热 GPU 模型：{model.Name}…";
+            var session = OnnxSegmentationOp.SessionFor(model.Scope, model.Uuid);
+            await Task.Run(() => session.WarmGpu(model.File, token), token);
         }
         var targets = devices.Where(d => d.Enabled).ToArray();
         var directory = ProjectDirectory;

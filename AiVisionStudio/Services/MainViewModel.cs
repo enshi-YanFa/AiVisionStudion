@@ -1292,6 +1292,9 @@ public partial class MainViewModel : INotifyPropertyChanged
                 seen.Add(spec.Name);
                 if (parallel && ParallelCallSettings.IsTarget(spec.Name)) continue;
                 var node = GetChild(values, spec.Name);
+                if ((_selectedOp.Driver, spec.Name) is ("ONNX Segmentation", "Inference Device") or ("Seal 2D Inference", "Device")
+                    && node is YamlScalarNode device && SealInferenceSession.IsGpu(device.Value))
+                    node = new YamlScalarNode("GPU");
                 if (acquire && spec.Field == "basic")
                 {
                     if (camera?.IsAreaCamera != true)
