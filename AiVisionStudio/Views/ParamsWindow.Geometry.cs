@@ -42,6 +42,9 @@ public partial class ParamsWindow
     }
     private bool FinishRoiBeforeTest()
     {
+        if (OriginEditor.Visibility == System.Windows.Visibility.Visible) { TestStatus.Text = "请先保存或取消原点编辑"; return false; }
+        if (_maskPixels != null) { TestStatus.Text = "请先保存或取消掩膜编辑"; return false; }
+        if (_modelFrame != null) { TestStatus.Text = "请先确认或取消创建模板"; return false; }
         if(Preview.IsCreatingGeometry||Preview.IsCreatingCloudGeometry)
         {TestStatus.Text="请先完成 ROI 绘制，或按 Esc 取消后再保存/测试";return false;}
         CancelRoiEditing();return true;

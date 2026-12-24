@@ -388,85 +388,386 @@ public class ShapeMatchOp : IOperator
         }
 
         using var gray = Img.ToGray8(src);
-        var modelBytes = File.ReadAllBytes(modelPath);
-        using var model = DecodeTemplate(ctx, modelPath, modelBytes);
+        var bytes = File.ReadAllBytes(modelPath);
+        using var model = DecodeTemplate(ctx, modelPath, bytes);
+        using var valid = TemplateSearch.ReadMask(bytes);
         if (model.Empty()) { ctx.Log("形状匹配：模板解码失败", true); return false; }
-        Cv2.MeanStdDev(model,out _,out var modelDeviation);
+        Cv2.MeanStdDev(model,out _,out var modelDeviation,valid);
         if(modelDeviation.Val0<1e-6)throw new ArgumentException("模板没有灰度变化，无法进行相关匹配，请重新选择包含目标特征的区域");
-        if (model.Width > gray.Width || model.Height > gray.Height)
+        bool allowBorder = p.Str("Match Method", "Gray") == "Shape" && p.Bool("Allow Border");
+        if (!allowBorder && !p.Bool("Scale Search") && (model.Width > gray.Width || model.Height > gray.Height))
         {
             ctx.Log("形状匹配：模板大于图像", true);
             return false;
         }
 
-        using var result = new Mat();
-        ctx.CancellationToken.ThrowIfCancellationRequested();
-        Cv2.MatchTemplate(gray, model, result, TemplateMatchModes.CCoeffNormed);
-        ctx.CancellationToken.ThrowIfCancellationRequested();
-        Cv2.MinMaxLoc(result, out _, out var maxVal, out _, out var maxLoc);
-        // 坐标回到图像中心
-        var cx = maxLoc.X + model.Width / 2.0;
-        var cy = maxLoc.Y + model.Height / 2.0;
-        var offX = cx - gray.Width / 2.0;
-        var offY = cy - gray.Height / 2.0;
-
-        var minScore = P.D(p, 0.6, "Min Score");
-        if(!double.IsFinite(minScore)||minScore<0||minScore>1)throw new ArgumentException("匹配最小分数必须在0到1之间");
-        ctx.Vars.Set("ShapeMatch.Score", maxVal);
-        ctx.Vars.Set("ShapeMatch.X", cx);
-        ctx.Vars.Set("ShapeMatch.Y", cy);
-        ctx.Vars.Set("ShapeMatch.OffsetX", offX);
-        ctx.Vars.Set("ShapeMatch.OffsetY", offY);
-        var ok = maxVal >= minScore;
-        var matched=new List<object>();
-        using var scores=result.Clone();
-        var scoreWidth=scores.Width;var scoreHeight=scores.Height;var modelWidth=model.Width;var modelHeight=model.Height;
-        if(p.Bool("Use Region"))
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        bool shape = p.Str("Match Method", "Gray") switch
         {
-            using var mask=BlobDetectOp.RegionMask(gray.Size(),p.Raw("Region"),p);
-            if(Cv2.CountNonZero(mask)==0)throw new ArgumentException("模板搜索区域没有有效像素，请重新绘制区域");
-            for(var y=0;y<scoreHeight;y++){ctx.CancellationToken.ThrowIfCancellationRequested();for(var x=0;x<scoreWidth;x++)if(mask.At<byte>(y+modelHeight/2,x+modelWidth/2)==0)scores.Set<float>(y,x,-2);}
-        }
-        using var modelEdges=new Mat();Cv2.Canny(model,modelEdges,50,150);Cv2.FindContours(modelEdges,out var contours,out _,RetrievalModes.List,ContourApproximationModes.ApproxSimple);
-        var maximum=p.Int("Num Matches",1);if(maximum<=0)maximum=1000;
-        for(var index=0;index<Math.Min(1000,maximum);index++)
+            "Shape" => true, "Gray" => false, _ => throw new ArgumentException("未知匹配方式")
+        };
+        string key = shape ? "Shape " : "";
+        double start = p.Dbl(shape ? "Shape Start Angle" : "Gray Start Angle", shape ? -180 : 0);
+        double end = p.Dbl(shape ? "Shape End Angle" : "Gray End Angle", shape ? 180 : 0);
+        double minScore = p.Dbl(key + "Min Score", shape ? .7 : .6);
+        if (!double.IsFinite(minScore) || minScore < 0 || minScore > 1)
+            throw new ArgumentException("匹配最小分数必须在0到1之间");
+        int maximum = p.Int(key + "Num Matches", 1);
+        maximum = maximum <= 0 ? 1000 : Math.Min(1000, maximum);
+        bool checkCount = p.Bool("Check Count");
+        int lower = p.Int("Count Lower", 1), upper = p.Int("Count Upper", 1);
+        if (checkCount && (lower < 1 || upper < lower || upper > 1000))
+            throw new ArgumentException("数量判定范围无效，最少允许个数应不大于最多允许个数，范围为 1～1000");
+        int limit = checkCount ? Math.Max(maximum, upper + 1) : maximum;
+        int timeout = p.Int("Match Timeout");
+        if (timeout is < 0 or > 600000) throw new ArgumentException("搜索超时应为 0～600000 毫秒");
+        double step = p.Dbl(shape ? "Shape Angle Step" : "Gray Angle Step");
+        if (!double.IsFinite(step) || step != 0 && (step < .1 || step > 90))
+            throw new ArgumentException("粗搜步长应为 0（自动）或 0.1～90 度");
+        int levels = p.Bool("Limit Levels") ? p.Int("Num Levels", 4) : 6;
+        if (levels is < 1 or > 10) throw new ArgumentException("金字塔层级应为 1～10");
+        if (!Enum.TryParse<TemplateSearch.Profile>(p.Str("Search Profile", "Balanced"), out var profile) || !Enum.IsDefined(profile))
+            throw new ArgumentException("未知匹配模式");
+        var precision = new TemplateSearch.Precision(step, levels, p.Bool("Sub Pixel") || profile == TemplateSearch.Profile.Accurate, profile);
+        if (shape)
         {
-            ctx.CancellationToken.ThrowIfCancellationRequested();
-            Cv2.MinMaxLoc(scores,out _,out var score,out _,out var location);if(score<minScore)break;
-            var center=new Point2d(location.X+model.Width/2.0,location.Y+model.Height/2.0);
-            matched.Add(new Dictionary<string,object>{{"Center",DetectionOverlay2D.XY(center.X,center.Y)},{"Score",score}});
-            DetectionOverlay2D.Marker(ctx,p,Driver,"Display Center Point",center);
-            if(p.Bool("Display Rect Region"))DetectionOverlay2D.Add(ctx,p,Driver,"rect2d",DetectionOverlay2D.Rect(new RotatedRect(new((float)center.X,(float)center.Y),new(model.Width,model.Height),0)),"Display Rect Region Attribute");
-            if(p.Bool("Display Contours"))foreach(var contour in contours.Where(c=>c.Length>1))DetectionOverlay2D.Add(ctx,p,Driver,"trace2d",new(){{"Points",contour.Select(q=>(object)DetectionOverlay2D.XY(q.X+location.X,q.Y+location.Y)).ToArray()}},"Display Contours Attribute");
-            if(index==0){cx=center.X;cy=center.Y;maxVal=score;}
-            var overlap=Math.Clamp(p.Dbl("Max Overlap",.5),0,.99);
-            for(var y=Math.Max(0,location.Y-modelHeight+1);y<Math.Min(scoreHeight,location.Y+modelHeight);y++)
-                for(var x=Math.Max(0,location.X-modelWidth+1);x<Math.Min(scoreWidth,location.X+modelWidth);x++)
-                    if((double)(modelWidth-Math.Abs(x-location.X))*(modelHeight-Math.Abs(y-location.Y))/(modelWidth*modelHeight)>overlap)scores.Set<float>(y,x,-2);
+            precision = precision with { Contrast = p.Int("Search Contrast"), Grain = p.Str("Feature Grain", "AutoGrain"),
+                Partial = p.Bool("Partial Match"), Border = allowBorder, Visible = p.Int("Visible Percent", 70) };
+            if (precision.Contrast is < 0 or > 1020 || precision.Visible is < 30 or > 100)
+                throw new ArgumentException("搜索最小对比度范围为 0～1020，可见比例范围为 30～100%");
         }
-        ok=matched.Count>0;
-        if(!ok){maxVal=0;cx=cy=double.NaN;}
-        offX=cx-gray.Width/2.0;offY=cy-gray.Height/2.0;
-        ctx.Vars.Set("ShapeMatch.Score",maxVal);ctx.Vars.Set("Score",maxVal);ctx.Vars.Set("ShapeMatch.X",ok?cx:null);ctx.Vars.Set("ShapeMatch.Y",ok?cy:null);ctx.Vars.Set("ShapeMatch.OffsetX",ok?offX:null);ctx.Vars.Set("ShapeMatch.OffsetY",ok?offY:null);
-        ctx.Vars.Set("Center",ok?new PointObj{X=cx,Y=cy}:null);
-        ctx.Vars.Set("Matches",matched);ctx.Vars.Set("Matched Num",matched.Count);
-        // 原版把匹配结果作为定位点数组交给下游（Lua 里按 Result[i].Point.X/.Y/.Angle 取用）。
-        var fiducials=new List<object>();
-        foreach(var entry in matched)
+        double overlap = Math.Clamp(p.Dbl(key + "Max Overlap", .5), 0, .99);
+        using var mask = p.Bool("Use Region") ? BlobDetectOp.RegionMask(gray.Size(), p.Raw("Region"), p) : null;
+        if (mask != null && Cv2.CountNonZero(mask) == 0) throw new ArgumentException("模板搜索区域没有有效像素，请重新绘制区域");
+        Point[][] paths = [];
+        if (shape) paths = TemplateSearch.Contours(model, p.Int("Edge Threshold"), p.Int("Min Contour Length", 10),
+            p.Bool("Silhouette Only", true), p.Int("Edge Low"), p.Str("Outline Mode", "LegacyOutline"));
+        else if (p.Bool("Display Contours"))
         {
-            var map=(Dictionary<string,object>)entry;
-            var center=(Dictionary<string,object>)map["Center"];
-            fiducials.Add(new Dictionary<string,object>{
-                ["Point"]=new Dictionary<string,object>{["X"]=center["X"],["Y"]=center["Y"]},
-                ["Angle"]=0.0,["ScaleX"]=1.0,["ScaleY"]=1.0,["Score"]=map["Score"]});
+            using var edges = new Mat();
+            Cv2.Canny(model, edges, 50, 150);
+            Cv2.FindContours(edges, out paths, out _, RetrievalModes.List, ContourApproximationModes.ApproxNone);
         }
-        ctx.Vars.Set("FiducialPoint Array",fiducials);
-        ctx.Vars.Set("FiducialPoint",fiducials.Count>0?fiducials[0]:null);
-        ctx.Vars.Set("ShapeMatch.Angle",0.0);
-        DetectionOverlay2D.ReferencePoints(ctx,p,Driver);
-        ctx.Log($"形状匹配：分数 {maxVal:0.000}，中心 ({cx:0.0},{cy:0.0})，偏移 ({offX:0.00},{offY:0.00})", !ok);
+        paths = TemplateSearch.ClipPaths(paths, valid);
+        TemplateSearch.Presence presence = null;
+        List<TemplateSearch.Hit> hits;
+        TemplateSearch.Hit? candidate = null;
+        void Observe(TemplateSearch.Hit hit)
+        {
+            if (candidate == null || hit.Score > candidate.Value.Score) candidate = hit;
+        }
+        using (var deadline = timeout > 0 ? CancellationTokenSource.CreateLinkedTokenSource(ctx.CancellationToken) : null)
+        {
+            var token = deadline?.Token ?? ctx.CancellationToken;
+            deadline?.CancelAfter(timeout);
+            try
+            {
+                if (shape && p.Bool("Presence Check"))
+                    presence = new(gray, model, valid, mask, paths, p);
+                hits = presence?.Unusable == true ? [] :
+                    SearchScales(gray, model, mask, valid, paths, shape, start, end, minScore, overlap, limit, precision, p, token, Observe, presence);
+                if (presence != null && !presence.Unusable && hits.Count == 0 &&
+                    (presence.Light || presence.Motion || p.Bool("Presence Occlusion", true)))
+                {
+                    using var enhanced = new Mat();
+                    presence.Enhance(gray, enhanced);
+                    var retry = p.Bool("Presence Occlusion", true) && !precision.Partial ?
+                        precision with { Partial = true, Visible = Math.Max(precision.Border ? precision.Visible : 0, presence.Minimum) } : precision;
+                    hits = SearchScales(enhanced, model, mask, valid, paths, shape, start, end, minScore, overlap, limit, retry, p, token, Observe, presence);
+                }
+                token.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (!ctx.CancellationToken.IsCancellationRequested && deadline?.IsCancellationRequested == true)
+            {
+                throw new TimeoutException($"模板搜索超过 {timeout} 毫秒，未输出定位结果");
+            }
+        }
+        // Only output coordinates move. Search, rectangles and contours stay centered.
+        var origin = TemplateOrigin.Read(bytes, model.Width, model.Height);
+        Point2d Locate(TemplateSearch.Hit hit)
+        {
+            if (origin is not {} point) return new(hit.X, hit.Y);
+            var (sin, cos) = Math.SinCos(hit.Angle * Math.PI / 180);
+            double dx = (point.X - model.Width / 2d) * hit.Scale;
+            double dy = (point.Y - model.Height / 2d) * hit.Scale;
+            return new(hit.X + dx * cos - dy * sin, hit.Y + dx * sin + dy * cos);
+        }
+        string state = presence?.Confirm(ctx,p,hits,modelPath);
+        int detected = hits.Count;
+        bool countOK = !checkCount || detected >= lower && detected <= upper;
+        if (detected > maximum) hits.RemoveRange(maximum, detected - maximum);
+        hits = p.Str("Match Order", "BestScore") switch
+        {
+            "BestScore" => hits,
+            "LeftFirst" => hits.OrderBy(r => r.X).ToList(),
+            "RightFirst" => hits.OrderByDescending(r => r.X).ToList(),
+            "TopFirst" => hits.OrderBy(r => r.Y).ToList(),
+            "BottomFirst" => hits.OrderByDescending(r => r.Y).ToList(),
+            "NearestCenter" => hits.OrderBy(r => Math.Pow(r.X - gray.Width / 2d, 2) + Math.Pow(r.Y - gray.Height / 2d, 2)).ToList(),
+            _ => throw new ArgumentException("未知的匹配结果排序方式")
+        };
+        var matched = new List<object>();
+        var fiducials = new List<object>();
+        foreach (var hit in hits)
+        {
+            var center = Locate(hit);
+            var xy = DetectionOverlay2D.XY(center.X, center.Y);
+            matched.Add(new Dictionary<string,object> { ["Center"] = xy, ["Score"] = hit.Score, ["Angle"] = hit.Angle, ["Scale"] = hit.Scale });
+            fiducials.Add(new Dictionary<string,object> { ["Point"] = xy, ["Angle"] = hit.Angle, ["ScaleX"] = hit.Scale, ["ScaleY"] = hit.Scale, ["Score"] = hit.Score });
+            DetectionOverlay2D.Marker(ctx, p, Driver, "Display Center Point", center);
+            if (p.Bool("Display Rect Region"))
+                DetectionOverlay2D.Add(ctx, p, Driver, "rect2d", DetectionOverlay2D.Rect(new RotatedRect(
+                    new((float)hit.X, (float)hit.Y), new((float)(model.Width * hit.Scale), (float)(model.Height * hit.Scale)), (float)hit.Angle)), "Display Rect Region Attribute");
+            if (!p.Bool("Display Contours")) continue;
+            var (sin, cos) = Math.SinCos(hit.Angle * Math.PI / 180);
+            object Transform(Point q)
+            {
+                double x = (q.X - model.Width / 2d) * hit.Scale, y = (q.Y - model.Height / 2d) * hit.Scale;
+                return DetectionOverlay2D.XY(hit.X + x * cos - y * sin, hit.Y + x * sin + y * cos);
+            }
+            foreach (var path in paths.Where(c => c.Length > 1))
+                DetectionOverlay2D.Add(ctx, p, Driver, "trace2d", new() { ["Points"] = path.Select(Transform).ToArray() }, "Display Contours Attribute");
+        }
+        bool ok = hits.Count > 0;
+        var best = hits.FirstOrDefault();
+        if (presence != null)
+        {
+            var evidence = ok ? presence.Accepted[best] : presence.Rejected;
+            ctx.Vars.Set("FeatureCoverage", evidence.Coverage);
+            ctx.Vars.Set("KeyRegionCoverage", evidence.Regions);
+            ctx.Vars.Set("MatchConfidence", ok ? evidence.Confidence : 0d);
+        }
+        var location = Locate(best);
+        var vars = ctx.Vars;
+        vars.Set("ShapeMatch.Score", best.Score);
+        vars.Set("ShapeMatch.X", ok ? location.X : null);
+        vars.Set("ShapeMatch.Y", ok ? location.Y : null);
+        vars.Set("ShapeMatch.Angle", best.Angle);
+        vars.Set("MatchMethod", shape ? "基于形状" : "基于灰度");
+        vars.Set("Score", best.Score);
+        vars.Set("ShapeMatch.OffsetX", ok ? location.X - gray.Width / 2d : null);
+        vars.Set("ShapeMatch.OffsetY", ok ? location.Y - gray.Height / 2d : null);
+        vars.Set("Center", ok ? new PointObj { X = location.X, Y = location.Y } : null);
+        vars.Set("Matches", matched);
+        vars.Set("Matched Num", hits.Count);
+        vars.Set("FiducialPoint Array", fiducials);
+        vars.Set("FiducialPoint", fiducials.FirstOrDefault());
+        vars.Set("MatchStatus", ok && countOK);
+        if (checkCount)
+        {
+            vars.Set("CountOK", countOK);
+            vars.Set("DetectedCount", detected);
+            vars.Set("CountLimitReached", detected == limit);
+        }
+        vars.Set("MatchCount", hits.Count);
+        vars.Set("X", ok ? location.X : null);
+        vars.Set("Y", ok ? location.Y : null);
+        vars.Set("Angle", ok ? best.Angle : null);
+        vars.Set("OffsetX", vars.Get("ShapeMatch.OffsetX"));
+        vars.Set("OffsetY", vars.Get("ShapeMatch.OffsetY"));
+        vars.Set("Scale", ok ? best.Scale : null);
+        vars.Set("ShapeMatch.Scale", ok ? best.Scale : null);
+        vars.Set("Width", ok ? (int)Math.Round(model.Width * best.Scale) : model.Width);
+        vars.Set("Height", ok ? (int)Math.Round(model.Height * best.Scale) : model.Height);
+        vars.Set("Results", matched);
+        vars.Set("MatchTime", timer.Elapsed.TotalMilliseconds);
+        DetectionOverlay2D.ReferencePoints(ctx, p, Driver);
+        string diagnostic = "";
+        if (!ok)
+        {
+            diagnostic = candidate is {} c
+                ? $"最高候选 {c.Score:0.000}，要求 {minScore:0.000}，角度 {c.Angle:0.##}°，缩放 {c.Scale:0.###}。"
+                : "没有有效候选。";
+            var hints = new List<string>();
+            if (candidate is {} peak)
+            {
+                if (p.Bool("Scale Search") && p.Dbl("Scale Minimum", .9) < p.Dbl("Scale Maximum", 1.1))
+                {
+                    if (Math.Abs(peak.Scale - p.Dbl("Scale Maximum", 1.1)) < 1e-6) hints.Add("候选接近缩放上限，可扩大上限");
+                    if (Math.Abs(peak.Scale - p.Dbl("Scale Minimum", .9)) < 1e-6) hints.Add("候选接近缩放下限，可降低下限");
+                }
+                if (end > start && end-start < 360 && Math.Min(end-peak.Angle, peak.Angle-start) < .1)
+                    hints.Add("候选在角度边界，检查角度范围");
+            }
+            if (hints.Count == 0 && candidate is {} close && minScore - close.Score < .03)
+                hints.Add("候选接近阈值，建议对比合格与不合格样本的分数");
+            if (hints.Count == 0)
+            {
+                Cv2.MeanStdDev(gray, out _, out var spread, mask);
+                if (spread.Val0 < 3) hints.Add("搜索区域灰度变化很小，检查曝光和目标是否入镜");
+                else if (shape)
+                {
+                    using var median = new Mat();
+                    using var residual = new Mat();
+                    Cv2.MedianBlur(gray, median, 3);
+                    Cv2.Absdiff(gray, median, residual);
+                    if (Cv2.Mean(residual, mask).Val0 > 10) hints.Add("图像高频变化较强，检查噪声或纹理干扰");
+                }
+            }
+            if (hints.Count == 0)
+                hints.Add(mask != null ? "检查搜索区域是否包含目标中心" :
+                    precision.Partial || precision.Border ? "检查可见特征比例和遮挡范围" :
+                    shape ? "检查目标尺寸、搜索对比度和工件是否出画" : "检查灰度对比度、角度和尺寸范围");
+            diagnostic += string.Join("，", hints);
+            ctx.OperationSummary = diagnostic;
+        }
+        if (presence != null)
+        {
+            diagnostic = $"{state}，{presence.Quality}。" + (state == "等待确认" ? "请继续采集新帧" :
+                state == "无法判定" ? "请检查曝光与清晰度后重新采图" :
+                !ok && presence.Rejected.Confidence > 0 ? "特征覆盖率或关键区域验证未通过" : diagnostic);
+            ctx.OperationSummary = diagnostic;
+        }
+        vars.Set("MatchDiagnostic", diagnostic);
+        vars.Set("CandidateScore", ok ? null : candidate?.Score);
+        vars.Set("CandidateAngle", ok ? null : candidate?.Angle);
+        vars.Set("CandidateScale", ok ? null : candidate?.Scale);
+        if (!countOK && state is not ("无法判定" or "等待确认"))
+        {
+            var reason = $"数量判定 NG，检测到{(detected == limit ? "至少" : "")} {detected} 个，要求 {lower}～{upper} 个";
+            if (!ok) reason += "。" + diagnostic;
+            vars.Set("MatchDiagnostic", reason);
+            ctx.OperationSummary = reason;
+            ctx.Log(reason, true);
+            return false;
+        }
+        ctx.Log(ok ? $"模板匹配：分数 {best.Score:0.000}，定位点 ({location.X:0.0},{location.Y:0.0})，角度 {best.Angle:0.##}°" : (presence == null ? "模板匹配：未找到目标。" : "模板匹配：") + diagnostic, !ok);
         return ok;
     }
+
+    private static List<TemplateSearch.Hit> SearchScales(Mat image, Mat model, Mat region, Mat valid,
+        Point[][] paths, bool shape, double start, double end, double minScore, double overlap, int limit,
+        TemplateSearch.Precision precision, ParamBag p, CancellationToken token, Action<TemplateSearch.Hit> observe, TemplateSearch.Presence presence)
+    {
+        bool enabled = p.Bool("Scale Search");
+        double min = enabled ? p.Dbl("Scale Minimum", .9) : 1;
+        double max = enabled ? p.Dbl("Scale Maximum", 1.1) : 1;
+        double step = enabled ? p.Dbl("Scale Increment") : 0;
+        if (!double.IsFinite(min + max + step) || min < .25 || max > 4 || max < min ||
+            step != 0 && (step < .01 || step > 1))
+            throw new ArgumentException("缩放比例范围为 0.25～4，最小值不能超过最大值。步长为 0（自动）或 0.01～1。");
+        if (step == 0) step = precision.Mode switch
+        {
+            TemplateSearch.Profile.Fast => .1, TemplateSearch.Profile.Accurate => .02, _ => .05
+        };
+        int w = model.Width, h = model.Height;
+        var ratios = new SortedSet<double> { min, max };
+        if (min <= 1 && max >= 1) ratios.Add(1);
+        for (int i = 1; min + i * step < max; i++) ratios.Add(Math.Round(min + i * step, 8));
+        var found = new List<TemplateSearch.Hit>();
+        var sizes = new HashSet<Size>();
+        foreach (double ratio in ratios.OrderBy(s => Math.Abs(1 - s)))
+        {
+            token.ThrowIfCancellationRequested();
+            int width = (int)Math.Round(w * ratio), height = (int)Math.Round(h * ratio);
+            var size = new Size(width, height);
+            if (width < 1 || height < 1 || (!precision.Border && (width > image.Width || height > image.Height)) || !sizes.Add(size)) continue;
+            using var scaled = new Mat();
+            using var scaledMask = new Mat();
+            var template = model;
+            var included = valid;
+            var contours = paths;
+            if (size != model.Size())
+            {
+                Cv2.Resize(model, scaled, size, 0, 0, ratio < 1 ? InterpolationFlags.Area : InterpolationFlags.Linear);
+                template = scaled;
+                if (valid != null)
+                {
+                    Cv2.Resize(valid, scaledMask, size, 0, 0, ratio < 1 ? InterpolationFlags.Area : InterpolationFlags.Linear);
+                    Cv2.Threshold(scaledMask, scaledMask, 254, 255, ThresholdTypes.Binary);
+                    included = scaledMask;
+                }
+                Cv2.MeanStdDev(template, out _, out var deviation, included);
+                if (deviation.Val0 < 1e-6) continue;
+                if (shape)
+                    contours = paths.Select(path => path.Select(q => new Point(
+                        Math.Min(width - 1, (int)((q.X + .5) * width / w)),
+                        Math.Min(height - 1, (int)((q.Y + .5) * height / h)))).ToArray()).ToArray();
+            }
+            void Track(TemplateSearch.Hit hit) => observe(hit with { Scale = ratio });
+            // Keep near misses for refinement, but only publish poses meeting the original cutoff.
+            double cutoff = precision.Mode == TemplateSearch.Profile.Accurate ? Math.Max(0, minScore - .12) : minScore;
+            var candidates = !shape && start == 0 && end == 0 && precision.Mode != TemplateSearch.Profile.Fast
+                ? GrayMatches(image, template, region, included, cutoff, overlap, limit, precision.SubPixel, token, Track)
+                : TemplateSearch.Find(image, template, region, contours, shape, start, end, cutoff, overlap, limit,
+                    p.Str("Polarity"), precision, included, token, Track);
+            found.AddRange(candidates.Select(c => c with { Scale = ratio }));
+        }
+        if (sizes.Count == 0) throw new ArgumentException("缩放后的模板无法放入图像，请调整比例范围");
+        if (precision.Mode == TemplateSearch.Profile.Accurate)
+        {
+            TemplateSearch.Refine(found, image, model, region, valid, paths, shape, precision, p.Str("Polarity"),
+                start, end, min, max, step, token);
+            foreach (var hit in found) observe(hit);
+        }
+        // Suppress duplicate detections of the same part across different scales.
+        var results = new List<TemplateSearch.Hit>();
+        foreach (var hit in found.Where(c => c.Score >= minScore).OrderByDescending(c => c.Score))
+        {
+            token.ThrowIfCancellationRequested();
+            bool Duplicate(TemplateSearch.Hit other)
+            {
+                double small = Math.Min(hit.Scale, other.Scale), mid = (hit.Scale + other.Scale) / 2;
+                double dx = Math.Clamp(w * mid - Math.Abs(hit.X - other.X), 0, w * small);
+                double dy = Math.Clamp(h * mid - Math.Abs(hit.Y - other.Y), 0, h * small);
+                return dx * dy > overlap * w * h * small * small;
+            }
+            if (!results.Any(Duplicate) && (presence == null || presence.Verify(hit))) results.Add(hit);
+            if (results.Count == limit) break;
+        }
+        return results;
+    }
+
+    private static List<TemplateSearch.Hit> GrayMatches(Mat image, Mat model, Mat mask, Mat validPixels, double minScore,
+        double overlap, int maximum, bool subPixel, CancellationToken token, Action<TemplateSearch.Hit> observe)
+    {
+        using var scores = new Mat();
+        token.ThrowIfCancellationRequested();
+        Cv2.MatchTemplate(image, model, scores, TemplateMatchModes.CCoeffNormed, validPixels);
+        if (validPixels != null)
+        {
+            var values = scores.AsRows<float>();
+            int height = scores.Rows;
+            for (int y = 0; y < height; y++)
+                foreach (ref float v in values[y])
+                    if (!float.IsFinite(v) || v > 1.001f) v = -2;
+                    else if (v > 1) v = 1;
+        }
+        token.ThrowIfCancellationRequested();
+        int w = model.Width, h = model.Height;
+        if (mask != null)
+        {
+            using var valid = new Mat(mask, new Rect(w / 2, h / 2, scores.Width, scores.Height));
+            using var invalid = new Mat();
+            Cv2.Compare(valid, 0, invalid, CmpTypes.EQ);
+            scores.SetTo(Scalar.All(-2), invalid);
+        }
+        var hits = new List<TemplateSearch.Hit>();
+        int rows = scores.Height, cols = scores.Width;
+        while (hits.Count < maximum)
+        {
+            token.ThrowIfCancellationRequested();
+            Cv2.MinMaxLoc(scores, out _, out var score, out _, out var pos);
+            if (hits.Count == 0 && score >= -1 && double.IsFinite(score))
+                observe(new(pos.X + w / 2d, pos.Y + h / 2d, 0, score));
+            if (score < minScore) break;
+            double dx = 0, dy = 0;
+            if (subPixel)
+            {
+                if (pos.X > 0 && pos.X < cols - 1)
+                    dx = TemplateSearch.PeakShift(scores.At<float>(pos.Y,pos.X-1), score, scores.At<float>(pos.Y,pos.X+1));
+                if (pos.Y > 0 && pos.Y < rows - 1)
+                    dy = TemplateSearch.PeakShift(scores.At<float>(pos.Y-1,pos.X), score, scores.At<float>(pos.Y+1,pos.X));
+            }
+            hits.Add(new(pos.X + w / 2d + dx, pos.Y + h / 2d + dy, 0, score));
+            if (hits.Count == maximum) break;
+            for (int y = Math.Max(0, pos.Y-h+1); y < Math.Min(rows, pos.Y+h); y++)
+                for (int x = Math.Max(0, pos.X-w+1); x < Math.Min(cols, pos.X+w); x++)
+                    if ((double)(w-Math.Abs(x-pos.X))*(h-Math.Abs(y-pos.Y)) > overlap*w*h) scores.Set<float>(y,x,-2);
+        }
+        return hits;
+    }
+
 
     /// <summary>
     /// .aiv2dmodel 有两种形态：本项目自产的 BMP 字节，以及厂商 "S_Model" 二进制模型（6MB 级，OpenCV 解不出）。

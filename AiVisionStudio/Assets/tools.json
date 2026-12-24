@@ -384,13 +384,8 @@
             "children": []
           },
           {
-            "driver": "Basic Shape Model",
-            "cn": "形状模板创建",
-            "children": []
-          },
-          {
             "driver": "Basic Shape Match",
-            "cn": "形状模板匹配",
+            "cn": "模板匹配",
             "children": []
           }
         ]

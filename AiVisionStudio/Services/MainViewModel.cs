@@ -1357,6 +1357,17 @@ public partial class MainViewModel : INotifyPropertyChanged
             item.Value = draft.Value;
             item.Error = draft.Error;
         }
+        // Resolve pre-mode projects for display only. Their original YAML stays untouched.
+        if (SelectedOperation.Driver == "Basic Shape Match" && name == "Outline Mode")
+        {
+            var saved = GetChild(SelectedOperation.ParametersRaw as YamlMappingNode, "value") as YamlMappingNode;
+            if (item.Value == "LegacyOutline" || GetChild(saved, name) == null)
+            {
+                bool hasModel = !string.IsNullOrWhiteSpace((GetChild(saved, "Model File") as YamlScalarNode)?.Value);
+                bool allEdges = bool.TryParse((GetChild(saved, "Silhouette Only") as YamlScalarNode)?.Value, out bool outline) && !outline;
+                item.Value = !hasModel ? "AutoOutline" : allEdges ? "AllEdges" : "MainOutline";
+            }
+        }
         item.PropertyChanged += OnParameterChanged;
         Params.Add(item);
     }
@@ -1383,6 +1394,12 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (definition?.Is2D == true && (definition.ShortGroup == "Measure" || Algorithm.Impl.CodeReaderRegistration.Drivers.Contains(driver)))
             foreach (var spec in definition.Params.Where(p => p.IsRender && p.Type == "bool"))
                 values.Children[new YamlScalarNode(spec.Name)] = new YamlScalarNode("true");
+        if (driver == "Basic Shape Match")
+        {
+            values.Children["Match Method"] = new YamlScalarNode("Shape");
+            values.Children["Min Score"] = new YamlScalarNode("0.8");
+            values.Children["Max Overlap"] = new YamlScalarNode("0.5");
+        }
         var bind = definition?.ParameterBind is { } bindings ? JsonToYaml(bindings) : new YamlMappingNode();
         return new YamlMappingNode { { "value", values }, { "bind", bind } };
     }

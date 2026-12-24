@@ -42,6 +42,7 @@ public partial class ParamsWindow : Window
         _vm.ParameterGroups.CollectionChanged += OnParameterGroupsChanged;
         Preview.SaveRequested += (_, raw) => SavePreview(raw);
         ConfigureLayout();
+        if (IsMatchTool) { Width = 1080; Height = 700; }
         SizeChanged+=(_,_)=>AdaptLayout();
         Loaded += (_, _) =>
         {
@@ -52,6 +53,7 @@ public partial class ParamsWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            ReleaseTemplate();
             _previewRefresh?.Abort(); _previewRefresh = null;
             _vm.ImageChanged -= OnImageChanged;
             _vm.PropertyChanged -= OnViewModelChanged;
@@ -101,6 +103,7 @@ public partial class ParamsWindow : Window
         }
         ParameterGroupItems.ItemsSource = groups;
         CompactGroups.ItemsSource=groups;
+        ConfigureMatchPanel(groups);
         FormBody.Visibility = script ? Visibility.Collapsed : Visibility.Visible;
         ScriptHost.Visibility = script ? Visibility.Visible : Visibility.Collapsed;
         if (script && ScriptHost.Content == null) ScriptHost.Content = new ScriptToolEditor { DataContext = _vm };
@@ -171,6 +174,7 @@ public partial class ParamsWindow : Window
         MainDivider.ResizeDirection=narrow?GridResizeDirection.Rows:GridResizeDirection.Columns;
         PreviewHeight.MinHeight=narrow?70:100;OutputHeight.MinHeight=90;
         ParameterGroupItems.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;CompactGroups.Visibility=narrow?Visibility.Visible:Visibility.Collapsed;
+        if (IsMatchTool) ParameterGroupItems.Visibility = CompactGroups.Visibility = Visibility.Collapsed;
     }
 
     private void OnDrag(object sender, MouseButtonEventArgs e)
@@ -227,9 +231,24 @@ public partial class ParamsWindow : Window
         }
         TestButton.Content = "停止";
         TestStatus.Text = "测试中";
+        MatchDiagnosis.Visibility = Visibility.Collapsed;
         try
         {
             await _vm.TestSelectedAsync();
+            if (IsMatchTool)
+            {
+                OutputTitle.Text = ShapeSelected ? "输出参数 · 基于形状" : "输出参数 · 基于灰度";
+                if (_vm.SelectedOperation is { State: OpState.Fail } failure)
+                {
+                    MatchDiagnosis.Text = string.IsNullOrWhiteSpace(failure.RuntimeSummary) ? failure.ErrorMessage : failure.RuntimeSummary;
+                    if (!string.IsNullOrWhiteSpace(MatchDiagnosis.Text)) MatchDiagnosis.Visibility = Visibility.Visible;
+                }
+                else if (!string.IsNullOrWhiteSpace(_vm.SelectedOperation?.RuntimeSummary))
+                {
+                    MatchDiagnosis.Text = _vm.SelectedOperation.RuntimeSummary;
+                    MatchDiagnosis.Visibility = Visibility.Visible;
+                }
+            }
             if (!_closed && MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation?.Driver))
             {
                 // Testing ends ROI/input inspection. Display this run's result, or its input when inference failed.
@@ -255,6 +274,21 @@ public partial class ParamsWindow : Window
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && OriginEditor.Visibility == Visibility.Visible) { CancelOrigin(sender, e); e.Handled = true; return; }
+        if (_maskPixels != null && e.Key == Key.Escape)
+        {
+            if (_maskPath.Count > 0) ResetMaskPath();
+            else CancelMask(sender, e);
+            e.Handled = true;
+            return;
+        }
+        if (_maskPixels != null && _maskPath.Count > 0 && e.Key == Key.Enter)
+        {
+            FinishPolygon();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && _modelFrame != null) { CancelModel(sender, e); e.Handled = true; return; }
         if (e.Key == Key.Escape && ScriptHost.Content is ScriptToolEditor editor && editor.DismissCompletion())
         {
             e.Handled = true;
@@ -332,6 +366,7 @@ public partial class ParamsWindow : Window
 
     public void RefreshPreview()
     {
+        if (_modelFrame != null) return;
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
         _previewRefresh?.Abort(); _previewRefresh = null;
         if (_closed || _vm == null || Preview == null || _vm.ToolWindowKind is not ("image" or "list_image")) return;

@@ -100,6 +100,216 @@
                                 </DataTemplate.Triggers>
                             </DataTemplate></TabControl.ContentTemplate>
                         </TabControl>
+                        <DockPanel xmlns:models="clr-namespace:AiVisionStudio.Models" x:Name="MatchPanel" Visibility="Collapsed" IsEnabled="{Binding CanEdit}" Margin="6,0,4,5">
+                            <DockPanel.Resources>
+                                <DataTemplate DataType="{x:Type models:ParameterNode}"><local:ParameterEditor/></DataTemplate>
+                                <Style x:Key="Segment" TargetType="RadioButton">
+                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="RadioButton">
+                                                <Border x:Name="Surface" Background="{StaticResource PanelHead}" CornerRadius="4" Padding="4,6" Margin="1">
+                                                    <ContentPresenter HorizontalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Surface" Property="Background" Value="{StaticResource Accent}"/>
+                                                        <Setter Property="Foreground" Value="{StaticResource Bg}"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".82"/></Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".55"/></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </DockPanel.Resources>
+                            <ItemsControl x:Name="MatchInput" DockPanel.Dock="Top" Margin="6,0,6,9"/>
+                            <DockPanel DockPanel.Dock="Top" Margin="6,0,6,12">
+                                <TextBlock Text="匹配方式" VerticalAlignment="Center" Margin="0,0,22,0"/>
+                                <UniformGrid Columns="2" x:Name="MethodSelector">
+                                    <RadioButton x:Name="GrayMode" Style="{StaticResource Segment}" Content="基于灰度" Click="ChangeMethod" Tag="Gray"/>
+                                    <RadioButton x:Name="ShapeMode" Style="{StaticResource Segment}" Content="基于形状" Click="ChangeMethod" Tag="Shape"/>
+                                </UniformGrid>
+                            </DockPanel>
+                            <TabControl x:Name="MatchTabs" ItemContainerStyle="{Binding ItemContainerStyle, ElementName=CompactGroups}"
+                                        Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" Padding="0">
+                                <TabItem Header="模板设置">
+                                    <Grid x:Name="TemplateViewport" Margin="12,6" SizeChanged="OnTemplateViewportChanged">
+                                        <Viewbox x:Name="TemplateForm" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Top">
+                                        <StackPanel Width="{Binding ActualWidth, ElementName=TemplateViewport}">
+                                            <DockPanel x:Name="TemplatePreviewArea" MinHeight="180">
+                                                <DockPanel DockPanel.Dock="Top">
+                                                    <Button DockPanel.Dock="Right" x:Name="OriginButton" Content="设置原点" Click="BeginOrigin" Padding="8,2" Margin="6,0,0,0" IsEnabled="{Binding IsEnabled, ElementName=MaskButton}"/>
+                                                    <Button DockPanel.Dock="Right" x:Name="MaskButton" Content="编辑掩膜" Click="BeginMask" Padding="8,2" IsEnabled="False"/>
+                                                    <Button DockPanel.Dock="Right" x:Name="ModelFit" Click="FitModel" Visibility="Collapsed" Margin="0,0,6,0" Padding="6,2" ToolTip="恢复完整模板视图"/>
+                                                    <TextBlock Text="模板预览" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                                                </DockPanel>
+                                                <Border Margin="0,10,0,8" CornerRadius="6" Background="{StaticResource Bg}" BorderBrush="{StaticResource Border}" BorderThickness="1">
+                                                    <Grid x:Name="ModelViewport" Margin="8" ClipToBounds="True" Background="Transparent"
+                                                          PreviewMouseWheel="TemplateWheel" PreviewMouseDown="TemplatePanStart" PreviewMouseMove="TemplatePanMove"
+                                                          PreviewMouseUp="TemplatePanEnd" LostMouseCapture="TemplatePanLost" SizeChanged="TemplateZoomResized">
+                                                        <Grid RenderTransformOrigin="0.5,0.5">
+                                                            <Grid.RenderTransform>
+                                                                <MatrixTransform x:Name="ModelTransform"/>
+                                                            </Grid.RenderTransform>
+                                                            <Image x:Name="ModelThumbnail" Stretch="Uniform"/>
+                                                        </Grid>
+                                                        <TextBlock x:Name="ModelHint" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center"
+                                                                   TextWrapping="Wrap" Foreground="{StaticResource TextDim}"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DockPanel>
+                                            <StackPanel x:Name="TemplateOptions" SizeChanged="OnTemplateViewportChanged">
+                                            <UniformGrid x:Name="FeatureViews" Columns="3" Margin="0,0,0,5">
+                                                <RadioButton Style="{StaticResource Segment}" x:Name="OriginalView" Content="原图" Click="ChangePreview"/>
+                                                <RadioButton Style="{StaticResource Segment}" x:Name="EdgeView" Content="特征轮廓" Click="ChangePreview"/>
+                                                <RadioButton Style="{StaticResource Segment}" x:Name="OverlayView" Content="叠加显示" IsChecked="True" Click="ChangePreview"/>
+                                            </UniformGrid>
+                                            <WrapPanel x:Name="GrayLegend" Visibility="Collapsed" Margin="0,0,0,5" ToolTip="颜色越明显，表示该像素与模板平均灰度的差值越大。颜色仅用于预览。">
+                                                <TextBlock Foreground="#49C8FF" Text="● 低于均值" Margin="0,0,16,0"/>
+                                                <TextBlock Foreground="#FFB54D" Text="● 高于均值" Margin="0,0,16,0"/>
+                                                <TextBlock Foreground="{StaticResource TextDim}" Text="色彩越强，差值越大"/>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="ModelSummary" Foreground="{StaticResource TextDim}" FontSize="12" TextWrapping="Wrap" Margin="2,1,2,8"/>
+                                            <Grid x:Name="ModelActions">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="1.5*"/>
+                                                    <ColumnDefinition/>
+                                                    <ColumnDefinition/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="CreateModel" Click="BeginModel" Content="＋  创建模板" Padding="4,5" Margin="0,0,4,0" Background="{StaticResource Accent}" Foreground="{StaticResource Bg}"/>
+                                                <Button Grid.Column="1" x:Name="ImportButton" Content="导入模板" Click="ImportModel" Padding="4,5" Margin="2,0,2,0"/>
+                                                <Button Grid.Column="2" x:Name="ExportModel" Content="导出模板" Click="ExportTemplate" Padding="4,5" Margin="4,0,0,0"/>
+                                            </Grid>
+                                            <UniformGrid x:Name="DraftActions" Columns="2" Visibility="Collapsed">
+                                                <Button x:Name="ConfirmModel" Background="{StaticResource Accent}" Foreground="{StaticResource Bg}" Content="确认创建" Click="SaveModel" Margin="0,0,4,0" Padding="6"/>
+                                                <Button x:Name="CancelDraft" Content="取消" Click="CancelModel" Margin="4,0,0,0" Padding="6"/>
+                                            </UniformGrid>
+                                            <Expander x:Name="FeatureSection" Header="特征提取" Style="{StaticResource ToolSection}" IsExpanded="True" Margin="0,9,0,5">
+                                                <ItemsControl x:Name="FeatureFields" Margin="5"/>
+                                            </Expander>
+                                            <Expander x:Name="FileSection" Header="模板来源" Style="{StaticResource ToolSection}" IsExpanded="False">
+                                                <ItemsControl x:Name="ModelFileEditor"/>
+                                            </Expander>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        </Viewbox>
+                                        <DockPanel x:Name="OriginEditor" Visibility="Collapsed">
+                                            <TextBlock DockPanel.Dock="Top" Text="模板原点  ·  点击或拖动十字，坐标从左上角起算（px）" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                                            <DockPanel DockPanel.Dock="Top">
+                                                <Button DockPanel.Dock="Right" x:Name="OriginReset" Content="恢复中心" Click="ResetOrigin" Padding="8,3"/>
+                                                <UniformGrid Columns="2">
+                                                    <DockPanel Margin="0,0,8,0">
+                                                        <TextBlock Text="X" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource Text}"/>
+                                                        <TextBox x:Name="OriginX" TextChanged="OriginChanged"/>
+                                                    </DockPanel>
+                                                    <DockPanel Margin="0,0,8,0">
+                                                        <TextBlock Text="Y" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource Text}"/>
+                                                        <TextBox x:Name="OriginY" TextChanged="OriginChanged"/>
+                                                    </DockPanel>
+                                                </UniformGrid>
+                                            </DockPanel>
+                                            <TextBlock x:Name="OriginHint" DockPanel.Dock="Top" Margin="0,6" Foreground="{StaticResource TextDim}"/>
+                                            <UniformGrid DockPanel.Dock="Bottom" Columns="2" Margin="0,8,0,0">
+                                                <Button x:Name="OriginSave" Content="保存原点" Click="SaveOrigin" Margin="0,0,4,0" Padding="5"/>
+                                                <Button x:Name="OriginCancel" Content="取消" Click="CancelOrigin" Margin="4,0,0,0" Padding="5"/>
+                                            </UniformGrid>
+                                            <Grid x:Name="OriginSurface" Background="{StaticResource Bg}" Cursor="Cross" ClipToBounds="True"
+                                                  MouseLeftButtonDown="OriginDown" MouseMove="OriginMove" MouseLeftButtonUp="OriginUp" SizeChanged="OriginResized">
+                                                <Image x:Name="OriginImage" Stretch="Uniform"/>
+                                                <Canvas IsHitTestVisible="False">
+                                                    <Grid x:Name="OriginMark">
+                                                        <Path Data="M0,15 H30 M15,0 V30" Stroke="White" StrokeThickness="4"/>
+                                                        <Path Data="M0,15 H30 M15,0 V30" Stroke="#FFFF3030" StrokeThickness="2"/>
+                                                    </Grid>
+                                                </Canvas>
+                                            </Grid>
+                                        </DockPanel>
+                                        <DockPanel x:Name="MaskEditor" Visibility="Collapsed" LastChildFill="True">
+                                            <DockPanel DockPanel.Dock="Top" Margin="0,2,0,6">
+                                                <Button x:Name="MaskFit" DockPanel.Dock="Right" Content="适应窗口" Click="FitMask" Padding="7,2" ToolTip="恢复完整模板视图"/>
+                                                <TextBlock x:Name="MaskZoomLabel" DockPanel.Dock="Right" Margin="6,0,8,0" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
+                                                <TextBlock Text="模板掩膜 · 红色区域不参与匹配" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource Text}"/>
+                                            </DockPanel>
+                                            <UniformGrid DockPanel.Dock="Top" Columns="3" Margin="0,0,0,6">
+                                                <RadioButton x:Name="MaskPaint" Style="{StaticResource Segment}" Content="遮盖" IsChecked="True" Click="MaskToolChanged"/>
+                                                <RadioButton x:Name="MaskErase" Style="{StaticResource Segment}" Content="擦除" Click="MaskToolChanged"/>
+                                                <Button Content="清空" Click="ClearMask"/>
+                                            </UniformGrid>
+                                            <UniformGrid DockPanel.Dock="Top" Columns="5" Margin="0,0,0,6">
+                                                <RadioButton x:Name="MaskPen" Style="{StaticResource Segment}" Content="画笔" IsChecked="True" Click="MaskToolChanged"/>
+                                                <RadioButton x:Name="MaskRect" Style="{StaticResource Segment}" Content="矩形" Click="MaskToolChanged"/>
+                                                <RadioButton x:Name="MaskCircle" Style="{StaticResource Segment}" Content="圆形" Click="MaskToolChanged"/>
+                                                <RadioButton x:Name="MaskPolygon" Style="{StaticResource Segment}" Content="多边形" Click="MaskToolChanged"/>
+                                                <RadioButton x:Name="MaskLasso" Style="{StaticResource Segment}" Content="套索" Click="MaskToolChanged"/>
+                                            </UniformGrid>
+                                            <TextBlock DockPanel.Dock="Top" x:Name="MaskHint" TextWrapping="Wrap" Foreground="{StaticResource TextDim}" Margin="0,2,0,8" Visibility="Collapsed"/>
+                                            <DockPanel x:Name="BrushOptions" DockPanel.Dock="Top" Margin="0,2,0,8">
+                                                <TextBlock Text="笔刷直径" Margin="0,0,8,0"/>
+                                                <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right" Text="{Binding Value, ElementName=MaskBrush, StringFormat={}{0:0} px}"/>
+                                                <Slider x:Name="MaskBrush" Minimum="1" Maximum="150" Value="24" IsSnapToTickEnabled="True" TickFrequency="1"/>
+                                            </DockPanel>
+                                            <UniformGrid DockPanel.Dock="Bottom" Columns="2" Margin="0,8,0,2">
+                                                <Button Content="保存掩膜" x:Name="MaskSave" Click="SaveMask" Margin="0,0,4,0" Padding="5"/>
+                                                <Button Content="取消" Click="CancelMask" Margin="4,0,0,0" Padding="5"/>
+                                            </UniformGrid>
+                                            <Border Background="{StaticResource Bg}" CornerRadius="5" Padding="5">
+                                                <Grid x:Name="MaskViewport" ClipToBounds="True" Background="Transparent"
+                                                      PreviewMouseWheel="TemplateWheel" PreviewMouseDown="TemplatePanStart" PreviewMouseMove="TemplatePanMove"
+                                                      PreviewMouseUp="TemplatePanEnd" LostMouseCapture="TemplatePanLost" SizeChanged="TemplateZoomResized">
+                                                    <Grid RenderTransformOrigin="0.5,0.5">
+                                                        <Grid.RenderTransform>
+                                                            <MatrixTransform x:Name="MaskTransform"/>
+                                                        </Grid.RenderTransform>
+                                                        <Image x:Name="MaskImage" Stretch="Uniform" Cursor="Cross" MouseLeftButtonDown="MaskDown"
+                                                               MouseMove="MaskMove" MouseRightButtonDown="MaskFinish" MouseLeftButtonUp="MaskUp" LostMouseCapture="MaskLost"/>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </DockPanel>
+                                    </Grid>
+                                </TabItem>
+                                <TabItem Header="匹配设置" x:Name="SearchSettings">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <StackPanel Margin="10">
+                                        <DockPanel Margin="3,0,3,10">
+                                            <Image Width="54" Height="44" Source="{Binding Source, ElementName=ModelThumbnail}" Margin="0,0,10,0"/>
+                                            <TextBlock Text="{Binding Text, ElementName=ModelSummary}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
+                                        </DockPanel>
+                                            <Expander Header="搜索区域" IsExpanded="True" Style="{StaticResource ToolSection}">
+                                                <ItemsControl x:Name="SearchFields" Margin="5"/>
+                                            </Expander>
+                                            <Expander Header="匹配参数" IsExpanded="True" Style="{StaticResource ToolSection}" Margin="0,8">
+                                                <StackPanel Margin="5">
+                                                    <ItemsControl x:Name="ScoreFields"/>
+                                                    <ItemsControl x:Name="ScaleFields"/>
+                                                </StackPanel>
+                                            </Expander>
+                                            <Expander Header="高级参数" Style="{StaticResource ToolAdvancedSection}">
+                                                <StackPanel Margin="5,0,5,6">
+                                                    <ItemsControl x:Name="OtherFields"/>
+                                                </StackPanel>
+                                            </Expander>
+                                            <Expander Header="结果筛选" Style="{StaticResource ToolSection}" Margin="0,6,0,0">
+                                                <StackPanel Margin="5,0,5,6">
+                                                    <ItemsControl x:Name="ResultFields"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </TabItem>
+                                <TabItem Header="显示设置" x:Name="DisplaySettings">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <StackPanel Margin="12">
+                                            <TextBlock Text="匹配结果显示" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,0,0,10"/>
+                                            <ItemsControl x:Name="DisplayFields"/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </TabItem>
+                            </TabControl>
+                        </DockPanel>
                         <ContentControl x:Name="InlineListHost" Grid.Row="1" Visibility="Collapsed"/>
                     </Grid>
                     <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="5" Padding="12,5,15,5">
@@ -152,6 +362,54 @@
                                 </StackPanel>
                             </DockPanel>
                             <local:ImageView x:Name="Preview" Grid.Row="1" />
+                            <Border x:Name="ShapeTools" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Margin="34,6,0,6" Background="{StaticResource Panel}" CornerRadius="5"
+                                    BorderBrush="{StaticResource Border}" BorderThickness="1" Visibility="Collapsed">
+                                <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                                    <UniformGrid x:Name="TemplateShapes" Columns="1" Margin="2" Visibility="{Binding Visibility, ElementName=TemplateForm}">
+                                        <UniformGrid.Resources>
+                                            <Style TargetType="RadioButton">
+                                                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="Cursor" Value="Hand"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="RadioButton">
+                                                            <Border Width="32" Height="32" CornerRadius="4" Margin="0,1" Background="{TemplateBinding Background}">
+                                                                <Path Width="24" Height="24" Data="{TemplateBinding Content}" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeLineJoin="Round"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource PanelHead}"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsChecked" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource Accent}"/>
+                                                                    <Setter Property="Foreground" Value="{StaticResource Bg}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </UniformGrid.Resources>
+                                        <RadioButton x:Name="TemplateRect" Tag="rect2d" ToolTip="长方形" AutomationProperties.Name="长方形" IsChecked="True" Click="ChooseTemplateShape">
+                                            <PathGeometry Figures="M2,5 H22 V19 H2 Z"/>
+                                        </RadioButton>
+                                        <RadioButton x:Name="TemplateCircle" Tag="circle2d" ToolTip="圆形" AutomationProperties.Name="圆形" Click="ChooseTemplateShape">
+                                            <PathGeometry Figures="M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 Z"/>
+                                        </RadioButton>
+                                        <RadioButton x:Name="TemplatePolygon" Tag="polygon2d" ToolTip="多边形" AutomationProperties.Name="多边形" Click="ChooseTemplateShape">
+                                            <PathGeometry Figures="M3,8 L13,2 22,9 18,21 5,19 Z"/>
+                                        </RadioButton>
+                                        <RadioButton x:Name="TemplateEllipse" Tag="ellipse2d" ToolTip="椭圆" AutomationProperties.Name="椭圆" Click="ChooseTemplateShape">
+                                            <PathGeometry Figures="M1,12 A11,7 0 1 1 23,12 A11,7 0 1 1 1,12 Z"/>
+                                        </RadioButton>
+                                        <RadioButton x:Name="TemplateRing" Tag="ring2d" ToolTip="圆环" AutomationProperties.Name="圆环" Click="ChooseTemplateShape">
+                                            <PathGeometry Figures="M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 Z M12,7 A5,5 0 1 1 12,17 A5,5 0 1 1 12,7 Z"/>
+                                        </RadioButton>
+                                    </UniformGrid>
+                                </ScrollViewer>
+                            </Border>
                             <TextBlock x:Name="RegionPreviewLegend" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Top"
                                        Margin="8" Padding="7,3" FontSize="11" Foreground="White" Background="#DB1B252D"
                                        Visibility="Collapsed" IsHitTestVisible="False"/>
@@ -170,8 +428,11 @@
                     <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="{StaticResource Border}" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" ToolTip="上下拖动调整输出参数区域" />
                     <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6">
                         <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="35" /><RowDefinition Height="34" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                            <Border Background="{StaticResource PanelHead}" CornerRadius="5,5,0,0" Padding="12,0"><TextBlock Text="输出参数" VerticalAlignment="Center" /></Border>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="34" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                            <Border Background="{StaticResource PanelHead}" CornerRadius="5,5,0,0" Padding="12,0"><StackPanel>
+                                <TextBlock x:Name="OutputTitle" Text="输出参数" Height="35" Padding="0,7,0,0" />
+                                <TextBlock x:Name="MatchDiagnosis" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#FFCA80" Margin="0,0,0,7" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            </StackPanel></Border>
                             <Grid Grid.Row="1" Margin="8,0,24,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="42*" /><ColumnDefinition Width="24*" /><ColumnDefinition Width="34*" /></Grid.ColumnDefinitions>
                                 <TextBlock Text="名称" VerticalAlignment="Center" Margin="26,0,8,0" />
