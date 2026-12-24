@@ -638,7 +638,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         // 单步暂停会在本轮结果发布后选中下一行，取消运行也可能没有经过 FinishRun。
         if ((_selectedOutputsPending || _pinnedOutputPending) && !_disposeRequested && !StudioRunDisplaySuspended)
             RefreshSelectedOutputs(refreshPanel: _pinnedOutputPending);
-        if (_disposeRequested && DeviceRuntime.FrameQueues == null)
+        if (_disposeRequested && !IsCycling)
             DisposeIdleResources();
     }
     /// <summary>先请求停止；有运行任务时延迟释放其仍在使用的图像、设备和内核。</summary>
@@ -651,7 +651,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         _cycleCancellation?.Cancel();
         _interactiveCancellation?.Cancel();
         _engine.Stop();
-        if (!IsRunning && !IsConnectingDevices && DeviceRuntime.FrameQueues == null)
+        if (!IsRunning && !IsConnectingDevices && !IsCycling)
             DisposeIdleResources();
     }
     /// <summary>仅在空闲时执行一次资源释放，避免停止和关闭之间重复释放缓冲区。</summary>

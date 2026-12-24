@@ -538,6 +538,9 @@ public partial class ExecutionEngine
         }
         catch (OperationCanceledException)
         {
+            if (!Context.CancellationToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested &&
+                Context.DeviceRuntime?.FrameQueues is { IndependentCall: not null } queues)
+                queues.Fail($"{executingOperation?.Name ?? "子程序"}：处理本帧时意外取消。");
             SettleCancellation();
         }
         catch (Exception ex)

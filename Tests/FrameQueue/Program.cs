@@ -39,6 +39,7 @@ internal static class Program
             Check(samples.Length >= 5, "Need at least five BMP samples");
         }
         TestIndependent(args.Contains("--minute"), samples);
+        if (args is ["--onnx", var model, var provider]) TestOnnx(model, provider);
         Console.WriteLine("FrameQueue tests passed.");
     }
 
@@ -295,16 +296,15 @@ internal static class Program
                 long offset = round == 0 ? 100 : 10000;
                 int completed = 0;
                 var clock = Stopwatch.StartNew();
-                using var ready = new CountdownEvent(plan.Length);
                 long start = 0;
+                using var ready = new Barrier(plan.Length, _ => Interlocked.Exchange(ref start, clock.ElapsedMilliseconds));
                 vm.DeviceRuntime.QueueSource = (device, prepare, token) =>
                 {
                     if (prepare)
                     {
-                        if (ready.Signal()) Interlocked.Exchange(ref start, clock.ElapsedMilliseconds);
+                        ready.SignalAndWait(token);
                         return new DeviceFrame();
                     }
-                    ready.Wait(token);
                     int i = device.ImageSlot;
                     int n = ++sequence[i];
                     if (n > total) return WaitForStop(token);
@@ -430,16 +430,15 @@ internal static class Program
             int[] sent = new int[5], displayed = new int[5];
             var clock = Stopwatch.StartNew();
             using var delayed = new ManualResetEventSlim();
-            using var ready = new CountdownEvent(plan.Length);
             long start = 0;
+            using var ready = new Barrier(plan.Length, _ => Interlocked.Exchange(ref start, clock.ElapsedMilliseconds));
             vm.DeviceRuntime.QueueSource = (d, prepare, token) =>
             {
                 if (prepare)
                 {
-                    if (ready.Signal()) Interlocked.Exchange(ref start, clock.ElapsedMilliseconds);
+                    ready.SignalAndWait(token);
                     return new DeviceFrame();
                 }
-                ready.Wait(token);
                 int i = d.ImageSlot, n = ++sent[i];
                 if (n > total) return WaitForStop(token);
                 if (i == 4 && round == 0) delayed.Wait(token);
@@ -498,6 +497,94 @@ internal static class Program
             "Branch failure was not surfaced: " + vm.Status);
         Check(vm.DeviceRuntime.GetQueueStatus().All(s => s.Stopped && s.Processed == 0), "Incomplete branch counted");
         Console.WriteLine("Independent delay, restart, preview isolation and operator failure passed.");
+        int opens = 0;
+        vm.DeviceRuntime.QueueSource = (_, _, _) =>
+        {
+            Interlocked.Increment(ref opens);
+            throw new Exception("Model preflight opened a stream");
+        };
+        programs[4].Operations.Add(Segmentation(4, Path.Combine(AppContext.BaseDirectory, Guid.NewGuid() + ".onnx"), "CPU"));
+        Pump(vm, 10);
+        Check(opens == 0 && vm.DeviceRuntime.FrameQueues == null && vm.Status.Contains("预热失败"),
+            "Unavailable model must fail before opening any camera: " + vm.Status);
+        Console.WriteLine("Missing ONNX model failed before opening any stream.");
+    }
+
+    private static Operation Segmentation(int i, string file, string provider) => new()
+    {
+        Name = "分割 " + (i + 1), Driver = "ONNX Segmentation",
+        ParametersRaw = new YamlMappingNode { { "value", new YamlMappingNode {
+            { "IM In", i.ToString() }, { "IM Out", (i + 5).ToString() },
+            { "Model File", file }, { "Inference Device", provider } } } }
+    };
+
+    // Optional smoke test. Use one local model in five isolated sessions, with no live camera or PLC.
+    private static void TestOnnx(string model, string provider)
+    {
+        const int total = 6;
+        var vm = new MainViewModel(Path.Combine(AppContext.BaseDirectory, "TestSettings")) { UseNativeKernel = false };
+        try
+        {
+            vm.OpenProject(Path.Combine(AppContext.BaseDirectory, "QueueExample.aivs"));
+            vm.SelectedOperation = null;
+            var main = vm.Operations.Single();
+            var parameters = (YamlMappingNode)((YamlMappingNode)main.ParametersRaw)["value"];
+            var programs = Enumerable.Range(1, 5).Select(i => vm.Programs.Single(p => p.Name == "CCD" + i)).ToArray();
+            var sessions = new SealInferenceSession[5];
+            for (int i = 0; i < 5; i++)
+            {
+                var branch = (YamlMappingNode)parameters["Target" + (i + 1)];
+                ((YamlMappingNode)branch["IM Write Permission"]).Add("IM" + (i + 5), "true");
+                var op = Segmentation(i, Path.GetFullPath(model), provider);
+                programs[i].Operations.Add(op);
+                var scope = new OpContext();
+                scope.UseParallelModelScope(vm.HmiContext, main.Uuid, i + 1);
+                sessions[i] = OnnxSegmentationOp.SessionFor(scope, op.Uuid);
+            }
+            var watch = Stopwatch.StartNew();
+            long start = 0;
+            using var ready = new Barrier(5, _ => Interlocked.Exchange(ref start, watch.ElapsedMilliseconds));
+            int[] sent = new int[5], displayed = new int[5];
+            vm.DeviceRuntime.QueueSource = (d, prepare, token) =>
+            {
+                int i = d.ImageSlot;
+                if (prepare)
+                {
+                    Check(sessions[i].ModelLoads == 1 && sessions[i].LastInferenceMs > 0, "Camera armed before warmup");
+                    ready.SignalAndWait(token);
+                    return new DeviceFrame();
+                }
+                int n = ++sent[i];
+                if (n > total) return WaitForStop(token);
+                long due = Interlocked.Read(ref start) + n * 150L;
+                while (watch.ElapsedMilliseconds < due)
+                    if (token.WaitHandle.WaitOne((int)Math.Max(1, due - watch.ElapsedMilliseconds))) return DeviceFrame.Canceled();
+                return Frame((ulong)(1000 * i + n), true, i);
+            };
+            vm.ImageChanged += (_, e) =>
+            {
+                if (e is not ImageUpdateEventArgs { Slot: >= 5, IsCleared: false } update) return;
+                int i = update.Slot - 5;
+                var ops = programs[i].Operations;
+                ulong id = (ulong)vm.LastOpOutputs[ops[0].Uuid].Get("FrameID");
+                var output = vm.LastOpOutputs[ops[1].Uuid];
+                Check(output.Get("InspectionCompleted") is true && Equals(output.Get("Provider"), provider.ToUpperInvariant()) &&
+                    output.Get("Image") is Mat marked && !marked.IsDisposed && marked.Size() == vm.Images.Get(i).Size() &&
+                    vm.Images.Get(i).At<byte>(0, 0) == id % 251 && Cv2.Norm(marked, vm.Images.Get(i + 5), NormTypes.INF) == 0,
+                    "Preview and inference mismatch: " + i);
+                displayed[i] = (int)id - 1000 * i;
+                if (displayed.All(n => n == total)) vm.StopCommand.Execute(null);
+            };
+            Pump(vm, 300);
+            var stats = vm.DeviceRuntime.GetQueueStatus();
+            Check(stats.Length == 5 && displayed.All(n => n == total) && sessions.All(s => s.ModelLoads == 1) &&
+                stats.All(q => q.Error == null && q.Discarded == 0 && q.Processed == total), "ONNX failed: " + vm.Status);
+            Console.WriteLine($"ONNX {provider}: 5 × {total}, simulated 150 ms interval, ready in {start} ms, " +
+                $"start to last preview {watch.ElapsedMilliseconds - start} ms, one model load per branch.");
+            foreach (var q in stats)
+                Console.WriteLine($"{q.Name}: {q.Processed} processed, peak {q.Peak}, last/max receive-to-end {q.LastLatencyMs:F1}/{q.MaxLatencyMs:F1} ms");
+        }
+        finally { vm.Dispose(); }
     }
 
     private static void Pump(MainViewModel vm, int seconds)

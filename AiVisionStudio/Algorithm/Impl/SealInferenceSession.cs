@@ -34,13 +34,16 @@ public sealed class SealInferenceSession : IDisposable
     }
 
     internal void WarmGpu(string path, CancellationToken token)
+        => Warm(path, InferenceDevice.Gpu, token);
+
+    internal void Warm(string path, InferenceDevice device, CancellationToken token)
     {
         lock (gate)
         {
-            var model = GetDetector(path, token, InferenceDevice.Gpu);
+            var model = GetDetector(path, token, device);
             if (model.LastInferenceMs > 0) return;
             int width = model.Contract.InputWidth, height = model.Contract.InputHeight;
-            // Exercise the first GPU run before accepting a camera trigger. No frame is published.
+            // Use the selected provider and actual model shape. No frame or verdict is published.
             model.DetectFullFrame(new ImageRgb(width, height, new byte[width * height * 3]), token);
         }
     }

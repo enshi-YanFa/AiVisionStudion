@@ -6,6 +6,33 @@ namespace AiVisionStudio.Services;
 
 public partial class MainViewModel
 {
+    // 预热复用分支自己的模型会话，避免初始化耗时消耗首批工件的队列容量。
+    private async Task WarmQueueModelsAsync(bool checkingDevices, CancellationToken token)
+    {
+        foreach (var (program, op, scope) in StaticRunPaths().Where(x => x.Op.Driver == "ONNX Segmentation"))
+        {
+            token.ThrowIfCancellationRequested();
+            var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
+            if (p.Bindings.Keys.Concat(p.Globals.Keys).Any(k => k is "Model File" or "Inference Device"))
+            {
+                Log($"{program.Name} / {op.Name}：模型或设备由运行结果指定，无法在取图前预热。", true);
+                continue;
+            }
+            var device = SealInferenceSession.ParseDevice(p.Str("Inference Device", "Cpu"));
+            // 启动检测的设备自检已经负责 GPU 预热，普通连续运行也需要同样的保护。
+            if (checkingDevices && device == SealInspection.DeepLearning.InferenceDevice.Gpu) continue;
+            var file = scope.ResolvePath(p.Str("Model File"));
+            Status = $"正在预热 {device} 模型，尚未开始队列取图：{program.Name} / {op.Name}";
+            var session = OnnxSegmentationOp.SessionFor(scope, op.Uuid);
+            try { await Task.Run(() => session.Warm(file, device, token), token); }
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                throw new InvalidOperationException($"{program.Name} / {op.Name}：队列启动前模型预热失败，{error.Message}", error);
+            }
+        }
+        token.ThrowIfCancellationRequested();
+    }
+
     // 独立消费是明确选择的连续运行方式。普通并行调用仍按整批提交。
     internal string IndependentQueueCall(IReadOnlyList<DeviceProfile> devices, DeviceProfile[] queued)
     {

@@ -84,6 +84,8 @@ public partial class MainViewModel
             devices = ReadDevices();
             var queuedCameras = PlanFrameQueues(devices);
             var independentCall = IndependentQueueCall(devices, queuedCameras);
+            if (queuedCameras.Length != 0)
+                await WarmQueueModelsAsync(checkDevices, cancellation.Token);
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
             if (sources.Length > 1) throw new InvalidOperationException("请只启用一个连续运行拍照指令源");
             signalDevice = sources.SingleOrDefault();
