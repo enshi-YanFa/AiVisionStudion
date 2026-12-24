@@ -54,6 +54,7 @@ public class LineFindOp : IOperator
         var pts = new List<Point2d>();
         double x1, y1, x2, y2;
 
+        var transform = AiVisionStudio.Views.ImageRoiTransform.From(p);
         if (cal != null)
         {
             var s = cal.TryGetValue("Start", out var sv) ? sv as IReadOnlyDictionary<string, object> : null;
@@ -76,8 +77,9 @@ public class LineFindOp : IOperator
                 double best = 0, bestOff = 0;
                 for (double off = -height / 2; off <= height / 2; off += 1)
                 {
-                    var x = (int)Math.Round(bx + nx * off);
-                    var y = (int)Math.Round(by + ny * off);
+                    var sample = transform.ToImage(bx + nx * off, by + ny * off);
+                    var x = (int)Math.Round(sample.X);
+                    var y = (int)Math.Round(sample.Y);
                     if (x < 1 || y < 1 || x >= blur.Width - 1 || y >= blur.Height - 1) continue;
                     var gx = Math.Abs((int)blur.At<byte>(y, x + 1) - blur.At<byte>(y, x - 1));
                     var gy = Math.Abs((int)blur.At<byte>(y + 1, x) - blur.At<byte>(y - 1, x));
@@ -85,7 +87,7 @@ public class LineFindOp : IOperator
                     if (g > best) { best = g; bestOff = off; }
                 }
                 if (best >= minContrast)
-                    pts.Add(new Point2d(bx + nx * bestOff, by + ny * bestOff));
+                    pts.Add(transform.ToImage(bx + nx * bestOff, by + ny * bestOff));
             }
         }
         else
@@ -122,7 +124,14 @@ public class LineFindOp : IOperator
             if (keep.Count >= 2) { pts = keep; fit = LineFitOp.FitLine(pts); }
         }
 
-        // 端点：把原卡尺端点投影到拟合线上
+        if (cal != null)
+        {
+            var start = transform.ToImage(x1, y1);
+            var end = transform.ToImage(x2, y2);
+            (x1, y1, x2, y2) = (start.X, start.Y, end.X, end.Y);
+        }
+
+        // 将当前图上的卡尺端点投影到拟合线上。
         var t1 = (x1 - fit.x) * fit.vx + (y1 - fit.y) * fit.vy;
         var t2 = (x2 - fit.x) * fit.vx + (y2 - fit.y) * fit.vy;
         var seg = new SegmentObj
@@ -174,6 +183,7 @@ public class CircleFindOp : IOperator
         var pts = new List<Point2d>();
         double cx0, cy0, r0;
 
+        var transform = AiVisionStudio.Views.ImageRoiTransform.From(p);
         if (cal != null)
         {
             var ctr = cal.TryGetValue("Center", out var cv) ? cv as IReadOnlyDictionary<string, object> : null;
@@ -192,8 +202,9 @@ public class CircleFindOp : IOperator
                 for (double off = -height / 2; off <= height / 2; off += 1)
                 {
                     var rr = r0 + off;
-                    var x = (int)Math.Round(cx0 + ca * rr);
-                    var y = (int)Math.Round(cy0 + sa * rr);
+                    var sample = transform.ToImage(cx0 + ca * rr, cy0 + sa * rr);
+                    var x = (int)Math.Round(sample.X);
+                    var y = (int)Math.Round(sample.Y);
                     if (x < 1 || y < 1 || x >= blur.Width - 1 || y >= blur.Height - 1) continue;
                     var gx = Math.Abs((int)blur.At<byte>(y, x + 1) - blur.At<byte>(y, x - 1));
                     var gy = Math.Abs((int)blur.At<byte>(y + 1, x) - blur.At<byte>(y - 1, x));
@@ -201,7 +212,7 @@ public class CircleFindOp : IOperator
                     if (g > best) { best = g; bestR = rr; }
                 }
                 if (best >= minContrast)
-                    pts.Add(new Point2d(cx0 + ca * bestR, cy0 + sa * bestR));
+                    pts.Add(transform.ToImage(cx0 + ca * bestR, cy0 + sa * bestR));
             }
         }
         else

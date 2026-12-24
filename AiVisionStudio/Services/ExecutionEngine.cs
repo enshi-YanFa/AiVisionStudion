@@ -58,6 +58,7 @@ public static partial class OperatorRegistry
         Register(new SobelFilterOp());
         Register(new BlobDetectOp());
         Register(new LineFindOp());
+        Register(new PositionFixOp());
         Register(new CircleFindOp());
         Register(new EllipseFind2DOp());
         Register(new EdgePointFind2DOp());

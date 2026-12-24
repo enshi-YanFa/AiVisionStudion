@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using AiVisionStudio.Algorithm;
-using AiVisionStudio.Algorithm.Impl;
+using System.Globalization;
 
 namespace AiVisionStudio.Views;
 
@@ -24,31 +24,51 @@ public sealed class ImageRoiTransform
     {
         ArgumentNullException.ThrowIfNull(parameters);
         if(!parameters.Bool("Position Fix"))return new(Matrix.Identity);
-        var info=parameters.Group("Points Information");
+        return FromPoints(parameters.Group("Points Information"));
+    }
+
+    internal static ImageRoiTransform FromPoints(IReadOnlyDictionary<string,object> info)
+    {
         if(info?.GetValueOrDefault("Base Point") is not IReadOnlyDictionary<string,object> basis
            ||info.GetValueOrDefault("Run Point") is not IReadOnlyDictionary<string,object> running)
             throw new InvalidOperationException("缺少定位点参数");
-        var bp=basis.GetValueOrDefault("Point") as IReadOnlyDictionary<string,object>;
-        var rp=running.GetValueOrDefault("Point") as IReadOnlyDictionary<string,object>;
-        double N(IReadOnlyDictionary<string,object> values,string key,double fallback=0)
+        var bp = ReadPoint(basis, "基准点");
+        var rp = ReadPoint(running, "运行点");
+        static (double X, double Y) ReadPoint(IReadOnlyDictionary<string, object> pose, string name)
         {
-            var number=DetectionOverlay2D.Number(values,key,fallback);
-            if(!double.IsFinite(number))throw new InvalidOperationException("定位坐标、角度和缩放必须是有限值。");
+            if (pose.GetValueOrDefault("Point") is not IReadOnlyDictionary<string, object> point)
+                throw new InvalidOperationException($"{name}缺少 Point 坐标组，请绑定完整定位点。");
+            return (N(point, "X", $"{name} X"), N(point, "Y", $"{name} Y"));
+        }
+        static double N(IReadOnlyDictionary<string, object> values, string key, string label, double? fallback = null)
+        {
+            if (!values.TryGetValue(key, out var value) && fallback.HasValue)
+                return fallback.Value;
+            if (!double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
+                throw new InvalidOperationException($"{label}必须是有限数值。");
             return number;
         }
-        var baseAngle=-N(basis,"Angle")*Math.PI/180;var runAngle=N(running,"Angle")*Math.PI/180;
-        var baseX=N(basis,"ScaleX",1);var baseY=N(basis,"ScaleY",1);
+        var baseAngle=-N(basis,"Angle","基准点角度",0)*Math.PI/180;
+        var runAngle=N(running,"Angle","运行点角度",0)*Math.PI/180;
+        var baseX=N(basis,"ScaleX","基准点尺度 X",1);var baseY=N(basis,"ScaleY","基准点尺度 Y",1);
         if(Math.Abs(baseX)<1e-12||Math.Abs(baseY)<1e-12)throw new InvalidOperationException("定位基准缩放不能为零");
-        var kx=N(running,"ScaleX",1)/baseX;var ky=N(running,"ScaleY",1)/baseY;
+        var runX=N(running,"ScaleX","运行点尺度 X",1);var runY=N(running,"ScaleY","运行点尺度 Y",1);
+        if(Math.Abs(runX)<1e-12||Math.Abs(runY)<1e-12)throw new InvalidOperationException("定位运行尺度不能为零");
+        var kx=runX/baseX;var ky=runY/baseY;
         var cb=Math.Cos(baseAngle);var sb=Math.Sin(baseAngle);var cr=Math.Cos(runAngle);var sr=Math.Sin(runAngle);
         var a=cr*kx*cb-sr*ky*sb;var b=-cr*kx*sb-sr*ky*cb;
         var c=sr*kx*cb+cr*ky*sb;var d=-sr*kx*sb+cr*ky*cb;
-        var x=N(bp,"X");var y=N(bp,"Y");
-        var matrix=new Matrix(a,c,b,d,N(rp,"X")-a*x-b*y,N(rp,"Y")-c*x-d*y);
+        var matrix=new Matrix(a,c,b,d,rp.X-a*bp.X-b*bp.Y,rp.Y-c*bp.X-d*bp.Y);
         if(new[]{a,b,c,d,matrix.OffsetX,matrix.OffsetY}.Any(v=>!double.IsFinite(v)))throw new InvalidOperationException("定位变换超出有效范围。");
         return new(matrix);
     }
     public ImageGeometrySelection ToImage(ImageGeometrySelection geometry)=>Map(geometry,_toImage);
+    internal OpenCvSharp.Point2d ToImage(double x, double y)
+    {
+        var point = _toImage.Transform(new Point(x, y));
+        return new OpenCvSharp.Point2d(point.X, point.Y);
+    }
     public ImageGeometrySelection ToLocal(ImageGeometrySelection geometry)=>Map(geometry,_toLocal);
 
     private static ImageGeometrySelection Map(ImageGeometrySelection g,Matrix matrix)

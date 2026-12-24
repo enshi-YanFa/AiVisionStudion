@@ -5,6 +5,8 @@
     "window": "image",
     "driver": "1D Line",
     "params": [
+      {"field": "basic", "type": "bool", "name": "Position Fix", "default": false},
+      {"field": "basic", "type": "bind", "name": "Points Information", "depends": {"Position Fix": true}},
       {
         "field": "input",
         "type": "im",
@@ -124198,6 +124200,8 @@
     "window": "image",
     "driver": "Basic Create ROI",
     "params": [
+      {"field": "basic", "type": "bool", "name": "Position Fix", "default": false},
+      {"field": "basic", "type": "bind", "name": "Points Information", "depends": {"Position Fix": true}},
       {
         "field": "input",
         "type": "im",
@@ -143840,7 +143844,7 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [{"name": "Points Information", "type": "group"}],
     "parameter_values": {
       "Base Point": {
         "Point": {
@@ -143862,6 +143866,7 @@
       }
     },
     "parameter_bind": {
+      "Base Point": {"_binded": false, "Point": {"X": {"_binded": false}, "Y": {"_binded": false}}, "Angle": {"_binded": false}},
       "Run Point": {
         "_binded": false,
         "Point": {
@@ -148151,7 +148156,12 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {"name": "FiducialPoint", "type": "group"},
+      {"name": "Center", "type": "point2d"},
+      {"name": "ShapeMatch.X", "type": "float"},
+      {"name": "ShapeMatch.Y", "type": "float"}
+    ],
     "parameter_values": {
       "IM In": 0,
       "Model File": "",
@@ -148962,7 +148972,7 @@
         }
       }
     ],
-    "outputs": [],
+    "outputs": [{"name": "Reference Point", "type": "group"}],
     "parameter_values": {
       "Model File": "",
       "IM In": 0,
