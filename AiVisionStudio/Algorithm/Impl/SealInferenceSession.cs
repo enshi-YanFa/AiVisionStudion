@@ -33,14 +33,14 @@ public sealed class SealInferenceSession : IDisposable
         throw new ArgumentException("ONNX 推理设备仅支持 CPU 或 GPU：" + value);
     }
 
-    internal void WarmGpu(string path, CancellationToken token)
-        => Warm(path, InferenceDevice.Gpu, token);
+    internal void WarmGpu(string path, CancellationToken token, string configPath = null)
+        => Warm(path, InferenceDevice.Gpu, token, configPath);
 
-    internal void Warm(string path, InferenceDevice device, CancellationToken token)
+    internal void Warm(string path, InferenceDevice device, CancellationToken token, string configPath = null)
     {
         lock (gate)
         {
-            var model = GetDetector(path, token, device);
+            var model = GetDetector(path, token, device, configPath);
             if (model.LastInferenceMs > 0) return;
             int width = model.Contract.InputWidth, height = model.Contract.InputHeight;
             // Use the selected provider and actual model shape. No frame or verdict is published.
@@ -58,21 +58,24 @@ public sealed class SealInferenceSession : IDisposable
 
     /// <summary>按当前模型约定对整幅 RGB 图推理，返回原图坐标的缺陷。</summary>
     public AppearanceResult DetectFullFrame(string modelPath, ImageRgb image, CancellationToken token,
-        InferenceDevice device = InferenceDevice.Cpu)
+        InferenceDevice device = InferenceDevice.Cpu, SegmentationOptions options = null, string configPath = null)
     {
         lock (gate)
-            return GetDetector(modelPath, token, device).DetectFullFrame(image, token);
+            return GetDetector(modelPath, token, device, configPath).DetectFullFrame(image, token, options);
     }
 
     /// <summary>用同一个模型会话对原图指定区域推理，返回原图坐标下的结果。</summary>
     public AppearanceResult DetectRegion(string modelPath, ImageRgb image, byte[] mask, CancellationToken token,
-        InferenceDevice device = InferenceDevice.Cpu)
+        InferenceDevice device = InferenceDevice.Cpu, SegmentationOptions options = null, string configPath = null)
     {
         lock (gate)
-            return GetDetector(modelPath, token, device).DetectRegion(image, mask, token);
+            return GetDetector(modelPath, token, device, configPath).DetectRegion(image, mask, token, options);
     }
 
-    private OnnxSegmentation GetDetector(string path, CancellationToken token, InferenceDevice device)
+    internal static string ConfigPath(string modelPath, string configPath) =>
+        string.IsNullOrWhiteSpace(configPath) ? Path.ChangeExtension(modelPath, ".json") : configPath.Trim();
+
+    private OnnxSegmentation GetDetector(string path, CancellationToken token, InferenceDevice device, string configPath = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         token.ThrowIfCancellationRequested();
@@ -82,10 +85,12 @@ public sealed class SealInferenceSession : IDisposable
         var file = new FileInfo(path);
         if (!file.Exists)
             throw new FileNotFoundException($"找不到 ONNX 模型文件：{file.FullName}", file.FullName);
-        var contractFile = new FileInfo(Path.ChangeExtension(path, ".json"));
+        var contractFile = new FileInfo(ConfigPath(path, configPath));
+        if (!contractFile.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("请选择 ONNX 模型配置文件（.json）");
         if (!contractFile.Exists)
-            throw new FileNotFoundException($"找不到 ONNX 模型的同名配置文件：{contractFile.FullName}", contractFile.FullName);
-        string key = $"{path}|{device}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{File.ReadAllText(contractFile.FullName)}";
+            throw new FileNotFoundException($"找不到 ONNX 配置文件：{contractFile.FullName}", contractFile.FullName);
+        string key = $"{path}|{device}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{contractFile.FullName}|{File.ReadAllText(contractFile.FullName)}";
         if (key != identity)
         {
             detector?.Dispose(); detector = null; identity = null; LoadedDevice = null;

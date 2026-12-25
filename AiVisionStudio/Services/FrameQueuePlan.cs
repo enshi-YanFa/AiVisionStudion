@@ -13,7 +13,7 @@ public partial class MainViewModel
         {
             token.ThrowIfCancellationRequested();
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
-            if (p.Bindings.Keys.Concat(p.Globals.Keys).Any(k => k is "Model File" or "Inference Device"))
+            if (p.Bindings.Keys.Concat(p.Globals.Keys).Any(k => k is "Model File" or "Config File" or "Inference Device"))
             {
                 Log($"{program.Name} / {op.Name}：模型或设备由运行结果指定，无法在取图前预热。", true);
                 continue;
@@ -22,9 +22,10 @@ public partial class MainViewModel
             // 启动检测的设备自检已经负责 GPU 预热，普通连续运行也需要同样的保护。
             if (checkingDevices && device == SealInspection.DeepLearning.InferenceDevice.Gpu) continue;
             var file = scope.ResolvePath(p.Str("Model File"));
+            var config = scope.ResolvePath(p.Str("Config File").Trim());
             Status = $"正在预热 {device} 模型，尚未开始队列取图：{program.Name} / {op.Name}";
             var session = OnnxSegmentationOp.SessionFor(scope, op.Uuid);
-            try { await Task.Run(() => session.Warm(file, device, token), token); }
+            try { await Task.Run(() => session.Warm(file, device, token, config), token); }
             catch (Exception error) when (!token.IsCancellationRequested)
             {
                 throw new InvalidOperationException($"{program.Name} / {op.Name}：队列启动前模型预热失败，{error.Message}", error);

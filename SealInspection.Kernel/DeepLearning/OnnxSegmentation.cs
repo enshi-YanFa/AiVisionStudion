@@ -185,12 +185,13 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
     }
 
     /// <summary>将完整相机图像送入分割网络，并把检测结果映射到原图像素坐标。</summary>
-    public AppearanceResult DetectFullFrame(ImageRgb image, CancellationToken token)
+    public AppearanceResult DetectFullFrame(ImageRgb image, CancellationToken token, SegmentationOptions? options = null)
     {
         ValidateImage(image);
-        if (prototypeName != null) return DetectInstances(image, 0, 0, image.Width, image.Height, null, null, token);
+        options?.ValidateClassIds(contract.Labels.Length);
+        if (prototypeName != null) return DetectInstances(image, 0, 0, image.Width, image.Height, null, null, token, options);
         var (outputWidth, outputHeight, classes, probabilities) =
-            Predict(image, 0, 0, image.Width, image.Height, token);
+            Predict(image, 0, 0, image.Width, image.Height, token, options?.MinConfidence);
 
         // Represent only distinct source-visible network cells. Each cell covers a rectangle
         // of source pixels, so areas and confidence averages stay exact without full-size work maps.
@@ -272,7 +273,7 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
             candidates.Add(new AppearanceCandidate(candidates.Count + 1, contract.Labels[kind],
                 weightedScore / area, minX, minY, maxX - minX, maxY - minY, area)
             {
-                Center = new ImagePoint(anchorX, anchorY)
+                ClassId = kind, Center = new ImagePoint(anchorX, anchorY)
             });
         }
 
@@ -285,9 +286,10 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
     }
 
     /// <summary>按原图 ROI 的包围框推理，仅统计选中像素。</summary>
-    public AppearanceResult DetectRegion(ImageRgb image, byte[] mask, CancellationToken token)
+    public AppearanceResult DetectRegion(ImageRgb image, byte[] mask, CancellationToken token, SegmentationOptions? options = null)
     {
         ValidateImage(image);
+        options?.ValidateClassIds(contract.Labels.Length);
         ArgumentNullException.ThrowIfNull(mask);
         if (mask.Length != image.Width * image.Height)
             throw new ArgumentException("ONNX 检测区域掩膜尺寸必须与原图相同", nameof(mask));
@@ -305,8 +307,8 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
         }
         if (right <= left) throw new ArgumentException("ONNX 检测区域在原图中没有有效像素", nameof(mask));
 
-        if (prototypeName != null) return DetectInstances(image, left, top, right, bottom, mask, null, token);
-        var (ow, oh, classes, probabilities) = Predict(image, left, top, right, bottom, token);
+        if (prototypeName != null) return DetectInstances(image, left, top, right, bottom, mask, null, token, options);
+        var (ow, oh, classes, probabilities) = Predict(image, left, top, right, bottom, token, options?.MinConfidence);
         int width = right - left, height = bottom - top;
         int[] columns = FrameAxis.Create(width, ow).PixelIndices();
         int[] rows = FrameAxis.Create(height, oh).PixelIndices();
@@ -371,7 +373,7 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
                 candidates.Add(new AppearanceCandidate(candidates.Count + 1, contract.Labels[kind], score / area,
                     left + minX, top + minY, maxX - minX + 1, maxY - minY + 1, area)
                 {
-                    Center = new ImagePoint(left + anchorX, top + anchorY)
+                    ClassId = kind, Center = new ImagePoint(left + anchorX, top + anchorY)
                 });
             }
         }
@@ -494,8 +496,9 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
 
     // Common RGB normalization, model execution and pixel decoding for full-frame and ROI inference.
     private (int Width, int Height, byte[] Classes, float[] Probabilities) Predict(
-        ImageRgb image, int left, int top, int right, int bottom, CancellationToken token)
+        ImageRgb image, int left, int top, int right, int bottom, CancellationToken token, float? minConfidence = null)
     {
+        float threshold = minConfidence ?? contract.Confidence;
         int iw = contract.InputWidth, ih = contract.InputHeight;
         using var output = RunModel(image, left, top, right, bottom, iw, ih, 0, 0, [outputName], token);
         var shape = output[0].GetTensorTypeAndShape().Shape;
@@ -510,7 +513,8 @@ public sealed partial class OnnxSegmentation : IAppearanceDetector
             int best = 0; float max = float.NegativeInfinity; double sum = 0; for (int c = 0; c < classes; c++) { float v = values[c * ids.Length + i]; if (!float.IsFinite(v) || (!contract.OutputIsLogits && v < 0)) throw new InvalidDataException("模型输出包含非有限值或负概率"); if (v > max) { max = v; best = c; } }
             for (int c = 0; c < classes; c++) sum += contract.OutputIsLogits ? Math.Exp(values[c * ids.Length + i] - max) : values[c * ids.Length + i];
             if (!contract.OutputIsLogits && (max > 1.0001 || sum < .99 || sum > 1.01)) throw new InvalidDataException("概率输出无效；请确认 OutputIsLogits");
-            confidence[i] = contract.OutputIsLogits ? (float)(1 / sum) : max; ids[i] = confidence[i] >= contract.Confidence ? (byte)best : (byte)0;
+            confidence[i] = contract.OutputIsLogits ? (float)(1 / sum) : max;
+            ids[i] = confidence[i] >= threshold ? (byte)best : (byte)0;
         }
         return (ow, oh, ids, confidence);
     }

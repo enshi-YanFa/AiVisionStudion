@@ -5,6 +5,7 @@ using System.IO;
 using System.Text.Json;
 using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Models;
+using SealInspection.DeepLearning;
 using YamlDotNet.RepresentationModel;
 
 namespace AiVisionStudio.Services;
@@ -191,6 +192,9 @@ public partial class MainViewModel
                 : driver == "Production Archive" && name == "Direct Directory" ? "本控件直接写入所选目录，跳过日期、班次、模式和判定子目录。文件名模板仍生效。保留策略仅处理此目录中带直接归档标记的图片。"
                 : driver == "Parallel Call" && name == "Independent Queues" ? "连续运行时各分支分别取图、检测，不等待其他相机。主程序只放本调用，每个子程序以独立的硬触发队列取图开始。各分支输出只供分站查看，不做整件合并。"
                 : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
+                : driver == "ONNX Segmentation" && name == "Min Confidence" ? "范围 0.00 到 1.00。默认 0.50，每次加减 0.01。留空恢复默认值。"
+                : driver == "ONNX Segmentation" && name == "Config File" ? "选择含 Labels 的 JSON 配置。留空时读取 ONNX 模型同目录下的同名 JSON。"
+                : driver == "ONNX Segmentation" && name == "Defect Class IDs" ? "按下方模型类别填写，例如 1,3。中英文逗号均可，0 为背景。仅命中所选类别才判 NG，留空仅推理。"
                 : BoxSearch.Supports(driver) ? FindHint(name)
                 : driver is DistancePair.Circles or DistancePair.Lines ? name switch
                 {
@@ -378,7 +382,14 @@ public partial class MainViewModel
         var draftKey = (node.OperationId, NodePathKey(node));
         try
         {
-            if (node.IsNumeric || node.Kind == "im" || (node.Kind == "archive_coordinate" && !string.IsNullOrWhiteSpace(value)))
+            if (SelectedOperation.Driver == "ONNX Segmentation" && node.Path is ["Defect Class IDs"])
+            {
+                var rule = new SegmentationOptions(null, value);
+                if (_onnxLabels.ClassCount > 0) rule.ValidateClassIds(_onnxLabels.ClassCount);
+            }
+            bool useDefaultThreshold = SelectedOperation.Driver == "ONNX Segmentation" && node.Path is ["Min Confidence"]
+                && string.IsNullOrWhiteSpace(value);
+            if ((node.IsNumeric && !useDefaultThreshold) || node.Kind == "im" || (node.Kind == "archive_coordinate" && !string.IsNullOrWhiteSpace(value)))
             {
                 if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
                     throw new FormatException("请输入有效数字");
@@ -643,6 +654,8 @@ public partial class MainViewModel
         }
         if (SelectedOperation.Driver == "HALCON DL Inference")
             RefreshModelClassHint();
+        if (SelectedOperation.Driver == "ONNX Segmentation")
+            RefreshOnnxHints();
         if (SelectedOperation.Driver == "Production Archive")
             RefreshArchiveFileName();
         if (BoxSearch.Supports(SelectedOperation.Driver))

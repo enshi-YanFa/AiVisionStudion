@@ -13,6 +13,7 @@ public static class NativeDeviceConfiguration
         if(saved!=null)
         {
             var savedDevices = JsonSerializer.Deserialize<List<DeviceProfile>>(saved) ?? new();
+            Ei400CameraGuard.Bind(savedDevices);
             foreach (var device in savedDevices)
                 if (device.Protocol == "SDK 适配器" && device.NativeDriver == "SSZN SR7" && string.IsNullOrWhiteSpace(device.AssemblyPath))
                     ImportSsznParameters(device);

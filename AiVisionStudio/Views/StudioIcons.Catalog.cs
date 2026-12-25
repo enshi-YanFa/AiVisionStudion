@@ -269,6 +269,7 @@ internal static partial class StudioIcons
         // 2D|Measure
         ["Basic C2C Measure"] = new("c2c", Mint),
         ["Basic Clarity"] = new("eye", Mint, "bars"),
+        ["ES Part Dimensions"] = new("rectangle", Mint, "ruler"),
         ["Basic Edge Width"] = new("edge", Mint, "ruler"),
         ["Basic L2C Measure"] = new("l2c", Mint),
         ["Basic L2E Measure"] = new("l2e", Mint),

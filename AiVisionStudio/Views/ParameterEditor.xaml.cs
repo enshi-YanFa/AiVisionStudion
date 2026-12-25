@@ -230,9 +230,12 @@ public sealed class ParameterNumberConverter : IMultiValueConverter
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
         var text = values.ElementAtOrDefault(0) as string ?? "";
-        var kind = values.ElementAtOrDefault(1) as string;
+        var node = values.ElementAtOrDefault(1) as ParameterNode;
+        var kind = node?.Kind ?? values.ElementAtOrDefault(1) as string; // 矩阵控件仅传入类型。
         _sourceValue = text;
         if (values.ElementAtOrDefault(2) is true || kind is "int" or "integer") return _displayedValue = text;
+        if (node?.DecimalPlaces is int digits)
+            return _displayedValue = node.DisplayNumber(digits)?.ToString($"F{digits}", CultureInfo.InvariantCulture) ?? text;
         if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number)) return _displayedValue = text;
         return _displayedValue = number != 0 && Math.Abs(number) < 0.001
             ? number.ToString("G8", CultureInfo.InvariantCulture)

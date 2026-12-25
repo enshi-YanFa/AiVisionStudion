@@ -20,6 +20,8 @@ public partial class ExecutionEngine
         var token = Context.CancellationToken;
         var first = branch.Program.First(op => op.Enabled);
         var camera = DeviceAcquireOp.CaptureProfile(child.Devices, ParamBag.FromYaml(first.ParametersRaw as YamlNode));
+        var decisionId = queues.Sorter?.OperationId(camera.Id);
+        var decisionStep = decisionId == null ? null : branch.Program.Single(op => op.Uuid == decisionId);
         void Report(string message, bool error)
         {
             if (error && !token.IsCancellationRequested) log($"{camera.Name}：{message}", true);
@@ -33,11 +35,18 @@ public partial class ExecutionEngine
             child.Texts.Clear();
             child.NativeOverlays.Clear();
             child.FrameStartedAt = DateTimeOffset.Now;
+            // 本帧若跳过判定步骤，不得沿用上一件结果。
+            if (decisionId != null) child.OpOutputs.Remove(decisionId);
             engine.Run(branch.Program, Report, token);
             token.ThrowIfCancellationRequested();
             if (!engine.IsCompleted || first.State != OpState.Ok ||
                 !child.OpOutputs.TryGetValue(first.Uuid, out var result) || result.Get("FrameID") is not ulong id)
                 throw new InvalidOperationException(first.ErrorMessage ?? "子程序未完成本帧取图。");
+            if (decisionId != null)
+            {
+                child.OpOutputs.TryGetValue(decisionId, out var verdict);
+                queues.Sorter.Verdict(camera.Id, id, decisionStep, verdict, engine.LastFailCount);
+            }
             queues.Completed(camera.Id, id);
             if (QueuePreviewReady == null) continue;
             // 此时本帧算法已全部执行结束。仅显示快照合并为最新一张，采集 FIFO 从不覆盖。

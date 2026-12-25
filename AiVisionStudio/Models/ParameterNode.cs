@@ -157,8 +157,28 @@ public sealed class ParameterNode : INotifyPropertyChanged
     private bool _isExpanded;
     public bool IsExpanded { get => _isExpanded; set { _isExpanded = value; Notify(); } }
 
+    // 指定显示精度的参数按显示值的末位步进，避免浮点累加和隐藏的小数位影响加减。
+    internal int? DecimalPlaces => Specification?.Raw is { } raw &&
+        raw.TryGetProperty("decimal_places", out var setting) && setting.TryGetInt32(out int digits) &&
+        digits is >= 0 and <= 12 ? digits : null;
+
+    internal decimal? DisplayNumber(int digits)
+    {
+        var text = string.IsNullOrWhiteSpace(Value) ? Specification?.Default?.ToString() : Value;
+        return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? decimal.Round(value, digits, MidpointRounding.AwayFromZero) : null;
+    }
+
     private void Step(int direction)
     {
+        if (DecimalPlaces is int digits)
+        {
+            decimal next = (DisplayNumber(digits) ?? 0m) + direction / (decimal)Math.Pow(10, digits);
+            if (Specification.Minimum is { } lower) next = Math.Max((decimal)lower, next);
+            if (Specification.Maximum is { } upper) next = Math.Min((decimal)upper, next);
+            Value = next.ToString($"F{digits}", CultureInfo.InvariantCulture);
+            return;
+        }
         if (!double.TryParse(Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) number = 0;
         var step = Kind is "int" or "integer" ? 1.0 : 0.001;
         number += direction * step;

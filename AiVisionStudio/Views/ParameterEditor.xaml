@@ -32,7 +32,7 @@
                     <TextBox x:Name="NumericText" Style="{StaticResource ToolTextBox}" Padding="8,3,45,3" ToolTip="{Binding Value}">
                         <TextBox.Text>
                             <MultiBinding Converter="{StaticResource ParameterNumberDisplay}" Mode="TwoWay" UpdateSourceTrigger="PropertyChanged">
-                                <Binding Path="Value" Mode="TwoWay" /><Binding Path="Kind" Mode="OneWay" />
+                                <Binding Path="Value" Mode="TwoWay" /><Binding Mode="OneWay" />
                                 <Binding Path="IsKeyboardFocused" RelativeSource="{RelativeSource Self}" Mode="OneWay" />
                             </MultiBinding>
                         </TextBox.Text>

@@ -139,6 +139,32 @@ public partial class MainWindow
     private DeviceConfigWindow _devicesWindow;
     private void OnDevices(object sender,RoutedEventArgs e) => ShowDeviceConfiguration();
 
+    private Ei400Window _ei400Monitor;
+    private void OnEi400(object sender, RoutedEventArgs e)
+    {
+        if (_vm.CanEdit && sender != Ei400Text)
+        {
+            ShowDeviceConfiguration();
+            _devicesWindow?.OpenEi400();
+            return;
+        }
+        var devices = _vm.ReadDevices();
+        var state = _vm.DeviceRuntime.Ei400Status;
+        var board = devices.FirstOrDefault(d => d.IsEi400 && d.Id == state?.DeviceId);
+        if (board == null) { _vm.Status = "本轮没有 EI400H 分选会话。"; return; }
+        if (_ei400Monitor != null && (_ei400Monitor.Draft.Id != board.Id ||
+            _ei400Monitor.Draft.Host != board.Host || _ei400Monitor.Draft.Ei400.Group != board.Ei400.Group))
+            _ei400Monitor.Close();
+        if (_ei400Monitor == null)
+        {
+            _ei400Monitor = new Ei400Window(_vm, board, devices, monitorOnly: true) { Owner = this };
+            _ei400Monitor.Closed += (_, _) => _ei400Monitor = null;
+            _ei400Monitor.Show();
+        }
+        if (_ei400Monitor.WindowState == WindowState.Minimized) _ei400Monitor.WindowState = WindowState.Normal;
+        _ei400Monitor.Activate();
+    }
+
     /// <summary>设备菜单与采集步骤共用草稿窗口；跳转只选择设备和参数区域。</summary>
     private void ShowDeviceConfiguration(string controllerId = null)
     {

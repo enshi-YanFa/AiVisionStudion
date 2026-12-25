@@ -94,6 +94,7 @@ public sealed partial class DeviceRuntime : IDisposable
 
     internal static bool SameAreaConfiguration(DeviceProfile first, DeviceProfile second) =>
         second.Enabled && SameAreaCamera(first, second) &&
+        first.KeepCameraParameters == second.KeepCameraParameters &&
         (first.Protocol != DeviceProfile.OptProtocol || first.OptPacketSize == second.OptPacketSize &&
             first.OptPacketDelay == second.OptPacketDelay) &&
         first.TriggerMode == second.TriggerMode && first.TriggerSelector == second.TriggerSelector &&
@@ -222,6 +223,9 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         var devices = profiles.ToDictionary(profile => profile.Id, StringComparer.Ordinal);
         if (FrameQueues == null) Volatile.Write(ref _lastQueueStatus, []);
+        if (Ei400Status is { } lastBoard && (!devices.TryGetValue(lastBoard.DeviceId, out var board) ||
+            !board.IsEi400 || !board.Enabled || board.Host != lastBoard.Host || board.Ei400?.Group != lastBoard.Group))
+            PublishEi400(null);
         bool listenerStopped = false;
         lock (_gate)
         {
@@ -342,6 +346,7 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         StopFrameQueuesAsync().GetAwaiter().GetResult();
         _lastQueueStatus = [];
+        PublishEi400(null);
         _watched.Clear();
         _disconnects.Clear();
         // Dispose 先通知硬触发等待退出，再等待该相机的锁。

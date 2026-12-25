@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         RefreshMenuSettings();
         _vm.ProjectFileReady += OnProjectFileReady;
         _vm.ConfirmCaptureResume = ConfirmCaptureResumeAsync;
+        _vm.ConfirmEi400 = board => Ei400Window.Confirm(this, board, board.Ei400.Sort ? "启动视觉分选" : "启动只读监视");
         _vm.NotifyInspectionOffline = ShowInspectionMessage;
         ImageSlotSelector.ItemsSource = Enumerable.Range(0, 32).Select(index => "IM" + index);
         ImageSlotSelector.SelectedIndex = 0;
@@ -489,6 +490,11 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
+        if (ReplayHost.Content != null)
+        {
+            if (e.Key == Key.Escape) { _vm.StopCommand.Execute(null); e.Handled = true; }
+            return;
+        }
         var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var editingText = Keyboard.FocusedElement is TextBox;
         if(control&&e.Key==Key.F1&&_vm.RunCommand.CanExecute(null))_vm.RunCommand.Execute(null);
@@ -1019,6 +1025,15 @@ public partial class MainWindow : Window
             {
                 var opt = _vm.DeviceRuntime.OptSummary();
                 var queues = _vm.DeviceRuntime.GetQueueStatus();
+                var board = _vm.DeviceRuntime.Ei400Status;
+                Ei400Text.Visibility = board == null ? Visibility.Collapsed : Visibility.Visible;
+                if (board != null)
+                {
+                    Ei400Text.Text = board.Error != null ? "EI400H · 异常停止" : board.Sort
+                        ? $"EI400H · {board.Phase}  OK {board.Good}  NG {board.Rejected}" : $"EI400H · {board.Phase}  来料 {board.Counts?.Found ?? 0}";
+                    Ei400Text.ToolTip = board.Summary;
+                    Ei400Text.SetResourceReference(TextBlock.ForegroundProperty, board.Error != null ? "Warn" : "Accent");
+                }
                 FrameQueueText.Visibility = queues.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 if (queues.Length > 0)
                 {

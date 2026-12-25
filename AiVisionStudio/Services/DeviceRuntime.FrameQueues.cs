@@ -11,7 +11,7 @@ public sealed partial class DeviceRuntime
     internal FrameQueueStatus[] GetQueueStatus() => FrameQueues?.Snapshot() ?? Volatile.Read(ref _lastQueueStatus);
 
     internal Task StartFrameQueuesAsync(IReadOnlyList<DeviceProfile> cameras, CancellationToken token,
-        Action abort, Action<string> warn, string independentCall = null)
+        Action abort, Action<string> warn, string independentCall = null, Ei400Session sorter = null)
     {
         if (cameras.Count == 0) return Task.CompletedTask;
         if (FrameQueues != null) throw new InvalidOperationException("图像队列尚未停止。");
@@ -21,7 +21,7 @@ public sealed partial class DeviceRuntime
             HikCameras.ReuseFreeRunDevice = true;
         }
         ManualCameraCapture = false;
-        var session = new CameraQueueSession(cameras, token, abort, warn) { IndependentCall = independentCall };
+        var session = new CameraQueueSession(cameras, token, abort, warn, sorter) { IndependentCall = independentCall };
         Volatile.Write(ref _frameQueues, session);
         return session.StartAsync(QueueSource ?? CaptureQueuedFrame);
     }
@@ -71,17 +71,24 @@ internal sealed class CameraQueueSession
     private Task _shutdown;
     internal string Error => Volatile.Read(ref _error);
     internal string IndependentCall { get; init; }
+    internal Ei400Session Sorter { get; }
     internal long Taken => Interlocked.Read(ref _taken);
 
-    internal CameraQueueSession(IReadOnlyList<DeviceProfile> profiles, CancellationToken token, Action abort, Action<string> warn)
+    internal CameraQueueSession(IReadOnlyList<DeviceProfile> profiles, CancellationToken token, Action abort, Action<string> warn,
+        Ei400Session sorter = null)
     {
+        Sorter = sorter?.Sorting == true ? sorter : null;
         _abort = abort;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         _stop = _lifetime.Token;
         foreach (var profile in profiles)
         {
             var device = profile.Copy();
-            _streams.Add(device.Id, new Stream(device, new CameraFrameQueue(device, _stop, Fail, warn)));
+            _streams.Add(device.Id, new Stream(device, new CameraFrameQueue(device, _stop, Fail, warn)
+            {
+                PictureReady = sorter is { Sorting: true } or { CaptureOnly: true }
+                    ? (frame, ready, image) => sorter.Picture(device.Id, frame, ready, image) : null
+            }));
         }
     }
 

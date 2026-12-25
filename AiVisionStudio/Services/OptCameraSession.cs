@@ -208,8 +208,22 @@ internal sealed partial class OptCameraSession : IDisposable
     private void Configure(DeviceProfile profile)
     {
         if (!_lease.Stop()) throw new IOException(_lease.LastError);
+        if (profile.KeepCameraParameters)
+            Ei400CameraGuard.Verify(profile, EnumValue);
+        else
+            ApplyCameraParameters(profile);
+        // 仅配置本进程的 SDK 收帧策略。保留相机参数时不触碰设备节点。
+        Check(_camera.SetGrabTimeout(50), "设置取帧轮询时间");
+        Check(_camera.SetGrabStrategy(profile.TriggerMode == "连续"
+            ? SciCam.SciCamGrabStrategy.SciCam_GrabStrategy_Latest
+            : SciCam.SciCamGrabStrategy.SciCam_GrabStrategy_OneByOne), "设置取帧策略");
+        _configured = profile;
+    }
+
+    private void ApplyCameraParameters(DeviceProfile profile)
+    {
         if (_configured == null || _configured.OptPacketSize != profile.OptPacketSize ||
-            _configured.OptPacketDelay != profile.OptPacketDelay) ConfigureNetwork(profile);
+            _configured.KeepCameraParameters || _configured.OptPacketDelay != profile.OptPacketDelay) ConfigureNetwork(profile);
         if (Writable("AcquisitionMode")) SetEnum("AcquisitionMode", "Continuous");
         // 部分机型只有 FrameStart，没有可写的 TriggerSelector。
         if (profile.TriggerSelector != "FrameStart" || Writable("TriggerSelector"))
@@ -228,11 +242,6 @@ internal sealed partial class OptCameraSession : IDisposable
             if (Writable("GainAuto")) SetEnum("GainAuto", "Off");
             SetNumber(gain, "Gain", "GainRaw");
         }
-        Check(_camera.SetGrabTimeout(50), "设置取帧轮询时间");
-        Check(_camera.SetGrabStrategy(profile.TriggerMode == "连续"
-            ? SciCam.SciCamGrabStrategy.SciCam_GrabStrategy_Latest
-            : SciCam.SciCamGrabStrategy.SciCam_GrabStrategy_OneByOne), "设置取帧策略");
-        _configured = profile;
     }
 
     internal bool Connect(DeviceProfile profile, CancellationToken token)
@@ -243,7 +252,7 @@ internal sealed partial class OptCameraSession : IDisposable
             try
             {
                 if (_camera != null && !IsOnline()) Close();
-                EnsureConfigured(profile, token);
+                EnsureConfigured(profile, token, recheck: true);
                 _connection = profile;
                 Status.State = _singleFrames != null ? "软触发待命" : _lease.Streaming ? "取流中" : "已连接";
                 return true;
@@ -253,9 +262,10 @@ internal sealed partial class OptCameraSession : IDisposable
         }
     }
 
-    private void EnsureConfigured(DeviceProfile profile, CancellationToken token)
+    private void EnsureConfigured(DeviceProfile profile, CancellationToken token, bool recheck = false)
     {
         token.ThrowIfCancellationRequested();
+        Ei400CameraGuard.Validate(profile, true);
         Open(profile, token);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_configured == null || !DeviceRuntime.SameAreaConfiguration(_configured, profile))
@@ -263,6 +273,8 @@ internal sealed partial class OptCameraSession : IDisposable
             EndManualStandby();
             Configure(profile);
         }
+        else if (recheck && profile.KeepCameraParameters)
+            Ei400CameraGuard.Verify(profile, EnumValue);
         if (Status.Link.Offline) throw new DeviceDisconnectedException("奥普特相机配置期间掉线");
         token.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -274,7 +286,7 @@ internal sealed partial class OptCameraSession : IDisposable
         {
             try
             {
-                EnsureConfigured(profile, token);
+                EnsureConfigured(profile, token, recheck: queueStart);
                 if (manual) ArmSingleFrame(profile);
                 else EndManualStandby();
                 if (_lease.Streaming)

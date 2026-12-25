@@ -42,6 +42,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OptCameraProbe" />
     <InternalsVisibleTo Include="FrameQueue" />
+    <InternalsVisibleTo Include="Ei400" />
     <InternalsVisibleTo Include="DotBoard" />
   </ItemGroup>
 
@@ -72,6 +73,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Drivers\EI400H\PLT.dll;Drivers\EI400H\README.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Examples\陶瓷片筛选机\陶瓷片筛选机-EI400H四路外观分选.aivs;Examples\陶瓷片筛选机\EI400H分选与离线验收.md;Examples\陶瓷片筛选机\陶瓷片筛选机-EI400H五相机深度与尺寸.aivs;Examples\陶瓷片筛选机\陶瓷片筛选机-EI400H五路只存图.aivs;Examples\陶瓷片筛选机\EI400H五相机使用说明.md"
+          CopyToPublishDirectory="PreserveNewest" />
     <None Update="Drivers\SSZN\SR7Link.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

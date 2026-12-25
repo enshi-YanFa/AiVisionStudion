@@ -1,0 +1,178 @@
+project_version: 2
+layout:
+  - {IM: 5, title: CCD1 缺陷位 1, zIndex: 1, left: 0, top: 0, width: 50, height: 50}
+  - {IM: 6, title: CCD2 缺陷位 2, zIndex: 2, left: 50, top: 0, width: 50, height: 50}
+  - {IM: 7, title: CCD3 缺陷位 3, zIndex: 3, left: 0, top: 50, width: 50, height: 50}
+  - {IM: 8, title: CCD4 缺陷位 4, zIndex: 4, left: 50, top: 50, width: 50, height: 50}
+programs:
+  default: main
+  es_devices: >-
+    [
+    {"Id":"camera1","Name":"CCD1","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD1","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":0,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera2","Name":"CCD2","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD2","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":1,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera3","Name":"CCD3","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD3","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":2,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera4","Name":"CCD4","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD4","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":3,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"ei400h","Name":"睿控 EI400H","Enabled":false,"Protocol":"睿控 EI400H","Category":"运动控制","Host":"192.168.167.120","Ei400":{"CardId":0,"Group":1,"Sort":false,"Cameras":[{"DeviceId":"camera1","OperationId":"ebc3edb0-ec80-409d-a75e-792ac8a20011","ResultKey":"Result"},{"DeviceId":"camera2","OperationId":"ebc3edb0-ec80-409d-a75e-792ac8a20021","ResultKey":"Result"},{"DeviceId":"camera3","OperationId":"ebc3edb0-ec80-409d-a75e-792ac8a20031","ResultKey":"Result"},{"DeviceId":"camera4","OperationId":"ebc3edb0-ec80-409d-a75e-792ac8a20041","ResultKey":"Result"}]}}
+    ]
+  recipe: []
+  variables: []
+  define:
+    main:
+      operations:
+        order: [e67224fc-cc46-4daa-a3ca-7dd43a078000]
+        define:
+          e67224fc-cc46-4daa-a3ca-7dd43a078000:
+            driver: Parallel Call
+            name: 四路外观 · EI400H 硬触发
+            version: 1
+            enabled: true
+            comment: 在设备配置中核对四路硬触发与 EI400H 分选设置。默认禁用，先在分选窗口离线试跑。
+            parameters:
+              value:
+                Target Count: 4
+                Independent Queues: true
+                Target1: {Program: CCD1外观, IM Write Permission: {IM0: true, IM5: true}}
+                Target2: {Program: CCD2外观, IM Write Permission: {IM1: true, IM6: true}}
+                Target3: {Program: CCD3外观, IM Write Permission: {IM2: true, IM7: true}}
+                Target4: {Program: CCD4外观, IM Write Permission: {IM3: true, IM8: true}}
+              bind: {}
+    CCD1外观:
+      resultView: 5
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20011, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20011, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20011, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20010, ebc3edb0-ec80-409d-a75e-792ac8a20011]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20010:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD1 拍照"
+            comment: "在设备配置中设置 CCD1 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera1"
+                IM Out: 0
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20011:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 1 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 0
+                IM Out: 5
+                Model File: "./模型/CCD1/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD2外观:
+      resultView: 6
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20021, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20021, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20021, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20020, ebc3edb0-ec80-409d-a75e-792ac8a20021]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20020:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD2 拍照"
+            comment: "在设备配置中设置 CCD2 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera2"
+                IM Out: 1
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20021:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 2 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 1
+                IM Out: 6
+                Model File: "./模型/CCD2/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD3外观:
+      resultView: 7
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20031, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20031, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20031, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20030, ebc3edb0-ec80-409d-a75e-792ac8a20031]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20030:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD3 拍照"
+            comment: "在设备配置中设置 CCD3 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera3"
+                IM Out: 2
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20031:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 3 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 2
+                IM Out: 7
+                Model File: "./模型/CCD3/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}
+    CCD4外观:
+      resultView: 8
+      resultFields:
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20041, output: "State", label: "外观判定"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20041, output: "DefectCount", label: "缺陷数"}
+        - {operation: ebc3edb0-ec80-409d-a75e-792ac8a20041, output: "InferenceMs", label: "推理 ms"}
+      operations:
+        order: [ebc3edb0-ec80-409d-a75e-792ac8a20040, ebc3edb0-ec80-409d-a75e-792ac8a20041]
+        define:
+          ebc3edb0-ec80-409d-a75e-792ac8a20040:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD4 拍照"
+            comment: "在设备配置中设置 CCD4 的序列号、曝光和触发模式。"
+            parameters:
+              value:
+                Device: "camera4"
+                IM Out: 3
+                AcquisitionMode: "跟随设备"
+              bind: {}
+          ebc3edb0-ec80-409d-a75e-792ac8a20041:
+            driver: ONNX Segmentation
+            version: 1
+            enabled: true
+            name: "缺陷位 4 · 深度学习"
+            comment: "配置该面的 ONNX 模型及同名 JSON。默认整图，可切换独立检测区域。"
+            parameters:
+              value:
+                IM In: 3
+                IM Out: 8
+                Model File: "./模型/CCD4/model.onnx"
+                Inference Device: "GPU"
+                Use Region: false
+              bind: {}

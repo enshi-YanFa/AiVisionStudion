@@ -16,8 +16,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public const string OptProtocol = "奥普特 OPT";
     internal bool IsAreaCamera => Protocol is "海康 MVS" or OptProtocol;
     internal bool CanAcquire => IsAreaCamera || Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "深视3D" or "SDK 适配器";
-    public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信"];
-    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", .. PlcSdkBridge.ProtocolTypes.Keys];
+    public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信", Ei400Settings.Category];
+    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", Ei400Settings.Protocol, .. PlcSdkBridge.ProtocolTypes.Keys];
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     private string _name = "设备1", _category = "相机", _protocol = "图像文件";
     public string Name
@@ -81,6 +81,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         get; set;
     }
     public string SerialNumber { get; set; } = "";
+    [JsonIgnore]
+    public bool KeepCameraParameters { get; internal set; }
     public int OptPacketSize { get; set; }
     public long OptPacketDelay { get; set; } = -1;
     private string _triggerMode = "连续";
@@ -204,6 +206,9 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             (UsesRegisterHeartbeat ? HeartbeatRegister == other.HeartbeatRegister :
              HeartbeatText == other.HeartbeatText && Terminator == other.Terminator && TriggerCycleByTcp == other.TriggerCycleByTcp &&
              (Protocol != "UDP" || NativeDriver == "Udp" || HeartbeatUdpListenPort == other.HeartbeatUdpListenPort))));
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Ei400Settings Ei400 { get; set; }
+    internal bool IsEi400 => Protocol == Ei400Settings.Protocol;
     public string AssemblyPath { get; set; } = "";
     public string TypeName { get; set; } = "";
     public string OptionsJson { get; set; } = "{}";
@@ -217,6 +222,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         var snapshot = (DeviceProfile)MemberwiseClone();
         snapshot.Strobe = Strobe with { };
         snapshot.Light = Light?.Copy();
+        snapshot.Ei400 = Ei400?.Copy();
         snapshot.PropertyChanged = null;
         return snapshot;
     }
@@ -244,6 +250,12 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         if (Protocol == "串口") Light?.Validate();
         ValidateHeartbeat();
         ValidateAdapter();
+        if (IsEi400)
+        {
+            if (Ei400 == null || Category != Ei400Settings.Category)
+                throw new ArgumentException("请在运动控制分类中配置 EI400H。");
+            Ei400.Validate(Host, Enabled);
+        }
     }
 
     private void ValidateHeartbeat()
@@ -325,6 +337,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     /// <summary>检查采集输入和面阵触发的必要字段，不假设所有相机支持同一选择器。</summary>
     private void ValidateCamera()
     {
+        Ei400CameraGuard.Validate(this, Enabled);
         if (FrameQueueEnabled && IsAreaCamera)
         {
             if (TriggerMode != "硬触发" || TriggerSelector != "FrameStart" || TriggerSource == "Software")

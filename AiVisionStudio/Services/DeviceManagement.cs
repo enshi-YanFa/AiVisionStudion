@@ -52,6 +52,7 @@ public partial class MainViewModel
     {
         RequireManagementEdit();
         var rows = devices.Select(d => d.Copy()).ToList();
+        Ei400CameraGuard.Bind(rows);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>();
         var optOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -69,6 +70,11 @@ public partial class MainViewModel
                     throw new ArgumentException($"“{optOwners[key]}”和“{row.Name}”重复配置了奥普特相机 {key}。请为每台相机选择不同的序列号，或在多个步骤中引用同一设备。");
             }
         }
+        if (rows.Count(d => d.Enabled && d.IsEi400) > 1)
+            throw new ArgumentException("EI400H 的开关卡接口共用进程，请只启用一台板卡。");
+        foreach (var board in rows.Where(d => d.Enabled && d.IsEi400 && d.Ei400.Sort))
+            if (board.Ei400.Cameras.Any(c => !rows.Any(d => d.Id == c.DeviceId && d.Enabled && d.IsAreaCamera)))
+                throw new ArgumentException("EI400H 分选绑定的相机缺失或已禁用。");
         var old = ReadDevices();
         foreach (var program in Programs.Where(p => InspectionCycle.IsTrigger(p.Operations.FirstOrDefault())))
         {
@@ -228,6 +234,7 @@ public partial class MainViewModel
     /// <summary>将已保存的设备配置引用插入当前流程，配置本身不复制到算子。</summary>
     public void AddDeviceOperation(DeviceProfile device)
     {
+        if (device.IsEi400) throw new ArgumentException("EI400H 由连续运行统一管理，无需添加通信步骤。");
         var capture = device.CanAcquire;
         var action = device.Protocol switch
         {

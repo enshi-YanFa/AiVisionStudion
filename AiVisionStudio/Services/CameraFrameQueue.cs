@@ -23,6 +23,7 @@ internal sealed record QueueDelivery(CameraFrameQueue Owner, long CaptureStarted
 internal sealed class CameraFrameQueue
 {
     private readonly record struct Entry(DeviceFrame Frame, long Started, long Ready, long Enqueued);
+    internal Action<ulong, long, OpenCvSharp.Mat> PictureReady { get; init; }
     private readonly DeviceProfile _device;
     private readonly Channel<Entry> _frames;
     private readonly object _gate = new();
@@ -109,6 +110,7 @@ internal sealed class CameraFrameQueue
                     _last = id;
                     long now = Stopwatch.GetTimestamp();
                     var entry = new Entry(frame, started, frame.Timing?.BufferReady ?? now, now);
+                    PictureReady?.Invoke(id, entry.Ready, frame.Image);
                     if (!_frames.Writer.TryWrite(entry))
                         throw new IOException($"图像队列已满（{_device.FrameQueueCapacity} 张），未覆盖旧帧。");
                     frame = null;
