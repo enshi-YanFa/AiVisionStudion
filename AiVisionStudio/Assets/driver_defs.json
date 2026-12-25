@@ -117096,6 +117096,10 @@
     "window": "image",
     "driver": "Basic Blob Detect",
     "params": [
+      {"field":"basic","type":"enum","name":"Threshold Mode","display_name":"阈值模式","items":["Fixed","Dynamic"],"default":"Fixed"},
+      {"field":"basic","type":"int","name":"Dynamic Window","display_name":"局部窗口（奇数像素）","min":3,"max":999,"default":31,"depends":{"Threshold Mode":"Dynamic"}},
+      {"field":"basic","type":"float","name":"Dynamic Offset","display_name":"最小灰度差","min":0.01,"max":255,"default":10,"depends":{"Threshold Mode":"Dynamic"}},
+      {"field":"basic","type":"enum","name":"Dynamic Polarity","display_name":"目标亮暗","items":["Dark","Light","Both"],"default":"Dark","depends":{"Threshold Mode":"Dynamic"}},
       {
         "field": "input",
         "type": "im",
@@ -117567,6 +117571,7 @@
           }
         },
         "name": "Threshold Range",
+        "depends": {"Threshold Mode": "Fixed"},
         "default": {
           "min": 127,
           "max": 255
@@ -118397,11 +118402,6 @@
         }
       },
       {
-        "depends": {
-          "Min Area Rect": {
-            "Enable": true
-          }
-        },
         "field": "render",
         "type": "bool",
         "name": "Min Area Rect Display",
@@ -118409,10 +118409,7 @@
       },
       {
         "depends": {
-          "Min Area Rect Display": true,
-          "Min Area Rect": {
-            "Enable": true
-          }
+          "Min Area Rect Display": true
         },
         "field": "render",
         "type": "group",

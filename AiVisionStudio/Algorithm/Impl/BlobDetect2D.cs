@@ -7,6 +7,31 @@ namespace AiVisionStudio.Algorithm.Impl;
 public sealed class BlobDetectOp : IOperator
 {
     public string Driver => "Basic Blob Detect";
+
+    private static void ApplyDynamicThreshold(Mat gray, Mat binary, ParamBag parameters)
+    {
+        var window = parameters.Int("Dynamic Window", 31);
+        var offset = parameters.Dbl("Dynamic Offset", 10);
+        if (window is < 3 or > 999 || window % 2 == 0)
+            throw new ArgumentException("动态阈值的局部窗口必须是 3 到 999 的奇数。");
+        if (!double.IsFinite(offset) || offset <= 0 || offset > 255)
+            throw new ArgumentException("动态阈值的灰度差必须大于 0 且不超过 255。");
+
+        using var source = new Mat();
+        using var mean = new Mat();
+        using var difference = new Mat();
+        gray.ConvertTo(source, MatType.CV_32FC1);
+        Cv2.Blur(source, mean, new Size(window, window));
+        switch (parameters.Str("Dynamic Polarity", "Dark"))
+        {
+            case "Light": Cv2.Subtract(source, mean, difference); break;
+            case "Dark": Cv2.Subtract(mean, source, difference); break;
+            case "Both": Cv2.Absdiff(source, mean, difference); break;
+            default: throw new ArgumentException("未知的动态阈值目标亮暗类型。");
+        }
+        Cv2.InRange(difference, new Scalar(offset), new Scalar(255), binary);
+    }
+
     public bool Run(OpContext ctx, ParamBag p)
     {
         DetectionOverlay2D.Begin(ctx, Driver);
@@ -15,8 +40,11 @@ public sealed class BlobDetectOp : IOperator
         if (src == null) { ctx.Log("Blob分析：输入为空", true); return false; }
         using var gray = Img.ToGray8(src);
         using var binary = new Mat();
-        Cv2.InRange(gray, new Scalar(p.GroupDbl("Threshold Range", "min", 127)),
-            new Scalar(p.GroupDbl("Threshold Range", "max", 255)), binary);
+        if (p.Str("Threshold Mode", "Fixed") == "Dynamic")
+            ApplyDynamicThreshold(gray, binary, p);
+        else
+            Cv2.InRange(gray, new Scalar(p.GroupDbl("Threshold Range", "min", 127)),
+                new Scalar(p.GroupDbl("Threshold Range", "max", 255)), binary);
         if (p.Bool("Invert")) Cv2.BitwiseNot(binary, binary);
         if (p.Str("ROI Region Type", "Graphic type") == "Image type")
         {

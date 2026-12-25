@@ -253,7 +253,9 @@ public partial class MainViewModel
                 } : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
-            IsExpanded = driver != "Parallel Call" && path.Length == 1 && name is not ("Region" or BoxSearch.Region or "Shielding Area" or "Output settings" or "Sort Settings")
+            IsExpanded = driver != "Parallel Call" && path.Length == 1
+                && !(driver == "Basic Blob Detect" && spec?.IsAdvanced == true)
+                && name is not ("Region" or BoxSearch.Region or "Shielding Area" or "Output settings" or "Sort Settings")
                 && !(driver is DistancePair.Circles or DistancePair.Lines && (name.EndsWith(" Input") || name=="Result Judgement")),
             Commit = CommitParameterNode,
             CommitObject = CommitParameterObject

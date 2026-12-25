@@ -117,10 +117,11 @@
                             <TabControl.ContentTemplate><DataTemplate>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="9,3">
                                     <ItemsControl ItemsSource="{Binding Items}"><ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                                    <Expander Header="高级参数" IsExpanded="False" Style="{StaticResource ToolAdvancedSection}" x:Name="CompactAdvanced"><ItemsControl ItemsSource="{Binding AdvancedItems}"><ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Expander>
+                                    <Expander Header="高级参数" IsExpanded="False" Style="{StaticResource ToolAdvancedSection}" x:Name="CompactAdvanced"><ItemsControl x:Name="CompactAdvancedEditors"><ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Expander>
                                 </StackPanel></ScrollViewer>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding AdvancedItems.Count}" Value="0"><Setter TargetName="CompactAdvanced" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    <Trigger SourceName="CompactAdvanced" Property="IsExpanded" Value="True"><Setter TargetName="CompactAdvancedEditors" Property="ItemsSource" Value="{Binding AdvancedItems}" /></Trigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate></TabControl.ContentTemplate>
                         </TabControl>

@@ -58,8 +58,44 @@ internal static class DirectMeasurementTests
         { "X", x.ToString("R", CultureInfo.InvariantCulture) }, { "Y", y.ToString("R", CultureInfo.InvariantCulture) }
     };
 
+    static void CheckBlobThresholds()
+    {
+        var ctx = new OpContext();
+        using var images = ctx.Images;
+        using var runtime = ctx.DeviceRuntime;
+        var image = new Mat(96, 96, MatType.CV_8UC1, Scalar.Black);
+        ctx.SetImage(0, image);
+        var blob = OperatorRegistry.Get("Basic Blob Detect");
+        VarPool Detect(YamlMappingNode values, int count)
+        {
+            ctx.Vars = new VarPool();
+            bool ok = blob.Run(ctx, ParamBag.FromYaml(values, null, ctx));
+            Check(ok == (count > 0) && ctx.Vars.GetDouble("Count", -1) == count, $"Blob 阈值检测数量应为 {count}");
+            return ctx.Vars;
+        }
+        Detect(new(), 0);
+        Detect(new() { { "Threshold Range", new YamlMappingNode { { "min", "0" }, { "max", "255" } } },
+            { "IM Out Enable", "true" } }, 1);
+        Check(images.Has(1), "未指定输出层时应沿用 IM1");
+        image.SetTo(Scalar.All(126));
+        Cv2.Rectangle(image, new Rect(22, 46, 5, 5), Scalar.All(127), -1);
+        Equal(Detect(new(), 1).GetDouble("Blob[0].CenterX"), 24, "缺省下限应为 127");
+
+        image.SetTo(Scalar.All(128));
+        Cv2.Rectangle(image, new Rect(22, 46, 5, 5), Scalar.Black, -1);
+        Cv2.Rectangle(image, new Rect(70, 46, 5, 5), Scalar.White, -1);
+        YamlMappingNode Dynamic(string polarity, string window = "31") => new()
+            { { "Threshold Mode", "Dynamic" }, { "Dynamic Polarity", polarity }, { "Dynamic Window", window } };
+        Equal(Detect(Dynamic("Dark"), 1).GetDouble("Blob[0].CenterX"), 24, "动态暗目标");
+        Equal(Detect(Dynamic("Light"), 1).GetDouble("Blob[0].CenterX"), 72, "动态亮目标");
+        Detect(Dynamic("Both"), 2);
+        Reject(() => Detect(Dynamic("Both", "30"), 2), "奇数");
+        Console.WriteLine("PASS Blob 缺省固定阈值、显式零下限、默认输出层、动态亮暗极性和窗口校验");
+    }
+
     internal static void Run()
     {
+        CheckBlobThresholds();
         var def = DriverCatalog.Get(ConvertDriver);
         Check(def.Params.Single(n => n.Name == "Field Action").Items.Contains(Area) &&
               def.Outputs.Any(n => n.Name == AreaMm) && DriverCatalog.Get("Basic Circle Find").Outputs.Any(n => n.Name == "Area")

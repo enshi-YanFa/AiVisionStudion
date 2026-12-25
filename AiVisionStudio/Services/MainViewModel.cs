@@ -1405,6 +1405,16 @@ public partial class MainViewModel : INotifyPropertyChanged
                 }
             }
         }
+        if (SelectedOperation.Driver == "Basic Blob Detect" && name == "Threshold Range")
+        {
+            var range = node as YamlMappingNode;
+            node = new YamlMappingNode
+            {
+                { "min", GetChild(range, "min") is YamlScalarNode { Value: not (null or "") } min ? min : new YamlScalarNode("127") },
+                { "max", GetChild(range, "max") is YamlScalarNode { Value: not (null or "") } max ? max : new YamlScalarNode("255") }
+            };
+            kind = "range";
+        }
         var item = new ParamItem
         {
             Name = name,
