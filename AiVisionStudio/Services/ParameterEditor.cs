@@ -195,7 +195,9 @@ public partial class MainViewModel
                 } : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
-            IsExpanded = driver != "Parallel Call" && path.Length == 1 && name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),
+            IsExpanded = driver != "Parallel Call" && path.Length == 1 &&
+                !(driver == "Basic Blob Detect" && spec?.IsAdvanced == true) &&
+                name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),
             Commit = CommitParameterNode,
             CommitObject = CommitParameterObject
         };

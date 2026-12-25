@@ -29165,6 +29165,11 @@
     "message_3": "授权过期"
   },
   "Basic Blob Detect": {
+    "Fixed": "固定阈值",
+    "Dynamic": "动态阈值",
+    "Dark": "暗目标",
+    "Light": "亮目标",
+    "Both": "亮暗都检测",
     "none": "无",
     "None": "无",
     "Enable": "启用",
@@ -29374,8 +29379,8 @@
     "Center Attribute": "中心显示属性",
     "Bounding Rect Display": "外接矩形显示",
     "Bounding Rect Attribute": "外接矩形显示属性",
-    "Min Area Rect Display": "最小面积矩形显示",
-    "Min Area Rect Attribute": "最小面积矩形显示属性",
+    "Min Area Rect Display": "显示最小外接矩形",
+    "Min Area Rect Attribute": "最小外接矩形显示属性",
     "Max Inner Rect Display": "最大内接矩形显示",
     "Max Inner Rect Attribute": "最大内接矩形显示属性",
     "Min Ellipse Display": "最小椭圆显示",

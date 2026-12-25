@@ -7,6 +7,31 @@ namespace AiVisionStudio.Algorithm.Impl;
 public sealed class BlobDetectOp : IOperator
 {
     public string Driver => "Basic Blob Detect";
+
+    private static void ApplyDynamicThreshold(Mat gray, Mat binary, ParamBag parameters)
+    {
+        var window = parameters.Int("Dynamic Window", 31);
+        var offset = parameters.Dbl("Dynamic Offset", 10);
+        if (window is < 3 or > 999 || window % 2 == 0)
+            throw new ArgumentException("动态阈值的局部窗口必须是 3 到 999 的奇数。");
+        if (!double.IsFinite(offset) || offset <= 0 || offset > 255)
+            throw new ArgumentException("动态阈值的灰度差必须大于 0 且不超过 255。");
+
+        using var source = new Mat();
+        using var mean = new Mat();
+        using var difference = new Mat();
+        gray.ConvertTo(source, MatType.CV_32FC1);
+        Cv2.Blur(source, mean, new Size(window, window));
+        switch (parameters.Str("Dynamic Polarity", "Dark"))
+        {
+            case "Light": Cv2.Subtract(source, mean, difference); break;
+            case "Dark": Cv2.Subtract(mean, source, difference); break;
+            case "Both": Cv2.Absdiff(source, mean, difference); break;
+            default: throw new ArgumentException("未知的动态阈值目标亮暗类型。");
+        }
+        Cv2.InRange(difference, new Scalar(offset), new Scalar(255), binary);
+    }
+
     public bool Run(OpContext ctx, ParamBag p)
     {
         DetectionOverlay2D.Begin(ctx, Driver);
@@ -15,8 +40,11 @@ public sealed class BlobDetectOp : IOperator
         if (src == null) { ctx.Log("Blob分析：输入为空", true); return false; }
         using var gray = Img.ToGray8(src);
         using var binary = new Mat();
-        Cv2.InRange(gray, new Scalar(p.GroupDbl("Threshold Range", "min", 127)),
-            new Scalar(p.GroupDbl("Threshold Range", "max", 255)), binary);
+        if (p.Str("Threshold Mode", "Fixed") == "Dynamic")
+            ApplyDynamicThreshold(gray, binary, p);
+        else
+            Cv2.InRange(gray, new Scalar(p.GroupDbl("Threshold Range", "min", 0)),
+                new Scalar(p.GroupDbl("Threshold Range", "max", 255)), binary);
         if (p.Bool("Invert")) Cv2.BitwiseNot(binary, binary);
         if (p.Str("ROI Region Type", "Graphic type") == "Image type")
         {
@@ -35,7 +63,7 @@ public sealed class BlobDetectOp : IOperator
         Cv2.FindContours(binary, out var contours, out var hierarchy, RetrievalModes.Tree, ContourApproximationModes.ApproxSimple);
         var blobs = new List<object>();
         var max = Math.Max(1, p.Int("Max Nums", 100));
-        var displaySlot = p.Bool("IM Out Enable") ? p.Int("IM Out", 1) : input;
+        var displaySlot = p.Bool("IM Out Enable") ? p.Int("IM Out", 0) : input;
         for (var index = 0; index < contours.Length && blobs.Count < max; index++)
         {
             if (hierarchy[index].Parent >= 0) continue;
@@ -133,7 +161,7 @@ public sealed class BlobDetectOp : IOperator
         DetectionOverlay2D.ReferencePoints(ctx,p,Driver);
         if(p.Bool("IM Out Enable"))
         {
-            // Output pixels remain reusable by downstream algorithms. Graphics are a separate layer.
+            // Output pixels remain reusable by downstream algorithms. Graphics are IMa separate layer.
             ctx.SetImage(displaySlot,src.Clone());ctx.Clouds.Remove(displaySlot);ctx.Profiles.Remove(displaySlot);
         }
         ctx.Log($"Blob分析：命中 {blobs.Count} 个；检测图形 -> IM{displaySlot}",false);
