@@ -72,6 +72,8 @@ public partial class MainViewModel
                 if (listMembers.Contains(item.Name))
                     continue;
                 var spec = schema?.Params.FirstOrDefault(p => p.Name == item.Name);
+                if (schema?.Driver == "2D Image Frame Mean" && spec == null && item.Name.StartsWith("IM In", StringComparison.Ordinal))
+                    spec = new ParamSpec { Name = item.Name, DisplayName = "输入图像 " + item.Name[5..], Field = "input", Type = "im" };
                 if (schema?.Driver == "Parallel Call" && ParallelCallSettings.IsTarget(item.Name))
                 {
                     // The original visibility rules enumerate only counts up to eight.
@@ -157,7 +159,10 @@ public partial class MainViewModel
             Kind = kind,
             DisplayName = string.IsNullOrEmpty(spec?.DisplayName) ? DriverCatalog.Translate(name, SelectedOperation.Driver) : spec.DisplayName,
             Specification = spec,
-            ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description : null,
+            ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
+                name == "BurstIntervalMs" && driver is ("Capture" or "ES Device Acquire")
+                    ? "海康 FrameBurstStart 一次触发整组，帧间等待请设为 0。FrameStart 每帧触发一次，可设置等待时间。"
+                    : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
             IsExpanded = driver != "Parallel Call" && path.Length == 1 && name is not ("Region" or "Shielding Area" or "Output settings" or "Sort Settings"),
@@ -427,9 +432,18 @@ public partial class MainViewModel
                     Status = "最多支持 8 个采集通道";
                     return;
                 }
+                int count = int.TryParse(GetChild(values, "BurstCount")?.ToString(), out var burst)
+                    ? Math.Clamp(burst, 1, 32) : 1;
                 var used = list.Children.Select(member => int.TryParse(AtPath(values, [member.ToString(), "IM Out"])?.ToString(),
-                    out var slot) ? slot : -1).ToHashSet();
-                var freeSlot = Enumerable.Range(0, 32).First(slot => !used.Contains(slot));
+                    out var slot) ? slot : -1).Where(slot => slot is >= 0 and < 32)
+                    .SelectMany(slot => Enumerable.Range(slot, count)).ToHashSet();
+                var freeSlot = Enumerable.Range(0, 33 - count)
+                    .FirstOrDefault(start => !Enumerable.Range(start, count).Any(used.Contains), -1);
+                if (freeSlot < 0)
+                {
+                    Status = $"没有连续的 {count} 个空闲图像槽位";
+                    return;
+                }
                 channel.Children["IM Out"] = freeSlot.ToString(CultureInfo.InvariantCulture);
             }
             if (value is YamlScalarNode { Value: null or "" } && node.Specification?.Children.Count > 0)

@@ -39,6 +39,8 @@ public sealed class DeviceAcquireOp : IOperator
         var slot = p.Int("IM Out", device.ImageSlot);
         if (slot < 0 || slot > 31)
             throw new ArgumentException("输出图像槽位无效");
+        if (NativeCaptureOp.Settings(p).Count > 1)
+            return NativeCaptureOp.RunBurst(ctx, device, slot, p, requestedAt);
         // A parallel branch may have inherited the last frame. Invalidate it before
         // the SDK can time out, return a failure, or be cancelled.
         ctx.ClearCaptureSlot(slot);
@@ -82,6 +84,7 @@ public sealed class DeviceAcquireOp : IOperator
             throw;
         }
         frame.WriteTimings(device, ctx.DeviceRuntime, ctx.OperationUuid, requestedAt, readyAt, ctx.Vars.Set);
+        ctx.Vars.Set("BurstCount", 1);
         ctx.Vars.Set("IM Out", slot);
         ctx.Vars.Set("Device", device.Name);
         ctx.Log($"设备采集：{device.Name} -> IM{slot}", false);

@@ -403,6 +403,26 @@ public static partial class HikMvsService
                     keepDevice = true;
                     return new DeviceFrame();
                 }
+                if (request == CameraRequest.Capture && profile.HikBurstCount > 1)
+                {
+                    // Prepared single-frame streams can lock the burst count node.
+                    StopBurstStream();
+                    long waitStartedAt = 0;
+                    var frames = HikBurst.Capture(profile.HikBurstCount, ReadBurstCount, SetBurstCount, StartStream,
+                        () =>
+                        {
+                            if (profile.CaptureStarted != 0 && profile.CaptureRemaining <= TimeSpan.Zero)
+                                throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
+                            waitStartedAt = Stopwatch.GetTimestamp();
+                            Check(_device.Parameters.SetCommandValue("TriggerSoftware"), "发送连拍软触发");
+                        },
+                        () => ReadFrame(profile, false, waitStartedAt, token), StopBurstStream, token);
+                    if (profile.ReadHikClock && !frames.IsCanceled &&
+                        _device.Parameters.GetIntValue("GevTimestampTickFrequency", out var clock) == MvError.MV_OK)
+                        frames.TimestampFrequency = clock.CurValue;
+                    keepDevice = !frames.IsCanceled;
+                    return frames;
+                }
                 StartStream();
                 if (token.IsCancellationRequested) return DeviceFrame.Canceled();
                 if (request == CameraRequest.PrepareStream)
@@ -419,24 +439,7 @@ public static partial class HikMvsService
                 progress?.Report(hardware
                     ? $"等待硬触发：{profile.TriggerSelector} / {profile.TriggerSource} / {profile.TriggerActivation}；点击停止退出"
                     : "正在等待图像");
-                var waitMs = profile.TimeoutMs;
-                if (profile.CaptureStarted != 0)
-                    waitMs = Math.Clamp((int)Math.Ceiling(profile.CaptureRemaining.TotalMilliseconds), 1, hardware ? int.MaxValue : waitMs);
-                var result = HikFrameWait.Acquire(
-                    timeout =>
-                    {
-                        var code = _device.StreamGrabber.GetImageBuffer(timeout, out var frame);
-                        return new HikFramePoll<IFrameOut>(code, frame);
-                    },
-                    frame => Check(_device.StreamGrabber.FreeImageBuffer(frame), "释放图像缓存"),
-                    frame =>
-                    {
-                        long bufferReady = Stopwatch.GetTimestamp();
-                        var copied = CopyImage(_device, frame.Image);
-                        copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
-                        return copied;
-                    },
-                    () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token);
+                var result = ReadFrame(profile, hardware, waitStarted, token);
                 if (!result.IsCanceled && !token.IsCancellationRequested)
                 {
                     if (hardware && (batch.ManualRun || (batch.ExplicitConnection && !batch.ReuseFreeRunDevice)))
@@ -460,6 +463,52 @@ public static partial class HikMvsService
                 try { if (!keepDevice) Close(); }
                 finally { _gate.Release(); }
             }
+        }
+
+        private long ReadBurstCount()
+        {
+            Check(_device.Parameters.GetIntValue("AcquisitionBurstFrameCount", out var value),
+                "读取 AcquisitionBurstFrameCount（请确认机型支持多帧触发）");
+            return value.CurValue;
+        }
+
+        private void SetBurstCount(long value) =>
+            Check(_device.Parameters.SetIntValue("AcquisitionBurstFrameCount", value),
+                $"设置 AcquisitionBurstFrameCount={value}（请检查节点是否可写及帧数范围）");
+
+        private void StopBurstStream()
+        {
+            if (!_grabbing) return;
+            Check(_device.StreamGrabber.StopGrabbing(), "停止连拍取流");
+            _grabbing = false;
+        }
+
+        private DeviceFrame ReadFrame(DeviceProfile profile, bool hardware, long waitStarted, CancellationToken token)
+        {
+            var waitMs = profile.TimeoutMs;
+            if (profile.CaptureStarted != 0)
+                waitMs = Math.Clamp((int)Math.Ceiling(profile.CaptureRemaining.TotalMilliseconds), 1, hardware ? int.MaxValue : waitMs);
+            return HikFrameWait.Acquire(
+                timeout =>
+                {
+                    var code = _device.StreamGrabber.GetImageBuffer(timeout, out var frame);
+                    return new HikFramePoll<IFrameOut>(code, frame);
+                },
+                frame => Check(_device.StreamGrabber.FreeImageBuffer(frame), "释放图像缓存"),
+                frame =>
+                {
+                    long bufferReady = Stopwatch.GetTimestamp();
+                    var number = frame.FrameNum;
+                    var timestamp = frame.DevTimeStamp;
+                    var lost = frame.LostPacket;
+                    var copied = CopyImage(_device, frame.Image);
+                    copied.FrameNumber = number;
+                    copied.DeviceTimestamp = timestamp;
+                    copied.LostPackets = lost;
+                    copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
+                    return copied;
+                },
+                () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token);
         }
 
         private void StartStream()

@@ -17,8 +17,68 @@ public sealed class NativeCaptureOp : IOperator
         long requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         parameters.Context ??= context;
         var channels = ReadChannels(context.Devices, parameters);
-        ValidateOutputAccess(context, channels);
-        foreach (var channel in channels)
+        return RunBatch(context, channels, requestedAt, parameters, false);
+    }
+
+    internal static bool RunBurst(OpContext context, DeviceProfile device, int slot, ParamBag parameters, long requestedAt,
+        Func<CancellationToken, Task<DeviceFrame>> acquire = null)
+        => RunBatch(context, [new Channel(0, slot, device.TimeoutMs, device)], requestedAt, parameters, true, acquire);
+
+    internal static (int Count, int Delay) Settings(ParamBag parameters)
+    {
+        int count = parameters.Int("BurstCount", 1);
+        int delay = parameters.Int("BurstIntervalMs");
+        if (count is < 1 or > 32 || delay is < 0 or > 60000)
+            throw new ArgumentException("采集数量应为 1~32，帧间等待应为 0~60000 ms");
+        return (count, delay);
+    }
+
+    internal static IEnumerable<int> Slots(int start, int count)
+    {
+        if (start < 0 || start > 32 - count)
+            throw new ArgumentException("连拍输出超出 IM0~IM31");
+        return Enumerable.Range(start, count);
+    }
+
+    internal static void CheckSlots(ParamBag parameters, bool multiChannel)
+    {
+        var (count, _) = Settings(parameters);
+        if (!multiChannel)
+        {
+            Slots(parameters.Int("IM Out"), count);
+            return;
+        }
+        var used = new HashSet<int>();
+        foreach (var (index, group) in EnabledChannels(parameters))
+            foreach (int slot in Slots(Convert.ToInt32(group.GetValueOrDefault("IM Out") ?? index), count))
+                if (!used.Add(slot)) throw new ArgumentException($"采集通道输出槽位 IM{slot} 重叠");
+    }
+
+    private static bool RunBatch(OpContext context, List<Channel> channels, long requestedAt, ParamBag parameters, bool singleDevice,
+        Func<CancellationToken, Task<DeviceFrame>> acquire = null)
+    {
+        var (count, delay) = Settings(parameters);
+        if (count > 1 && channels.Any(c => !c.Device.IsAreaCamera))
+            throw new ArgumentException("连拍仅支持海康和奥普特面阵相机");
+        if (count > 1 && channels.Any(c => c.Device.TriggerMode == "硬触发"))
+            throw new ArgumentException("连拍请使用软触发或连续模式，硬触发需相机配置多帧触发");
+        if (count > 1)
+        {
+            foreach (var channel in channels)
+            {
+                var device = channel.Device;
+                if (device.TriggerMode != "软触发" || device.TriggerSelector == "FrameStart") continue;
+                if (device.Protocol != "海康 MVS" || device.TriggerSelector != "FrameBurstStart")
+                    throw new ArgumentException("软触发连拍支持 FrameStart，海康相机还支持 FrameBurstStart");
+                if (delay != 0)
+                    throw new ArgumentException("FrameBurstStart 的帧间隔由相机控制，请将帧间等待设为 0 ms");
+            }
+        }
+        var outputs = channels.SelectMany(c => Slots(c.Slot, count).Select(slot => c with { Slot = slot })).ToArray();
+        if (outputs.Select(c => c.Slot).Distinct().Count() != outputs.Length)
+            throw new ArgumentException("连拍输出图像槽位重叠");
+        ValidateOutputAccess(context, outputs);
+        foreach (var channel in outputs)
             context.ClearCaptureSlot(channel.Slot);
 
         using var batch = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
@@ -32,12 +92,12 @@ public sealed class NativeCaptureOp : IOperator
         var acquired = new ConcurrentBag<Captured>();
         try
         {
-            var tasks = channels.Select(channel => AcquireChannelAsync(channel, context, batch, acquired, requestedAt)).ToArray();
+            var tasks = channels.Select(channel => AcquireChannelAsync(channel, context, batch, acquired, requestedAt, count, delay, acquire)).ToArray();
             Task.WhenAll(tasks).GetAwaiter().GetResult();
             if (context.CancellationToken.IsCancellationRequested)
                 return false;
 
-            var completed = acquired.OrderBy(entry => entry.Channel.Index).ToArray();
+            var completed = acquired.OrderBy(entry => entry.Channel.Index).ThenBy(entry => entry.Channel.Slot).ToArray();
             if (Array.Find(completed, entry => entry.Frame.FailureMessage != null) is { } failed)
             {
                 context.Log($"通道 {failed.Channel.Index}（{failed.Channel.Device.Name}）：{failed.Frame.FailureMessage}", true);
@@ -49,19 +109,38 @@ public sealed class NativeCaptureOp : IOperator
                     throw new TimeoutException($"{firstDeadline.Device.Name} 取图超出 {firstDeadline.Device.CaptureBudgetMs} ms 预算");
                 CaptureBudget.ConfirmFrameReady(firstDeadline.Device, requestedAt, System.Diagnostics.Stopwatch.GetTimestamp());
             }
-            foreach (var entry in completed) PublishImage(context, entry);
-            long readyAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (completed.Length != outputs.Length || completed.Any(entry => entry.Frame.IsCanceled)) return false;
+            long readyAt;
             try
             {
+                foreach (var entry in completed) PublishImage(context, entry);
+                readyAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                context.CancellationToken.ThrowIfCancellationRequested();
                 foreach (var entry in completed)
                     entry.Frame.ConfirmReady(entry.Channel.Device, requestedAt, readyAt);
             }
-            catch (TimeoutException)
+            catch
             {
-                foreach (var channel in channels) context.ClearCaptureSlot(channel.Slot);
+                foreach (var channel in outputs) context.ClearCaptureSlot(channel.Slot);
                 throw;
             }
-            foreach (var entry in completed) PublishOutput(context, entry, requestedAt, readyAt);
+            context.Vars.Set("BurstCount", count);
+            if (singleDevice)
+            {
+                var first = completed[0];
+                var image = context.Images.Get(first.Channel.Slot);
+                context.Vars.Set("Width", image.Width);
+                context.Vars.Set("Height", image.Height);
+                context.Vars.Set("IM Out", first.Channel.Slot);
+                context.Vars.Set("Device", first.Channel.Device.Name);
+                completed[^1].Frame.WriteTimings(first.Channel.Device, context.DeviceRuntime, context.OperationUuid,
+                    requestedAt, readyAt, context.Vars.Set);
+            }
+            else
+                foreach (var group in completed.GroupBy(e => e.Channel.Index))
+                    PublishOutput(context, group.First(), requestedAt, readyAt);
+            if (count > 1)
+                context.Log($"连拍完成，输出 {string.Join(", ", completed.Select(e => $"IM{e.Channel.Slot}"))}", false);
             return true;
         }
         finally
@@ -80,15 +159,8 @@ public sealed class NativeCaptureOp : IOperator
     {
         var channels = new List<Channel>();
         var slots = new HashSet<int>();
-        var members = parameters.Has("Channels") ? parameters.StringList("Channels").ToHashSet() : null;
-        for (var index = 0; index < 8; index++)
+        foreach (var (index, group) in EnabledChannels(parameters))
         {
-            var channelName = "Channel " + index;
-            if (members != null && !members.Contains(channelName))
-                continue;
-            var group = parameters.Group(channelName);
-            if (group?.GetValueOrDefault("Enable") is not true)
-                continue;
             var name = Convert.ToString(group.GetValueOrDefault("Sensor"));
             var device = devices.SingleOrDefault(d => d.Id == name || d.Name == name)
                 ?? throw new ArgumentException($"通道 {index} 未配置传感器：{name}");
@@ -120,6 +192,21 @@ public sealed class NativeCaptureOp : IOperator
         return channels;
     }
 
+    private static IEnumerable<(int Index, IReadOnlyDictionary<string, object> Group)> EnabledChannels(ParamBag parameters)
+    {
+        var members = parameters.Has("Channels") ? parameters.StringList("Channels").ToHashSet() : null;
+        for (var index = 0; index < 8; index++)
+        {
+            var channelName = "Channel " + index;
+            if (members != null && !members.Contains(channelName))
+                continue;
+            var group = parameters.Group(channelName);
+            if (group?.GetValueOrDefault("Enable") is not true)
+                continue;
+            yield return (index, group);
+        }
+    }
+
     private static double? ReadOverride(IReadOnlyDictionary<string, object> channel, string key)
     {
         if (channel.GetValueOrDefault(key) is not IReadOnlyDictionary<string, object> setting
@@ -146,7 +233,33 @@ public sealed class NativeCaptureOp : IOperator
 
     /// <summary>区分用户停止、同批失败取消和真正超时；面阵硬触发等待信号直到停止。</summary>
     private static async Task AcquireChannelAsync(Channel channel, OpContext context,
-        CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt)
+        CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt, int count, int delay,
+        Func<CancellationToken, Task<DeviceFrame>> acquire)
+    {
+        if (count > 1 && channel.Device.TriggerMode == "软触发" && channel.Device.TriggerSelector == "FrameBurstStart")
+        {
+            var snapshot = channel.Device.Copy();
+            snapshot.HikBurstCount = count;
+            await AcquireOneAsync(channel with { Device = snapshot }, context, batch, acquired, requestedAt, true, acquire)
+                .ConfigureAwait(false);
+            return;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (i > 0 && delay > 0)
+            {
+                try { await Task.Delay(delay, batch.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (batch.IsCancellationRequested) { return; }
+            }
+            if (batch.IsCancellationRequested) return;
+            await AcquireOneAsync(channel with { Slot = channel.Slot + i }, context, batch, acquired,
+                requestedAt, count > 1, acquire).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task AcquireOneAsync(Channel channel, OpContext context,
+        CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt, bool burst,
+        Func<CancellationToken, Task<DeviceFrame>> acquire)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(batch.Token);
         var hardwareTrigger = (channel.Device.IsAreaCamera || channel.Device.Protocol == "深视3D") && channel.Device.TriggerMode == "硬触发";
@@ -154,7 +267,8 @@ public sealed class NativeCaptureOp : IOperator
             timeout.CancelAfter(channel.TimeoutMs);
         try
         {
-            var frame = await DeviceService.AcquireAsync(channel.Device, context.ProjectDir, timeout.Token, context.DeviceRuntime, requestedAt).ConfigureAwait(false);
+            var frame = await (acquire?.Invoke(timeout.Token) ??
+                DeviceService.AcquireAsync(channel.Device, context.ProjectDir, timeout.Token, context.DeviceRuntime, requestedAt)).ConfigureAwait(false);
             acquired.Add(new Captured(channel, frame));
             if (frame.FailureMessage != null)
             {
@@ -167,8 +281,22 @@ public sealed class NativeCaptureOp : IOperator
                     return;
                 throw new TimeoutException($"通道 {channel.Index} 采集超时：{channel.Device.Name}（{channel.TimeoutMs} ms）");
             }
-            if (frame.Image == null && frame.Cloud == null || frame.Image?.Empty() == true || frame.Cloud?.Count == 0)
+            if (frame.Image == null && (burst || frame.Cloud == null) || frame.Image?.Empty() == true || frame.Cloud?.Count == 0)
                 throw new InvalidOperationException("采集设备未返回有效帧：" + channel.Device.Name);
+            var extra = frame.AdditionalFrames;
+            if (extra.Length != channel.Device.HikBurstCount - 1 ||
+                extra.Any(f => f?.Image == null || f.Image.Empty() || f.IsCanceled || f.FailureMessage != null))
+                throw new InvalidOperationException($"{channel.Device.Name} 未收齐 {channel.Device.HikBurstCount} 张有效图像");
+            // The batch now owns each buffer individually, including on failure of another channel.
+            frame.AdditionalFrames = [];
+            for (int i = 0; i < extra.Length; i++)
+                acquired.Add(new Captured(channel with { Slot = channel.Slot + i + 1 }, extra[i]));
+        }
+        catch (OperationCanceledException) when (batch.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            batch.Cancel();
+            throw new TimeoutException($"通道 {channel.Index} 采集超时：{channel.Device.Name}（{channel.TimeoutMs} ms）");
         }
         catch
         {

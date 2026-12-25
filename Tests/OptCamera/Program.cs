@@ -22,10 +22,21 @@ internal static class Program
     private static void Main(string[] args)
     {
         Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+        if (args is ["--verify-hik", var serial])
+        {
+            HikVerification.Run(serial);
+            return;
+        }
         var app = new System.Windows.Application();
         foreach (var path in new[] { "Themes/Navy.xaml", "Views/ToolEditorResources.xaml" })
             app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
                 { Source = new Uri("/AiVisionStudio;component/" + path, UriKind.Relative) });
+
+        if (args is ["--surface"])
+        {
+            SurfaceTest.Run();
+            return;
+        }
 
         var device = new DeviceProfile
         {
@@ -37,6 +48,7 @@ internal static class Program
         device.Validate();
         var vm = new MainViewModel();
         vm.NewProject();
+        TestFrameMean(device);
         TestMultiCamera(vm);
         TestCleanup();
         TestNetwork();
@@ -197,6 +209,109 @@ internal static class Program
         Check((await pending).ReceivedAt > 0, "Fresh shot not accepted");
         gate.Close();
         Console.WriteLine("Offline notification, shot wait, serial pinning, stale callback and fresh-trigger recovery passed.");
+    }
+
+    private static void TestFrameMean(DeviceProfile device)
+    {
+        var vm = new MainViewModel();
+        vm.NewProject();
+        vm.ApplyDevices([device]);
+        vm.AddDeviceOperation(device);
+        vm.Params.Single(p => p.Name == "BurstCount").Value = "2";
+        vm.AddTool(new AiVisionStudio.Models.ToolNode { Label = ImageFrameMeanOp.DriverName });
+        vm.Params.Single(p => p.Name == "FrameCount").Value = "3";
+        Check(vm.Params.Single(p => p.Name == "IM Out").Value == "3", "Default output collided with third frame");
+        vm.Params.Single(p => p.Name == "IM In3").Value = "4";
+        vm.Params.Single(p => p.Name == "IM Out").Value = "5";
+        var ops = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First().Operations;
+        vm.Dispose();
+        var burst = ParamBag.FromYaml((YamlNode)ops.First().ParametersRaw);
+        var three = ParamBag.FromYaml((YamlNode)ops.Last().ParametersRaw);
+        Check(burst.Int("BurstCount") == 2 && three.Int("IM In3") == 4, "Burst/mean project round trip");
+
+        var ctx = new OpContext { OperationUuid = "mean" };
+        using var runtime = ctx.DeviceRuntime;
+        using var images = ctx.Images;
+        var mean = new ImageFrameMeanOp();
+        var two = ParamBag.FromYaml(new YamlMappingNode());
+        bool Capture(Func<CancellationToken, Task<DeviceFrame>> acquire) =>
+            NativeCaptureOp.RunBurst(ctx, device, 0, burst, System.Diagnostics.Stopwatch.GetTimestamp(), acquire);
+        static DeviceFrame Frame(int pixel) => new() { Image = new Mat(4, 4, MatType.CV_16UC1, Scalar.All(pixel)) };
+        for (int i = 0; i < 100; i++)
+        {
+            int calls = 0;
+            Check(Capture(_ => Task.FromResult(Frame(60000 + i + 2 * calls++))) && calls == 2, "Burst");
+            Check(mean.Run(ctx, two) && images.Get(2).At<ushort>(0, 0) == 60001 + i, "16-bit average");
+            Check(images.Get(0).At<ushort>(0, 0) == 60000 + i, "Source preserved");
+        }
+        ctx.SetImage(4, Frame(60102).Image);
+        Check(mean.Run(ctx, three) && images.Get(5).At<ushort>(0, 0) == 60101, "Three-frame mean");
+        ctx.SetImage(4, new Mat(1, 1, MatType.CV_8UC3));
+        try { mean.Run(ctx, three); throw new Exception("Accepted mismatched frame"); }
+        catch (ArgumentException) { Check(!images.Has(5), "Stale average"); }
+        var hik = device.Copy();
+        hik.Protocol = "海康 MVS";
+        hik.TriggerSelector = "FrameBurstStart";
+        long setting = 1;
+        int triggers = 0, reads = 0, requests = 0;
+        bool streaming = false;
+        DeviceFrame RunHik(CancellationToken token, Func<DeviceFrame> next) =>
+            HikBurst.Capture(2, () => setting, n => { Check(!streaming, "Count write while streaming"); setting = n; },
+                () => streaming = true, () => { Check(streaming && setting == 2, "Wrong burst setup"); triggers++; },
+                next, () => streaming = false, token);
+        Check(NativeCaptureOp.RunBurst(ctx, hik, 0, burst, System.Diagnostics.Stopwatch.GetTimestamp(), token =>
+        {
+            requests++;
+            return Task.FromResult(RunHik(token, () => Frame(100 * ++reads)));
+        }), "FrameBurstStart routing");
+        Check(requests == 1 && triggers == 1 && reads == 2 && !streaming && setting == 1 &&
+            images.Get(0).At<ushort>(0, 0) == 100 && images.Get(1).At<ushort>(0, 0) == 200 &&
+            mean.Run(ctx, two) && images.Get(2).At<ushort>(0, 0) == 150, "Single trigger two-frame average");
+        var partial = Frame(1);
+        reads = 0;
+        try
+        {
+            RunHik(default, () => ++reads == 1 ? partial : throw new TimeoutException("lost"));
+            throw new Exception("Missing second frame accepted");
+        }
+        catch (TimeoutException) { Check(!streaming && setting == 1 && partial.Image.IsDisposed, "Timeout cleanup"); }
+        using var interrupted = new CancellationTokenSource();
+        using var canceled = RunHik(interrupted.Token, () => { interrupted.Cancel(); return Frame(1); });
+        Check(canceled.IsCanceled && !streaming && setting == 1, "Canceled burst leaked camera settings");
+        int before = triggers;
+        try
+        {
+            HikBurst.Capture(2, () => 1, _ => { }, () => streaming = true, () => triggers++,
+                () => Frame(1), () => streaming = false, default);
+            throw new Exception("Ignored rejected count");
+        }
+        catch (InvalidOperationException) { Check(triggers == before && !streaming, "Triggered without verified count"); }
+        Console.WriteLine("Hik FrameBurstStart simulation: single trigger, ordered frames, average, timeout, cancellation and readback passed.");
+        int step = 0;
+        Check(!Capture(_ => Task.FromResult(step++ == 0 ? Frame(42) : new DeviceFrame { FailureMessage = "lost" }))
+            && !images.Has(0) && !images.Has(1), "Partial capture leaked");
+        using var cancel = new CancellationTokenSource();
+        ctx.CancellationToken = cancel.Token;
+        Check(!Capture(_ => { cancel.Cancel(); return Task.FromResult(Frame(123)); })
+            && !images.Has(0) && !images.Has(1), "Canceled burst");
+        ctx.CancellationToken = default;
+        try { NativeCaptureOp.CheckSlots(ParamBag.FromYaml(new YamlMappingNode { { "BurstCount", "2" }, { "IM Out", "31" } }), false);
+            throw new Exception("Accepted slot overflow"); }
+        catch (ArgumentException) { }
+        try { ImageFrameMeanOp.Layout(ParamBag.FromYaml(new YamlMappingNode { { "IM Out", "1" } }));
+            throw new Exception("Accepted output overlap"); }
+        catch (ArgumentException) { }
+        ctx.SetImage(0, new Mat(2, 2, MatType.CV_8UC3, new Scalar(10, 100, 250)));
+        ctx.SetImage(1, new Mat(2, 2, MatType.CV_8UC3, new Scalar(30, 200, 250)));
+        Check(mean.Run(ctx, two) && images.Get(2).At<Vec3b>(0, 0).Equals(new Vec3b(20, 150, 250)), "Color average");
+        var engine = new ExecutionEngine();
+        using var engineRuntime = engine.Context.DeviceRuntime;
+        using var engineImages = engine.Context.Images;
+        engine.Run(ops, (_, _) => { });
+        Check(ops.First().State == AiVisionStudio.Models.OpState.Fail && ops.Last().State == AiVisionStudio.Models.OpState.None,
+            "Failed burst must skip downstream");
+        ctx.DisposeResources();
+        Console.WriteLine("Burst, cancellation, project round trip and 100 frame means passed.");
     }
 
     private static void TestMultiCamera(MainViewModel vm)

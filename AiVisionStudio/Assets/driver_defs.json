@@ -28467,74 +28467,329 @@
     "params": [
       {
         "field": "input",
-        "type": "im",
-        "name": "IM In",
-        "default": 0
+        "name": "FrameCount",
+        "display_name": "平均帧数",
+        "type": "int",
+        "min": 2,
+        "max": 31,
+        "default": 2
       },
       {
-        "field": "basic",
-        "type": "bool",
-        "name": "Count the Current Image",
-        "default": true
+        "field": "input",
+        "type": "im",
+        "name": "IM In",
+        "default": 0,
+        "display_name": "输入图像 1"
+      },
+      {
+        "field": "input",
+        "name": "IM In2",
+        "display_name": "输入图像 2",
+        "type": "im",
+        "default": 1
       },
       {
         "field": "basic",
         "type": "im",
         "name": "IM Out",
-        "default": 1
+        "default": 2
       },
       {
-        "field": "render",
+        "field": "basic",
+        "name": "SuppressHighlights",
+        "display_name": "反光抑制",
         "type": "bool",
-        "name": "Detection Area",
         "default": false
       },
       {
+        "field": "basic",
+        "name": "CorrectLighting",
+        "display_name": "光照校正",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "EnhanceDefects",
+        "display_name": "缺陷增强",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "Threshold",
+        "display_name": "高亮阈值 (0~255)",
+        "type": "int",
+        "default": 220,
+        "min": 1,
+        "max": 254,
         "depends": {
-          "Detection Area": true
-        },
-        "field": "render",
-        "type": "group",
-        "children": {
-          "OK Color": {
-            "type": "color"
-          },
-          "NG Color": {
-            "type": "color"
-          },
-          "Thickness": {
-            "type": "int",
-            "min": 1,
-            "max": 10
-          }
-        },
-        "name": "Detection Area Attribute",
-        "default": {
-          "OK Color": "#0000FF",
-          "NG Color": "#FF0000",
-          "Thickness": 1
+          "SuppressHighlights": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Compression",
+        "display_name": "高亮压缩 (%)",
+        "type": "int",
+        "default": 50,
+        "min": 0,
+        "max": 100,
+        "depends": {
+          "SuppressHighlights": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Sigma",
+        "display_name": "背景高斯标准差 (px)",
+        "type": "int",
+        "default": 120,
+        "min": 4,
+        "max": 1024,
+        "depends": {
+          "CorrectLighting": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Target",
+        "display_name": "目标灰度 (0~255)",
+        "type": "int",
+        "default": 128,
+        "min": 1,
+        "max": 255,
+        "depends": {
+          "CorrectLighting": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Strength",
+        "display_name": "校正强度 (%)",
+        "type": "int",
+        "default": 65,
+        "min": 0,
+        "max": 100,
+        "depends": {
+          "CorrectLighting": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "MaxGain",
+        "display_name": "暗部增益上限",
+        "type": "float",
+        "default": 2,
+        "min": 1,
+        "max": 8,
+        "depends": {
+          "CorrectLighting": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Polarity",
+        "display_name": "缺陷极性",
+        "type": "enum",
+        "default": "亮暗同时",
+        "items": [
+          "亮暗同时",
+          "亮缺陷",
+          "暗缺陷"
+        ],
+        "translate": false,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Small",
+        "display_name": "小核尺寸 (奇数 px)",
+        "type": "int",
+        "default": 5,
+        "min": 3,
+        "max": 151,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Medium",
+        "display_name": "中核尺寸 (奇数 px)",
+        "type": "int",
+        "default": 15,
+        "min": 3,
+        "max": 151,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Large",
+        "display_name": "大核尺寸 (奇数 px)",
+        "type": "int",
+        "default": 31,
+        "min": 3,
+        "max": 151,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Gain",
+        "display_name": "增强强度",
+        "type": "float",
+        "default": 1.5,
+        "min": 0,
+        "max": 8,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Noise",
+        "display_name": "去噪阈值 (0~255)",
+        "type": "int",
+        "default": 3,
+        "min": 0,
+        "max": 255,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "UseROI",
+        "display_name": "限定矩形区域",
+        "type": "bool",
+        "default": false,
+        "depends": {
+          "EnhanceDefects": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "X",
+        "display_name": "左上角 X",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 100000,
+        "depends": {
+          "EnhanceDefects": true,
+          "UseROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Y",
+        "display_name": "左上角 Y",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 100000,
+        "depends": {
+          "EnhanceDefects": true,
+          "UseROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Width",
+        "display_name": "宽度",
+        "type": "int",
+        "default": 256,
+        "min": 1,
+        "max": 100000,
+        "depends": {
+          "EnhanceDefects": true,
+          "UseROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Height",
+        "display_name": "高度",
+        "type": "int",
+        "default": 256,
+        "min": 1,
+        "max": 100000,
+        "depends": {
+          "EnhanceDefects": true,
+          "UseROI": true
         }
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "name": "Image",
+        "type": "image",
+        "display_name": "平均图像"
+      },
+      {
+        "name": "IM Out",
+        "type": "im",
+        "display_name": "输出图像"
+      },
+      {
+        "name": "FrameCount",
+        "type": "int",
+        "display_name": "实际平均帧数"
+      },
+      {
+        "name": "Width",
+        "type": "int",
+        "display_name": "宽度"
+      },
+      {
+        "name": "Height",
+        "type": "int",
+        "display_name": "高度"
+      },
+      {
+        "name": "SaturatedPercent",
+        "type": "float",
+        "display_name": "输入饱和像素 (%)"
+      },
+      {
+        "name": "HighlightPercent",
+        "type": "float",
+        "display_name": "输入高亮像素 (%)"
+      }
+    ],
     "parameter_values": {
+      "FrameCount": 2,
       "IM In": 0,
-      "Count the Current Image": true,
-      "IM Out": 1,
-      "Detection Area": false,
-      "Detection Area Attribute": {
-        "OK Color": "#0000FF",
-        "NG Color": "#FF0000",
-        "Thickness": 1
-      }
+      "IM In2": 1,
+      "IM Out": 2,
+      "SuppressHighlights": false,
+      "CorrectLighting": false,
+      "EnhanceDefects": false,
+      "Threshold": 220,
+      "Compression": 50,
+      "Sigma": 120,
+      "Target": 128,
+      "Strength": 65,
+      "MaxGain": 2,
+      "Polarity": "亮暗同时",
+      "Small": 5,
+      "Medium": 15,
+      "Large": 31,
+      "Gain": 1.5,
+      "Noise": 3,
+      "UseROI": false,
+      "X": 0,
+      "Y": 0,
+      "Width": 256,
+      "Height": 256
     },
-    "parameter_bind": {
-      "Detection Area Attribute": {
-        "Thickness": {
-          "_binded": false
-        }
-      }
-    },
+    "parameter_bind": {},
     "source": {
       "sha256": "d3802890ed020f6bfb46ca6e033300f2983dfd85fabc34933aa995bc0fd08a9c",
       "offset": 24767664,
@@ -151839,7 +152094,7 @@
           },
           "IM Out": {
             "type": "im",
-            "display_name": "输出图像",
+            "display_name": "起始输出图像",
             "depends": { "Channels": { "Enable": true } }
           },
           "Exposure": {
@@ -151876,9 +152131,13 @@
             }
           }
         }
-      }
+      },
+      {"field":"basic","name":"BurstCount","display_name":"采集数量（每通道）","type":"int","min":1,"max":32,"default":1},
+      {"field":"basic","name":"BurstIntervalMs","display_name":"帧间等待 (ms)","type":"int","min":0,"max":60000,"default":0}
     ],
-    "outputs": [],
+    "outputs": [
+      {"name":"BurstCount","display_name":"实际采集数量（每通道）","type":"int"}
+   ],
     "parameter_values": {
       "Channels": [ "Channel 0" ],
       "Channel 0": {
@@ -205560,15 +205819,19 @@
         "field": "input",
         "type": "im",
         "name": "IM Out",
+        "display_name": "起始输出图像",
         "default": 0
       },
       { "field": "basic", "name": "TriggerMode", "display_name": "触发模式", "type": "enum", "items": ["连续", "软触发", "硬触发"], "translate": false },
       { "field": "basic", "name": "TriggerSource", "display_name": "硬触发输入源", "type": "enum", "items": ["Line0", "Line1", "Line2", "Line3", "EncoderModuleOut"], "translate": false },
       { "field": "basic", "name": "TriggerSelector", "display_name": "触发选择器", "type": "enum", "items": ["FrameStart", "FrameBurstStart", "LineStart"], "translate": false },
       { "field": "basic", "name": "TriggerActivation", "display_name": "硬触发有效边沿", "type": "enum", "items": ["RisingEdge", "FallingEdge"], "translate": false },
-      { "field": "basic", "name": "ExposureUs", "display_name": "曝光 (μs，0 保持)", "type": "float", "min": 0 }
+      { "field": "basic", "name": "ExposureUs", "display_name": "曝光 (μs，0 保持)", "type": "float", "min": 0 },
+      {"field":"basic","name":"BurstCount","display_name":"采集数量（每通道）","type":"int","min":1,"max":32,"default":1},
+      {"field":"basic","name":"BurstIntervalMs","display_name":"帧间等待 (ms)","type":"int","min":0,"max":60000,"default":0}
     ],
     "outputs": [
+      {"name":"BurstCount","display_name":"实际采集数量（每通道）","type":"int"},
       { "name": "CaptureElapsedMs", "display_name": "本次采集耗时（ms）", "type": "float" },
       { "name": "CameraPrepareMs", "display_name": "采集请求到相机就绪（ms）", "type": "float" },
       { "name": "FrameWaitMs", "display_name": "触发及等待完整帧（ms）", "type": "float" },

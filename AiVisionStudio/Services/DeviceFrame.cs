@@ -18,6 +18,10 @@ public sealed class DeviceFrame : IDisposable
     public string FailureMessage { get; init; }
     internal bool ConnectionFailed { get; init; }
     public double? CaptureElapsedMs { get; internal set; }
+    internal uint FrameNumber { get; set; }
+    internal long TimestampFrequency { get; set; }
+    internal ulong DeviceTimestamp { get; set; }
+    internal uint LostPackets { get; set; }
     internal AcquisitionTiming? Timing { get; set; }
 
     internal void ConfirmReady(DeviceProfile device, long requestedAt, long readyAt)
@@ -57,6 +61,11 @@ public sealed class DeviceFrame : IDisposable
     /// <summary>创建正常停止结果，避免把设备等待取消转换为异常控制流。</summary>
     public static DeviceFrame Canceled() => new() { IsCanceled = true };
     /// <summary>释放尚未交给图像池的帧；成功发布后调用方须把 Image 置空。</summary>
-    public void Dispose() => Image?.Dispose();
+    internal DeviceFrame[] AdditionalFrames { get; set; } = [];
+    public void Dispose()
+    {
+        Image?.Dispose();
+        foreach (var frame in AdditionalFrames) frame?.Dispose();
+    }
 }
 

@@ -135,6 +135,9 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     internal bool SupportsCaptureBudget => Protocol == "海康 MVS";
     internal bool TimesCaptureRequest => SupportsCaptureBudget && CaptureBudgetFromRequest;
     internal bool SorterSoftTrigger => SupportsCaptureBudget && CaptureBudgetMs > 0 && TriggerMode == "软触发" && TriggerSelector == "FrameStart";
+    // Only set on a capture request snapshot. Never persist a temporary camera burst in the recipe.
+    internal bool ReadHikClock { get; set; }
+    internal int HikBurstCount { get; set; } = 1;
     internal long CaptureStarted { get; set; }
     internal TimeSpan CaptureRemaining => TimeSpan.FromMilliseconds(CaptureBudgetMs) - System.Diagnostics.Stopwatch.GetElapsedTime(CaptureStarted);
     public double? Gain { get; set; }

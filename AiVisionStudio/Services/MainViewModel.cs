@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Tasks.Dataflow;
 using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
 using AiVisionStudio.Models;
 using YamlDotNet.RepresentationModel;
 
@@ -121,14 +122,16 @@ public partial class MainViewModel : INotifyPropertyChanged
                 int result = parameters.Int("Clear Result IM", -1);
                 slots = result >= 0 && result != source ? [source, result] : [source];
             }
+            else if (operation.State == OpState.Ok && operation.Driver == ImageFrameMeanOp.DriverName)
+                slots = [ParamBag.FromYaml(operation.ParametersRaw as YamlNode).Int("IM Out", 2)];
             else if (operation.State == OpState.Ok && operation.Driver is ("ES Device Acquire" or "Capture")
                 && LastOpOutputs.TryGetValue(operation.Uuid, out var output))
             {
                 if (operation.Driver == "ES Device Acquire" && output.Get("IM Out") is int slot)
-                    slots = [slot];
+                    slots = Enumerable.Range(slot, output.Get("BurstCount") is int count ? count : 1).ToArray();
                 else
                     slots = output.All.Values.OfType<Dictionary<string, object>>()
-                        .Select(channel => channel.GetValueOrDefault("IM Out")).OfType<int>().Distinct().ToArray();
+                        .Select(channel => channel.GetValueOrDefault("IM Out")).OfType<int>().SelectMany(start => Enumerable.Range(start, output.Get("BurstCount") is int n ? n : 1)).Distinct().ToArray();
             }
             else return;
             var dispatcher = System.Windows.Application.Current?.Dispatcher;
@@ -1263,6 +1266,8 @@ public partial class MainViewModel : INotifyPropertyChanged
                         continue;
                     node ??= new YamlScalarNode(spec.Name switch
                     {
+                        "BurstCount" => "1",
+                        "BurstIntervalMs" => "0",
                         "TriggerMode" => camera.TriggerMode,
                         "TriggerSource" => camera.TriggerSource,
                         "TriggerSelector" => camera.TriggerSelector,
@@ -1278,6 +1283,17 @@ public partial class MainViewModel : INotifyPropertyChanged
                     && (string.IsNullOrWhiteSpace(emptyList.Value) || emptyList.Value.Trim() == "~"
                         || string.Equals(emptyList.Value.Trim(), "null", StringComparison.OrdinalIgnoreCase)))
                     node = new YamlSequenceNode();
+                if (_selectedOp.Driver == ImageFrameMeanOp.DriverName && spec.Name == "IM Out")
+                {
+                    int total = int.TryParse(GetChild(values, "FrameCount")?.ToString(), out var count) ? Math.Clamp(count, 2, 31) : 2;
+                    for (int i = 2; i < 31; i++)
+                    {
+                        var key = ImageFrameMeanOp.Input(i);
+                        seen.Add(key);
+                        if (i < total) AddParameter(key, "im", GetChild(values, key) ?? new YamlScalarNode(i.ToString()));
+                    }
+                    seen.UnionWith(["Count the Current Image", "Detection Area", "Detection Area Attribute"]);
+                }
                 node ??= DefaultNode(spec);
                 AddParameter(spec.Name, spec.Type, node);
             }
@@ -1477,6 +1493,14 @@ public partial class MainViewModel : INotifyPropertyChanged
             if (editingMark && SelectedOperation.Enabled && HasOtherMark(SelectedOperation, newMark))
                 throw new FormatException("当前流程已存在同名标记：" + newMark);
             BeforeEdit();
+            if (SelectedOperation.Driver == ImageFrameMeanOp.DriverName && item.Name == "FrameCount"
+                && int.TryParse(value, out var newCount) && newCount is >= 2 and <= 31
+                && int.TryParse(GetChild(values, "FrameCount")?.ToString(), out int oldCount)
+                && GetChild(values, "IM Out")?.ToString() == oldCount.ToString())
+            {
+                // Follow the default contiguous input range while keeping custom output slots intact.
+                values.Children["IM Out"] = new YamlScalarNode(newCount.ToString());
+            }
             values.Children[new YamlScalarNode(item.Name)] = node;
             var rebuildDeviceEditor = UpdateSsznDependentValue(item.Name, value, values);
             if (scriptBindings != null)
@@ -1490,6 +1514,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             AfterEdit();
             Status = $"参数已更新：{item.Name}";
             if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device"
+                || SelectedOperation.Driver == ImageFrameMeanOp.DriverName && item.Name == "FrameCount"
                 || SelectedOperation.Driver == "Parallel Call" && item.Name == "Target Count")
                 LoadParams();
             else

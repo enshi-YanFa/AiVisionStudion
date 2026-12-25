@@ -14,6 +14,176 @@ Cv2.ImEncode(".bmp", model, out var bytes);
 File.WriteAllBytes(file, bytes);
 try
 {
+    if (args is ["--warm-series", _, _])
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Task.Run(AiVisionStudio.Services.TemplateMatchWarmup.Run).GetAwaiter().GetResult();
+        Console.WriteLine($"Warmup {clock.Elapsed.TotalMilliseconds:F1} ms");
+        args[0] = "--series";
+    }
+    if (args is ["--series", var modelFile, var directory])
+    {
+        var engine = new AiVisionStudio.Services.ExecutionEngine();
+        var ctx = engine.Context;
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        var map = new YamlMappingNode { { "Model File", Path.GetFullPath(modelFile) },
+            { "Match Method","Shape" }, { "Scale Search","true" }, { "Scale Minimum","0.7" },
+            { "Scale Maximum","1.5" }, { "Shape Start Angle","-180" }, { "Shape End Angle","180" } };
+        var op = new AiVisionStudio.Models.Operation { Driver = "Basic Shape Match", Name = "模板匹配",
+            ParametersRaw = new YamlMappingNode { { "value", map } } };
+        foreach (string path in Directory.GetFiles(directory,"*.png").Order())
+        {
+            ctx.SetImage(0,Cv2.ImRead(path,ImreadModes.Color));
+            engine.Run([op],(s,e)=>{if(e)Console.WriteLine(s);});
+            double V(string key) => Convert.ToDouble(ctx.Vars.Get(key));
+            Console.WriteLine($"{Path.GetFileName(path)} {op.ElapsedMs:F1} {op.State} {V("X"):F1} {V("Y"):F1} {V("Angle"):F2} {V("Score"):F4} {V("Scale"):F2}");
+        }
+        return;
+    }
+    if (args is ["--gear", var gearFile, ..])
+    {
+        var engine = new AiVisionStudio.Services.ExecutionEngine();
+        var ctx = engine.Context;
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        using var part = Cv2.ImRead(gearFile, ImreadModes.Grayscale);
+        var frame = new Mat();
+        ctx.SetImage(0, frame);
+        foreach (var mode in new[] { "Gray", "Shape", "GrayRotated" })
+        {
+            var map = new YamlMappingNode { { "Model File", Path.GetFullPath(gearFile) },
+                { "Match Method", mode == "Shape" ? "Shape" : "Gray" } };
+            if (mode == "GrayRotated") { map.Add("Gray Start Angle", "-180"); map.Add("Gray End Angle", "180"); }
+            if (args.Contains("--scale")) map.Add("Scale Search","true");
+            if (args.Contains("--accurate")) map.Add("Search Profile","Accurate");
+            var operation = new AiVisionStudio.Models.Operation { Driver = "Basic Shape Match", Name = "模板匹配", ParametersRaw = new YamlMappingNode { { "value", map } } };
+            var times = new List<double>();
+            for (int i = 0; i < 7; i++)
+            {
+                int x = 420 + i * 7, y = 380 - i * 3;
+                using var transform = Cv2.GetRotationMatrix2D(new Point2f(part.Width/2,part.Height/2),mode == "Gray" ? 0 : 10, 1);
+                transform.Set(0,2,transform.At<double>(0,2)+x-part.Width/2);
+                transform.Set(1,2,transform.At<double>(1,2)+y-part.Height/2);
+                Cv2.WarpAffine(part,frame,transform,new Size(1280,960),borderValue:Scalar.All(32));
+                frame.ConvertTo(frame,MatType.CV_8U,0.35,8);
+                engine.Run([operation],(s,e)=>{if(e) Console.WriteLine(s);});
+                var ok = operation.State == AiVisionStudio.Models.OpState.Ok;
+                double ms = operation.ElapsedMs;
+                if (i == 0) Console.WriteLine($"{mode} first={ms:F1}ms");
+                if (i>=2) times.Add(ms);
+                if (Math.Abs(Convert.ToDouble(ctx.Vars.Get("Angle")) - (mode == "Gray" ? 0 : -10)) > 0.5)
+                    throw new Exception("Gear angle mismatch");
+                if (!ok || Math.Abs(Convert.ToDouble(ctx.Vars.Get("X"))-x)>2 || Math.Abs(Convert.ToDouble(ctx.Vars.Get("Y"))-y)>2)
+                    throw new Exception($"Missed {mode}: {ctx.Vars.Get("MatchDiagnostic")}");
+            }
+            Console.WriteLine($"{mode} median={times.Order().ElementAt(2):F1}ms range={times.Min():F1}-{times.Max():F1} score={ctx.Vars.Get("Score")} angle={ctx.Vars.Get("Angle")}");
+        }
+        return;
+    }
+    if (args is ["--full", var templatePath])
+    {
+        var ctx = new OpContext();
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        using var part = Cv2.ImRead(templatePath, ImreadModes.Grayscale);
+        var frame = new Mat(3072, 4096, MatType.CV_8UC1, Scalar.All(255));
+        ctx.SetImage(0, frame);
+        for (int y = 250; y < 3000; y += 530)
+            for (int x = 260; x < 4000; x += 650)
+            {
+                Cv2.Circle(frame, new Point(x, y), 130, Scalar.All(65), 45);
+                Cv2.Rectangle(frame, new Rect(x - 195, y - 30, 115, 60), Scalar.All(90), -1);
+            }
+        using var target = new Mat(frame, new Rect(0, 0, part.Width, part.Height));
+        part.CopyTo(target);
+        foreach (var method in new[] { "Gray", "Shape" })
+        {
+            var map = new YamlMappingNode { { "Model File", Path.GetFullPath(templatePath) }, { "Match Method", method } };
+            var op = new ShapeMatchOp();
+            var times = new List<double>();
+            for (int i = 0; i < 6; i++)
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                if (!op.Run(ctx, ParamBag.FromYaml(map))) throw new Exception("Full frame missed target");
+                if (i > 0) times.Add(timer.Elapsed.TotalMilliseconds);
+                if (Math.Abs(Convert.ToDouble(ctx.Vars.Get("X")) - part.Width/2d) > 1 ||
+                    Math.Abs(Convert.ToDouble(ctx.Vars.Get("Y")) - part.Height/2d) > 1) throw new Exception("Wrong location");
+            }
+            Console.WriteLine($"{method}: median={times.Order().ElementAt(2):F2}ms score={ctx.Vars.Get("Score")} angle={ctx.Vars.Get("Angle")}");
+        }
+        return;
+    }
+    if (args.Contains("--benchmark"))
+    {
+        var ctx = new OpContext();
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        var frame = new Mat(1536, 2048, MatType.CV_8UC1, Scalar.All(34));
+        ctx.SetImage(0, frame);
+        using var target = new Mat(frame, new Rect(947, 659, model.Width, model.Height));
+        model.CopyTo(target);
+        foreach (var method in new[] { "Gray", "Shape" })
+        {
+            var map = new YamlMappingNode
+            {
+                { "Model File", file }, { "Match Method", method }, { "Use Region", "true" },
+                { "Region", new YamlMappingNode {
+                    { "Type", "rect2d" }, { "rect2d", new YamlMappingNode {
+                        { "Center", new YamlMappingNode { { "X", "1000" }, { "Y", "700" } } },
+                        { "Size", new YamlMappingNode { { "Width", "480" }, { "Height", "320" } } },
+                        { "Rotation", "0" }
+                    } }
+                } }
+            };
+            var op = new ShapeMatchOp();
+            var times = new List<double>();
+            for (int i = 0; i < 10; i++)
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                if (!op.Run(ctx, ParamBag.FromYaml(map))) throw new Exception("Benchmark missed target");
+                if (i >= 3) times.Add(timer.Elapsed.TotalMilliseconds);
+                if (Math.Abs(Convert.ToDouble(ctx.Vars.Get("X")) - 1000) > 1 ||
+                    Math.Abs(Convert.ToDouble(ctx.Vars.Get("Y")) - 700) > 1) throw new Exception("ROI offset");
+            }
+            Console.WriteLine($"{method}: median={times.Order().ElementAt(3):F2}ms score={ctx.Vars.Get("Score")} angle={ctx.Vars.Get("Angle")}");
+        }
+        return;
+    }
+    // Full-frame regression: a target crosses a strip boundary. Verify the original
+    // coordinates and both scoring paths without relying on an external template.
+    {
+        var ctx = new OpContext();
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        var large = new Mat(1280, 1536, MatType.CV_8UC1, Scalar.All(34));
+        ctx.SetImage(0, large);
+        using var target = new Mat(large, new Rect(1227, 581, model.Width, model.Height));
+        model.CopyTo(target);
+        foreach (var method in new[] { "Gray", "Shape" })
+        {
+            var parameters = ParamBag.FromYaml(new YamlMappingNode { { "Model File", file }, { "Match Method", method } });
+            if (!new ShapeMatchOp().Run(ctx, parameters) || Convert.ToDouble(ctx.Vars.Get("Score")) < .999 ||
+                Convert.ToDouble(ctx.Vars.Get("X")) != 1280 || Convert.ToDouble(ctx.Vars.Get("Y")) != 622)
+                throw new Exception("Full-frame boundary mismatch: " + method);
+        }
+    }
+    {
+        var ctx = new OpContext();
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        ctx.SetImage(0, model.Clone());
+        var op = new ShapeMatchOp();
+        var p = ParamBag.FromYaml(new YamlMappingNode { { "Model File", file } });
+        if (!op.Run(ctx,p)) throw new Exception("Initial model failed");
+        using var inverted = new Mat();
+        Cv2.BitwiseNot(model,inverted);
+        Cv2.ImEncode(".bmp",inverted,out var replacement);
+        File.WriteAllBytes(file,replacement);
+        if (op.Run(ctx,p)) throw new Exception("Stale model after replacement");
+        File.WriteAllBytes(file,bytes);
+        if (!op.Run(ctx,p)) throw new Exception("Restored model failed");
+    }
     Verify(null, 0);
     Verify("Gray", 37);
     Verify("Shape", 37);
