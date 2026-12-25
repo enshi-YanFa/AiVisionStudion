@@ -47,7 +47,7 @@
         </Grid>
 
         <!-- ============ 菜单栏 ============ -->
-        <Menu Grid.Row="0" Background="{StaticResource Bg}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="39,0,0,0">
+        <Menu x:Name="StudioMenu" Grid.Row="0" Background="{StaticResource Bg}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="39,0,0,0">
             <MenuItem Header="文件(_F)">
                 <MenuItem Header="新建工程" Click="OnNewClick" InputGestureText="Ctrl+N" IsEnabled="{Binding CanEdit}" />
                 <MenuItem Header="打开工程..." Click="OnOpenClick" InputGestureText="Ctrl+O" IsEnabled="{Binding CanEdit}" />
@@ -116,6 +116,7 @@
                           ToolTip="默认使用自有源码内核。勾选后使用已安装的原版内核进行对照；两种模式不会自动混用。" />
                 <Separator />
                 <MenuItem Header="设备配置…" Click="OnDevices" IsEnabled="{Binding CanEdit}" />
+                <MenuItem Header="EI400H 分选…" Click="OnEi400" />
                 <MenuItem Header="通信设置…" Click="OnDevices" IsEnabled="{Binding CanEdit}" />
             </MenuItem>
             <MenuItem Header="工程(_P)">
@@ -132,6 +133,8 @@
                 <MenuItem Header="单步" Command="{Binding StepCommand}" InputGestureText="F10" />
             </MenuItem>
             <MenuItem Header="调试(_D)">
+                <MenuItem Header="EI400H 本地图像回放" Click="OnLocalReplay" IsEnabled="{Binding CanEdit}" ToolTip="读取当前四路或五路工程的 .回放.json，按本地节拍运行，不启动设备。"/>
+                <Separator/>
                 <MenuItem Header="断点" Click="OnCtxToggleBreakpoint" />
                 <MenuItem Header="单步进入" Command="{Binding StepCommand}" InputGestureText="F10" />
                 <MenuItem Header="暂停（当前工具完成后）" Click="OnPause" InputGestureText="Ctrl+F4"/>
@@ -892,6 +895,9 @@
             </Grid>
         </Grid>
 
+        <ContentControl Grid.Row="2" x:Name="ReplayHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" Focusable="False"/>
+
         <!-- ============ 状态栏 ============ -->
         <Border Grid.Row="3" Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}" BorderThickness="0,1,0,0">
             <Grid Margin="8,0">
@@ -904,6 +910,9 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <DockPanel>
+                    <TextBlock x:Name="Ei400Text" DockPanel.Dock="Right" MaxWidth="250" VerticalAlignment="Center"
+                               MouseLeftButtonUp="OnEi400" Cursor="Hand" Margin="8,0,0,0" FontSize="11"
+                               TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                     <TextBlock x:Name="FrameQueueText" DockPanel.Dock="Right" MaxWidth="235" VerticalAlignment="Center"
                                FontSize="11" Margin="8,0,0,0" ToolTipService.ShowDuration="60000"
                                TextTrimming="CharacterEllipsis" Visibility="Collapsed" />

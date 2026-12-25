@@ -196,6 +196,7 @@ public static partial class HikMvsService
 
         private DeviceFrame Execute(DeviceProfile profile, CancellationToken token, IProgress<string> progress, CameraRequest request)
         {
+            Ei400CameraGuard.Validate(profile, true);
             lock (_lifetime)
             {
                 if (_closing || token.IsCancellationRequested)
@@ -440,7 +441,7 @@ public static partial class HikMvsService
                     Close();
                     _owner = batch;
                     if (token.IsCancellationRequested) return DeviceFrame.Canceled();
-                    if (info == null && KnownAddresses.TryGetValue(profile.SerialNumber, out var address))
+                    if (!profile.KeepCameraParameters && info == null && KnownAddresses.TryGetValue(profile.SerialNumber, out var address))
                     {
                         _device = TryOpenByAddress(address, profile.SerialNumber);
                         if (_device == null)
@@ -479,6 +480,10 @@ public static partial class HikMvsService
                     if (software) _soft = new SoftTriggerSession(_device, profile);
                     _reuseStream = hardware || (software && SingleFrameTrigger(_device, profile.TriggerSelector));
                     _manualHardwareCanRestart = hardware && (batch.ManualRun || batch.ExplicitConnection) && SingleFrameTrigger(_device, profile.TriggerSelector);
+                }
+                else if (profile.KeepCameraParameters && request is CameraRequest.Connect or CameraRequest.PrepareStream)
+                {
+                    VerifyCurrentTrigger(_device, profile);
                 }
                 else if (request == CameraRequest.Connect && profile.Strobe.Mode != HikStrobeSettings.Keep)
                 {
@@ -718,6 +723,7 @@ public static partial class HikMvsService
         }
 
         private bool SameTriggerSettings(DeviceProfile profile) => _settings != null
+            && _settings.KeepCameraParameters == profile.KeepCameraParameters
             && _settings.TriggerMode == profile.TriggerMode && _settings.TriggerSelector == profile.TriggerSelector
             && _settings.TriggerSource == profile.TriggerSource && _settings.TriggerActivation == profile.TriggerActivation
             && _settings.ExposureUs == profile.ExposureUs && _settings.Gain == profile.Gain
@@ -791,9 +797,18 @@ public static partial class HikMvsService
         return null;
     }
 
-    /// <summary>在开始取流前设置真实 GenICam 节点；不以默认值代替相机不支持的选择。</summary>
+    private static void VerifyCurrentTrigger(IDevice device, DeviceProfile profile) =>
+        Ei400CameraGuard.Verify(profile, key => device.Parameters.GetEnumValue(key, out var node) == MvError.MV_OK
+            ? node?.CurEnumEntry?.Symbolic : null);
+
+    /// <summary>先区分沿用现场参数和允许写入的配方。沿用时不探测包长或修改线路。</summary>
     private static string ConfigureCamera(IDevice device, DeviceProfile profile)
     {
+        if (profile.KeepCameraParameters)
+        {
+            VerifyCurrentTrigger(device, profile);
+            return null;
+        }
         profile.Strobe.Validate(profile);
         if (device is IGigEDevice gige &&
             gige.GetOptimalPacketSize(out var packetSize) == MvError.MV_OK && packetSize > 0)

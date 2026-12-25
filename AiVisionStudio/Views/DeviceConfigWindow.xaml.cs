@@ -97,6 +97,7 @@ public sealed partial class DeviceConfigWindow : Window
         [
             Group("通信", "串口", "TCP 客户端", "TCP 服务器", "UDP"),
             Group("I/O", "虚拟 I/O"),
+            Group(Ei400Settings.Category, Ei400Settings.Protocol),
             Group("Modbus", "Modbus RTU 主站", "Modbus RTU 从站", "Modbus TCP", "Modbus TCP 服务器"),
             Group("PLC", PlcSdkBridge.ProtocolTypes.Keys.ToArray()),
             Group("相机", "海康 MVS", DeviceProfile.OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "SDK 适配器")
@@ -111,7 +112,9 @@ public sealed partial class DeviceConfigWindow : Window
         while (Devices.Any(d => d.Name == prefix + number))
             number++;
 
-        var profile = new DeviceProfile
+        var profile = protocol == Ei400Settings.Protocol
+            ? Ei400Settings.NewDevice(prefix + number)
+            : new DeviceProfile
         {
             Name = prefix + number,
             Category = category,
@@ -225,6 +228,40 @@ public sealed partial class DeviceConfigWindow : Window
     }
 
     /// <summary>等待协议绑定更新后显示适用字段。</summary>
+    internal void OpenEi400() => Guard(() =>
+    {
+        Ready();
+        var current = _list.SelectedItem as DeviceProfile;
+        var board = current?.IsEi400 == true ? current :
+            Devices.FirstOrDefault(d => d.IsEi400 && d.Enabled) ?? Devices.FirstOrDefault(d => d.IsEi400);
+        if (board != null)
+        {
+            _list.SelectedItem = board;
+            EditEi400();
+            return;
+        }
+        AddDevice(Ei400Settings.Category, Ei400Settings.Protocol, "EI400H ");
+        var added = Devices[^1];
+        if (!ReferenceEquals(_list.SelectedItem, added) || !EditEi400()) Devices.Remove(added);
+    });
+
+    private void OnEi400Edit(object sender, RoutedEventArgs e) => Guard(() => EditEi400());
+
+    private bool EditEi400()
+    {
+        Ready();
+        if (_list.SelectedItem is not DeviceProfile { IsEi400: true } device) return false;
+        var dialog = new Ei400Window(_vm, device, Devices) { Owner = this };
+        if (dialog.ShowDialog() != true) return false;
+        Ready();
+        device.Host = dialog.Draft.Host;
+        device.Ei400 = dialog.Draft.Ei400.Copy();
+        RefreshEditor(device);
+        RefreshSections();
+        _status.Text = "已更新分选草稿。点击“应用配置”或“保存工程”提交。";
+        return true;
+    }
+
     private void OnProtocolChanged(object sender, SelectionChangedEventArgs e)
     {
         // 绑定回写早于下一 Dispatcher 轮；此时再显示对应协议的参数区。
@@ -248,18 +285,45 @@ public sealed partial class DeviceConfigWindow : Window
         static void Show(FrameworkElement section, bool visible) =>
             section.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
+        Ei400CameraGuard.Bind(Devices);
+        bool keep = device?.KeepCameraParameters == true;
+        Show(KeepCameraNote, keep);
+        Show(ManualCaptureNote, !keep);
+        _areaCameraIndex.IsEnabled = _hikExposure.IsEnabled = !keep;
+        bool motion = device?.IsEi400 == true;
+        Show(Ei400Section, motion);
+        Show(ImageSlotRow, !motion);
+        Show(DeviceTimeoutRow, !motion);
+        Show(AddOperationButton, !motion);
+        Show(AcquireButton, !motion);
+        Show(_connect, !motion);
+        if (motion)
+        {
+            if (device.Ei400 == null)
+            {
+                device.Ei400 = new();
+                device.Category = Ei400Settings.Category;
+                device.Host = Ei400Settings.InitialAddress;
+                device.Enabled = false;
+            }
+            var s = device.Ei400;
+            Ei400Summary.Text = s.Archive?.CaptureOnly == true ?
+                $"{device.Host}    卡 {s.CardId} · 第 {s.Group} 组    原机控制\n{s.Cameras?.Count ?? 0} 路只读存图 · 原图 PNG" :
+                $"{device.Host}    卡 {s.CardId} · 第 {s.Group} 组    {(s.Sort ? "视觉分选" : "只读监视")}\n" +
+                $"{s.Cameras?.Count ?? 0} 个拍照工位    {s.Blowers?.Count ?? 0} 个吹气口";
+        }
         Show(FilesSection, protocol is "图像文件" or "点云 PCD");
         Show(CaptureBudgetSection, (_list.SelectedItem as DeviceProfile)?.SupportsCaptureBudget == true);
         Show(UsbSection, protocol == "USB / DirectShow");
         Show(AreaCameraSection, device?.IsAreaCamera == true);
-        Show(OptNetworkSection, protocol == DeviceProfile.OptProtocol);
-        Show(HikStrobeSection, protocol == "海康 MVS");
+        Show(OptNetworkSection, !keep && protocol == DeviceProfile.OptProtocol);
+        Show(HikStrobeSection, !keep && protocol == "海康 MVS");
         Show(SsznSection, sszn);
         RefreshSsznParameterRows();
         _connect.Content = sszn ? "测试连接" : "连接 / 启动";
         _connect.ToolTip = sszn ? "连接控制器后立即断开。使用“采集到 IM”读取一批点云。" :
             device?.IsAreaCamera == true ? "打开相机并保持连接。点击“采集到 IM”或运行流程时取图。" : null;
-        Show(_disconnect, !sszn || SsznNativeSession.IsStandby(_vm.DeviceRuntime, device));
+        Show(_disconnect, !motion && (!sszn || SsznNativeSession.IsStandby(_vm.DeviceRuntime, device)));
         Show(CaptureSignalSection, protocol == "TCP 服务器");
         Show(ModbusCaptureSection, protocol == "Modbus TCP 服务器");
         Show(ClientTriggerHint, protocol == "Modbus TCP");

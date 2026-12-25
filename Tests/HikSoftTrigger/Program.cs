@@ -150,6 +150,28 @@ internal static class Program
             using var frame = camera.Call(manual: mode == "硬触发");
             Check(frame.Image != null && camera.Triggers == 0 && camera.Frees == 1, $"Changed {mode} capture");
         }
+        using (var camera = new Camera(mode: "硬触发"))
+        {
+            camera.KeepParameters();
+            camera.CheckColdConfiguration();
+            using var connected = camera.Call(connect: true);
+            using var prepared = camera.Call(queueStart: true);
+            using var first = camera.Call();
+            using var next = camera.Call();
+            Check(camera.Starts == 1 && camera.Triggers == 0 && camera.Clears == 1 &&
+                first.FrameId == 1 && next.FrameId == 2 && camera.ConfigurationReads == 12 &&
+                camera.NodeWrites == 0, "Protected camera wrote nodes or failed to re-check trigger settings");
+        }
+        using (var camera = new Camera(mode: "硬触发"))
+        {
+            camera.KeepParameters();
+            using var connected = camera.Call(connect: true);
+            camera.Source = "Line3";
+            Reject<InvalidDataException>(() => camera.Call(queueStart: true));
+            Check(camera.Closed && camera.Starts == 0 && camera.Triggers == 0 && camera.NodeWrites == 0,
+                "Protected camera changed input or streamed after trigger source mismatch");
+        }
+        Console.WriteLine("Protected MVS mock: cold configure, reconnect, stream start, two frames, trigger mismatch, zero node writes and zero software trigger.");
         foreach (string fault in new[] { "loss", "truncated" })
         {
             using var camera = new Camera(mode: "硬触发");
@@ -184,6 +206,7 @@ internal static class Program
         public string Fault, CancelAt;
         public Func<ulong, ulong> Stamp = t => t;
         public int Starts, Stops, Triggers, Polls, Frees, Clears;
+        public int ConfigurationReads, NodeWrites;
         public string TriggerMode, Source;
         public bool Closed;
         public DeviceProfile Profile { get; }
@@ -217,6 +240,22 @@ internal static class Program
             if (mode == "软触发") Set("_soft", Activator.CreateInstance(Nested("SoftTriggerSession"), device, Profile));
         }
 
+        public void KeepParameters()
+        {
+            Profile.TriggerSource = Source;
+            Profile.TriggerSelector = "FrameStart";
+            Profile.FrameQueueEnabled = true;
+            typeof(DeviceProfile).GetProperty("KeepCameraParameters").SetValue(Profile, true);
+        }
+
+        public void CheckColdConfiguration()
+        {
+            var device = slot.GetType().GetField("_device", Private).GetValue(slot);
+            var warning = typeof(HikMvsService).GetMethod("ConfigureCamera", BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, new object[] { device, Profile });
+            Check(warning == null && NodeWrites == 0 && ConfigurationReads == 4, "Protected MVS cold configure");
+        }
+
         public DeviceFrame Call(bool connect = false, bool manual = false, bool queueStart = false, int burst = 1)
         {
             typeof(DeviceProfile).GetProperty("HikBurstCount", Private).SetValue(Profile, burst);
@@ -237,6 +276,7 @@ internal static class Program
         private object Node(string call, object[] args)
         {
             string key = (string)args[0];
+            if (call.StartsWith("Set", StringComparison.Ordinal)) NodeWrites++;
             switch (call)
             {
                 case "SetEnumValueByString":
@@ -245,8 +285,10 @@ internal static class Program
                     else throw new NotSupportedException(key);
                     return 0;
                 case "GetEnumValue":
+                    ConfigurationReads++;
                     var entry = Stub.Make<IEnumEntry>((_, _) => key switch
                     {
+                        "TriggerActivation" => "RisingEdge",
                         "TriggerSelector" => Profile.TriggerSelector, "TriggerSource" => Source,
                         "TriggerMode" => Fault == "mode" ? "Off" : TriggerMode, "PixelFormat" => "Mono8",
                         _ => throw new NotSupportedException(key)

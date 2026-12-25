@@ -103,10 +103,10 @@
         <Button Content="应用配置" Style="{StaticResource ActionButton}" Click="OnApply" />
         <Button Content="保存工程" Style="{StaticResource ActionButton}" Click="OnSaveProject"
                 ToolTip="应用设备参数并将整个工程写入 .aivs 文件" />
-        <Button Content="加入当前程序" Style="{StaticResource ActionButton}" Click="OnAddOperation" />
+        <Button x:Name="AddOperationButton" Content="加入当前程序" Style="{StaticResource ActionButton}" Click="OnAddOperation" />
         <Button x:Name="_connect" x:FieldModifier="private" Content="连接 / 启动" Style="{StaticResource ActionButton}" Click="OnConnect" />
         <Button x:Name="_disconnect" x:FieldModifier="private" Content="断开设备" Style="{StaticResource ActionButton}" Click="OnDisconnect" />
-        <Button Content="采集到 IM" Style="{StaticResource ActionButton}" Click="OnAcquire" />
+        <Button x:Name="AcquireButton" Content="采集到 IM" Style="{StaticResource ActionButton}" Click="OnAcquire" />
       </WrapPanel>
       <Button x:Name="_stop" x:FieldModifier="private" Content="停止 / 取消操作" IsEnabled="False" Style="{StaticResource ActionButton}" Click="OnStop" ToolTip="停止当前采集或通信；硬触发等待时也可停止" />
     </WrapPanel>
@@ -190,11 +190,17 @@
             </DockPanel>
             <CheckBox Content="启用设备" Margin="148,5,0,5" IsChecked="{Binding Enabled, Mode=TwoWay}"
                       Click="OnDeviceEnabledClick" />
-            <DockPanel Style="{StaticResource FieldRow}">
+            <GroupBox x:Name="Ei400Section" Header="EI400H  ·  高速分选" Style="{StaticResource DeviceSection}">
+              <StackPanel>
+                <TextBlock x:Name="Ei400Summary" Margin="2,4,2,12" TextWrapping="Wrap" />
+                <Button Content="分选参数与离线试跑…" Click="OnEi400Edit" HorizontalAlignment="Left" />
+              </StackPanel>
+            </GroupBox>
+            <DockPanel x:Name="ImageSlotRow" Style="{StaticResource FieldRow}">
               <TextBlock Text="输出图像 / 点云槽位 (0–31)" Style="{StaticResource FieldLabel}" />
               <TextBox Style="{StaticResource FieldInput}" Text="{Binding ImageSlot, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
             </DockPanel>
-            <DockPanel Style="{StaticResource FieldRow}">
+            <DockPanel x:Name="DeviceTimeoutRow" Style="{StaticResource FieldRow}">
               <TextBlock Text="超时 (ms)" Style="{StaticResource FieldLabel}" />
                   <TextBox x:Name="_deviceTimeout" Style="{StaticResource FieldInput}" Text="{Binding TimeoutMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" ToolTip="连续、软触发及通信的等待上限；硬触发采集持续等到信号或手动停止" />
             </DockPanel>
@@ -262,6 +268,7 @@
             </GroupBox>
             <GroupBox x:Name="AreaCameraSection" Header="{Binding Protocol}" Style="{StaticResource DeviceSection}">
               <StackPanel>
+                <TextBlock x:Name="KeepCameraNote" Visibility="Collapsed" Text="原机参数 · 只核对外部硬触发" Margin="0,0,0,6" />
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="相机序列号" Style="{StaticResource FieldLabel}" />
                   <TextBox x:Name="_cameraSerial" Style="{StaticResource FieldInput}" Text="{Binding SerialNumber, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" LostKeyboardFocus="OnCameraSerialEdited" />
@@ -290,7 +297,7 @@
                   <TextBlock Text="曝光 (μs，0保持)" Style="{StaticResource FieldLabel}" />
                   <TextBox x:Name="_hikExposure" Style="{StaticResource FieldInput}" Text="{Binding ExposureUs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
                 </DockPanel>
-                <TextBlock Text="单步、单次运行和“采集到 IM”会保持相机连接。连续模式下，手动拍照临时用软触发，开始连续运行时恢复原模式。要换用相机客户端，请先点“断开设备”。" TextWrapping="Wrap" Margin="0,4,0,4" Opacity="0.8" />
+                <TextBlock x:Name="ManualCaptureNote" Text="单步、单次运行和“采集到 IM”会保持相机连接。连续模式下，手动拍照临时用软触发，开始连续运行时恢复原模式。要换用相机客户端，请先点“断开设备”。" TextWrapping="Wrap" Margin="0,4,0,4" Opacity="0.8" />
                 <TextBlock Text="硬触发仍等待外部信号，可点击“停止”。输入源、边沿和触发选择器应与接线及相机节点一致。" TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" />
                 <ComboBox x:Name="_cameras" x:FieldModifier="private" Style="{StaticResource FieldChoice}" SelectionChanged="OnCameraSelected">
                   <ComboBox.ItemTemplate>

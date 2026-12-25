@@ -47,6 +47,7 @@ public static partial class OperatorRegistry
         Register(new WeldRingOp());
         Register(new DlWeldGapOp());
         Register(new OnnxSegmentationOp());
+        Register(new PartDimensionsOp());
         Register(new HalconDlOp());
         foreach (var mode in new[] { "2D", "3D", "Joint" })
             Register(new SealInspectionOp(mode));

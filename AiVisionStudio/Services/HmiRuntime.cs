@@ -58,6 +58,7 @@ public partial class MainViewModel
         DeviceProfile signalDevice = null;
         CaptureSignalGate signals = null;
         CameraQueueSession queues = null;
+        Ei400Session sorter = null;
         string queueError = null;
         bool multiRunning = false;
         try
@@ -84,6 +85,10 @@ public partial class MainViewModel
             devices = ReadDevices();
             var queuedCameras = PlanFrameQueues(devices);
             var independentCall = IndependentQueueCall(devices, queuedCameras);
+            var board = PlanEi400(devices, queuedCameras, independentCall);
+            DeviceRuntime.PublishEi400(null);
+            if (board != null && ConfirmEi400?.Invoke(board.Copy()) != true)
+                return Status = "未确认 EI400H 控制权，本次未启动。";
             if (queuedCameras.Length != 0)
                 await WarmQueueModelsAsync(checkDevices, cancellation.Token);
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
@@ -167,16 +172,27 @@ public partial class MainViewModel
                 if (!UseNativeKernel) DeviceRuntime.FinishInspectionCheck(devices, started: true);
                 InspectionProgress = 1;
             }
+            if (board != null)
+                sorter = new Ei400Session(board, DeviceRuntime, cancellation.Token, cancellation.Cancel, ProjectDirectory, WriteRoot);
             if (queuedCameras.Length > 0)
             {
                 Status = $"正在启动 {queuedCameras.Length} 台相机的硬触发图像队列";
                 var preparing = DeviceRuntime.StartFrameQueuesAsync(queuedCameras, cancellation.Token,
-                    cancellation.Cancel, message => Log(message, true), independentCall);
+                    cancellation.Cancel, message => Log(message, true), independentCall, sorter);
                 queues = DeviceRuntime.FrameQueues;
                 await preparing;
                 cancellation.Token.ThrowIfCancellationRequested();
-                Log($"图像队列已就绪，等待外部触发：{string.Join("、", queuedCameras.Select(d => d.Name))}");
             }
+            if (sorter != null)
+            {
+                Status = $"正在核对 EI400H · {board.Host}";
+                await sorter.StartAsync();
+                cancellation.Token.ThrowIfCancellationRequested();
+                Log(DeviceRuntime.Ei400Status.Summary);
+                if (sorter.CaptureOnly) Log("原机触发，只读计数与存图。 " + DeviceRuntime.Ei400Status.ArchivePath);
+            }
+            if (queuedCameras.Length > 0)
+                Log($"图像队列已就绪，等待外部触发：{string.Join("、", queuedCameras.Select(d => d.Name))}");
             if (checkDevices) SetCycleState(cancellation);
             StartConfiguredHeartbeats(devices, signalDevice);
             HasRunCurrentProject = true;
@@ -265,6 +281,20 @@ public partial class MainViewModel
         }
         finally
         {
+            if (sorter != null)
+            {
+                try
+                {
+                    await sorter.StopAsync();
+                    if (sorter.Error != null) queueError = "EI400H 检测已停止：" + sorter.Error;
+                }
+                catch (Exception error) { queueError = "EI400H 释放未确认：" + error.Message; }
+                if (queueError != null)
+                {
+                    Status = queueError;
+                    Log(queueError, true);
+                }
+            }
             if (DeviceRuntime.FrameQueues is { } running)
             {
                 try { await DeviceRuntime.StopFrameQueuesAsync(); }
@@ -277,7 +307,8 @@ public partial class MainViewModel
                 if (_engine.IsPaused) _engine.Stop();
                 if (running.Error != null)
                 {
-                    queueError = "图像队列异常，检测已停止：" + running.Error;
+                    queueError = "图像队列异常，检测已停止：" + running.Error +
+                        (queueError == null ? "" : "  " + queueError);
                     Status = queueError;
                     Log(queueError, true);
                 }

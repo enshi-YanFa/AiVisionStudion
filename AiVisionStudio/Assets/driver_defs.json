@@ -1,5 +1,34 @@
 [
   {
+    "group": "2D|Measure",
+    "version": 1,
+    "window": "image",
+    "driver": "ES Part Dimensions",
+    "params": [
+      {"name":"IM In", "type":"im", "default":1, "field":"input"},
+      {"name":"IM Out", "type":"im", "default":6, "field":"input"},
+      {"name":"File", "display_name":"平面标定文件（可选）", "type":"openfile", "default":"", "field":"input", "filters":[{"name":"ES-Vision 平面标定文件","extensions":["escal"]}]},
+      {"name":"Polarity", "display_name":"工件极性", "type":"enum", "items":["自动","亮件暗底","暗件亮底"], "default":"自动", "field":"basic"},
+      {"name":"Threshold", "display_name":"分割阈值（-1 自动）", "type":"int", "min":-1, "max":254, "default":-1, "field":"basic"},
+      {"name":"Min Area", "display_name":"最小面积占比（%）", "type":"int", "min":1, "max":90, "default":5, "field":"basic"}
+    ],
+    "outputs": [
+      {"name":"LengthPx","display_name":"长度（px）","type":"float"},
+      {"name":"WidthPx","display_name":"宽度（px）","type":"float"},
+      {"name":"LengthMm","display_name":"长度（mm）","type":"float"},
+      {"name":"WidthMm","display_name":"宽度（mm）","type":"float"},
+      {"name":"Unit","display_name":"显示单位","type":"string"},
+      {"name":"Measured","display_name":"测量成功","type":"bool"},
+      {"name":"State","type":"string"},
+      {"name":"InspectionCompleted","type":"bool"},
+      {"name":"Result","display_name":"测量有效","type":"bool"},
+      {"name":"Warning","type":"bool"},
+      {"name":"Message","type":"string"},
+      {"name":"Time","type":"float"},
+      {"name":"Image","type":"image"}
+    ]
+  },
+  {
     "group": "2D|Geometry",
     "version": 1,
     "window": "image",

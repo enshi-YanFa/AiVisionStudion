@@ -1,0 +1,136 @@
+project_version: 2
+layout:
+  - {IM: 0, title: CCD1 采集原图, zIndex: 1, left: 0, top: 0, width: 50, height: 34}
+  - {IM: 2, title: CCD3 采集原图, zIndex: 2, left: 50, top: 0, width: 50, height: 34}
+  - {IM: 3, title: CCD4 采集原图, zIndex: 3, left: 0, top: 34, width: 50, height: 33}
+  - {IM: 4, title: CCD5 采集原图, zIndex: 4, left: 50, top: 34, width: 50, height: 33}
+  - {IM: 1, title: CCD2 采集原图, zIndex: 5, left: 0, top: 67, width: 100, height: 33}
+programs:
+  default: main
+  es_devices: >-
+    [
+    {"Id":"camera1","Name":"CCD1","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD1","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":0,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera2","Name":"CCD2","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD2","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":1,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera3","Name":"CCD3","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD3","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":2,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera4","Name":"CCD4","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD4","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":3,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"camera5","Name":"CCD5","Category":"相机","Protocol":"海康 MVS","SerialNumber":"SET-SERIAL-CCD5","TriggerMode":"硬触发","TriggerSelector":"FrameStart","TriggerSource":"Line0","TriggerActivation":"RisingEdge","ImageSlot":4,"FrameQueueEnabled":true,"FrameQueueCapacity":8,"Enabled":false},
+    {"Id":"ei400h","Name":"EI400H 只读存图","Enabled":false,"Protocol":"睿控 EI400H","Category":"运动控制","Host":"192.168.167.120","Ei400":{"CardId":0,"Group":1,"Sort":false,"Cameras":[{"DeviceId":"camera1","OperationId":"","ResultKey":"FrameID","SaveOriginal":true,"SaveMarked":false},{"DeviceId":"camera2","OperationId":"","ResultKey":"FrameID","SaveOriginal":true,"SaveMarked":false},{"DeviceId":"camera3","OperationId":"","ResultKey":"FrameID","SaveOriginal":true,"SaveMarked":false},{"DeviceId":"camera4","OperationId":"","ResultKey":"FrameID","SaveOriginal":true,"SaveMarked":false},{"DeviceId":"camera5","OperationId":"","ResultKey":"FrameID","SaveOriginal":true,"SaveMarked":false}],"Archive":{"Enabled":true,"CaptureOnly":true,"Original":true,"Marked":false,"Directory":"./五路采图","ReserveGB":1},"PollMs":5,"FrameWindowMs":0}}
+    ]
+  recipe: []
+  variables: []
+  define:
+    main:
+      operations:
+        order: [a7038c4f-dd03-4c49-9ab3-749be848d559]
+        define:
+          a7038c4f-dd03-4c49-9ab3-749be848d559:
+            driver: Parallel Call
+            name: 五路只存图 · EI400H 只读
+            version: 1
+            enabled: true
+            comment: 原机触发，视觉端只读板卡计数、匹配五路帧并存原图。无检测、无测量、无分选回传。
+            parameters:
+              value:
+                Target Count: 5
+                Independent Queues: true
+                Target1: {Program: CCD1采图, IM Write Permission: {IM0: true}}
+                Target2: {Program: CCD2采图, IM Write Permission: {IM1: true}}
+                Target3: {Program: CCD3采图, IM Write Permission: {IM2: true}}
+                Target4: {Program: CCD4采图, IM Write Permission: {IM3: true}}
+                Target5: {Program: CCD5采图, IM Write Permission: {IM4: true}}
+              bind: {}
+    CCD1采图:
+      resultView: 0
+      resultFields:
+        - {operation: ee60310f-a777-459d-b9bc-957fa7899ba3, output: "FrameID", label: "相机帧号"}
+      operations:
+        order: [ee60310f-a777-459d-b9bc-957fa7899ba3]
+        define:
+          ee60310f-a777-459d-b9bc-957fa7899ba3:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD1 采集原图"
+            comment: "硬触发队列，按板卡触发顺序归档。"
+            parameters:
+              value:
+                Device: "camera1"
+                IM Out: 0
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD2采图:
+      resultView: 1
+      resultFields:
+        - {operation: 1dc00167-8071-4dda-82f8-d99e4af5065f, output: "FrameID", label: "相机帧号"}
+      operations:
+        order: [1dc00167-8071-4dda-82f8-d99e4af5065f]
+        define:
+          1dc00167-8071-4dda-82f8-d99e4af5065f:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD2 采集原图"
+            comment: "硬触发队列，按板卡触发顺序归档。"
+            parameters:
+              value:
+                Device: "camera2"
+                IM Out: 1
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD3采图:
+      resultView: 2
+      resultFields:
+        - {operation: 0f37e845-c959-4d7e-b243-1cbee4e9e1da, output: "FrameID", label: "相机帧号"}
+      operations:
+        order: [0f37e845-c959-4d7e-b243-1cbee4e9e1da]
+        define:
+          0f37e845-c959-4d7e-b243-1cbee4e9e1da:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD3 采集原图"
+            comment: "硬触发队列，按板卡触发顺序归档。"
+            parameters:
+              value:
+                Device: "camera3"
+                IM Out: 2
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD4采图:
+      resultView: 3
+      resultFields:
+        - {operation: a7833176-228a-4e09-a21a-becfdca9b9c7, output: "FrameID", label: "相机帧号"}
+      operations:
+        order: [a7833176-228a-4e09-a21a-becfdca9b9c7]
+        define:
+          a7833176-228a-4e09-a21a-becfdca9b9c7:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD4 采集原图"
+            comment: "硬触发队列，按板卡触发顺序归档。"
+            parameters:
+              value:
+                Device: "camera4"
+                IM Out: 3
+                AcquisitionMode: "跟随设备"
+              bind: {}
+    CCD5采图:
+      resultView: 4
+      resultFields:
+        - {operation: 67e25281-9643-41ec-9bcf-fe2621ace286, output: "FrameID", label: "相机帧号"}
+      operations:
+        order: [67e25281-9643-41ec-9bcf-fe2621ace286]
+        define:
+          67e25281-9643-41ec-9bcf-fe2621ace286:
+            driver: ES Device Acquire
+            version: 1
+            enabled: true
+            name: "CCD5 采集原图"
+            comment: "硬触发队列，按板卡触发顺序归档。"
+            parameters:
+              value:
+                Device: "camera5"
+                IM Out: 4
+                AcquisitionMode: "跟随设备"
+              bind: {}
