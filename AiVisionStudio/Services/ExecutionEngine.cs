@@ -22,6 +22,7 @@ public static partial class OperatorRegistry
         Register(new PresenceCheckOp());
         Register(new DeviceAcquireOp());
         Register(new NativeCaptureOp());
+        Register(new ImageFrameMeanOp());
         Register(new DeviceExchangeOp());
         foreach (var driver in new[] { MultiShotSession.Trigger, MultiShotSession.Policy, MultiShotSession.Check, MultiShotSession.Summary })
             Register(new MultiShotOp(driver));
@@ -625,6 +626,7 @@ public partial class ExecutionEngine
         op.State = OpState.Running;
         op.ErrorMessage = null;
         bool deferred = false;
+        bool stopOnFailure = op.Driver == ImageFrameMeanOp.DriverName;
         IOperator implementation = null;
         ExecutionTraceSession.Ticket traceTicket = null;
         Context.Images.ActiveWriter = (op.Uuid, IsImageSource(op));
@@ -634,6 +636,8 @@ public partial class ExecutionEngine
             if (Trace != null)
                 traceTicket = Trace.Begin(frame.TraceScope, _programs.FirstOrDefault(kv => kv.Value.Any(item => item.Uuid == op.Uuid)).Key ?? "main", op, p, Context);
             int current = frame.Position++;
+            if (op.Driver is "Capture" or "ES Device Acquire")
+                stopOnFailure = p.Int("BurstCount", 1) > 1;
             bool success = true;
             switch (op.Driver)
             {
@@ -791,6 +795,15 @@ public partial class ExecutionEngine
         {
             Context.Images.ActiveWriter = default;
             Context.Log = log;
+            if (stopOnFailure && op.State == OpState.Fail)
+            {
+                // A failed burst or mean must not feed a previous product's image to downstream tools.
+                foreach (var active in _frames)
+                {
+                    ClearSkipped(active, active.Position, active.Operations.Count);
+                    active.Position = active.Operations.Count;
+                }
+            }
             if (!deferred)
             {
                 op.ElapsedMs = sw.Elapsed.TotalMilliseconds;

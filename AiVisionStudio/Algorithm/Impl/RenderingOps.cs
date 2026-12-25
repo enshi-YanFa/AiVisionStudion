@@ -371,6 +371,72 @@ public class ShapeMatchOp : IOperator
 {
     public string Driver => "Basic Shape Match";
 
+    // One decoded template per operation. Compare file contents so an overwritten
+    // model takes effect even when its filename, length and timestamp are unchanged.
+    private sealed class CachedTemplate : IDisposable
+    {
+        private byte[] content;
+        private Mat model, mask;
+        private (bool Shape, int High, int Length, bool Silhouette, int Low, string Mode) contourKey;
+        private Point[][] contours;
+
+        internal Point[][] Paths(byte[] bytes, Mat source, Mat valid, bool shape, ParamBag p)
+        {
+            if (!shape && !p.Bool("Display Contours")) return [];
+            var key = (shape, p.Int("Edge Threshold"), p.Int("Min Contour Length", 10),
+                p.Bool("Silhouette Only", true), p.Int("Edge Low"), p.Str("Outline Mode", "LegacyOutline"));
+            lock (this)
+            {
+                bool current = content != null && bytes.AsSpan().SequenceEqual(content);
+                if (current && contours != null && key == contourKey) return contours;
+                Point[][] paths;
+                if (shape)
+                    paths = TemplateSearch.Contours(source, key.Item2, key.Item3, key.Item4, key.Item5, key.Item6);
+                else
+                {
+                    using var edges = new Mat();
+                    Cv2.Canny(source, edges, 50, 150);
+                    Cv2.FindContours(edges, out paths, out _, RetrievalModes.List, ContourApproximationModes.ApproxNone);
+                }
+                paths = TemplateSearch.ClipPaths(paths, valid);
+                if (current) (contourKey, contours) = (key, paths);
+                return paths;
+            }
+        }
+
+        internal (Mat Model, Mat Mask) Read(OpContext context, string path, byte[] bytes, string approvedHash)
+        {
+            lock (this)
+            {
+                if (content == null || !bytes.AsSpan().SequenceEqual(content))
+                {
+                    using var decoded = approvedHash == null
+                        ? DecodeTemplate(context, path, bytes)
+                        : CheckedModel(context, (approvedHash, bytes));
+                    using var alpha = TemplateSearch.ReadMask(bytes);
+                    // Vendor models may refer to an external source image.
+                    if (decoded.Empty() || bytes.AsSpan().StartsWith("S_Model"u8))
+                        return (decoded.Clone(), alpha?.Clone());
+                    Dispose();
+                    model = View(decoded);
+                    mask = View(alpha);
+                    content = bytes;
+                }
+                return (View(model), View(mask));
+            }
+        }
+
+        private static Mat View(Mat source) => source == null ? null : new Mat(source, new Rect(0, 0, source.Width, source.Height));
+
+        public void Dispose()
+        {
+            model?.Dispose();
+            mask?.Dispose();
+            content = null;
+            contours = null;
+        }
+    }
+
     public bool Run(OpContext ctx, ParamBag p)
     {
         DetectionOverlay2D.Begin(ctx,Driver);
@@ -393,11 +459,16 @@ public class ShapeMatchOp : IOperator
             }
         }
 
-        using var gray = Img.ToGray8(src);
+        // Matching only reads the input. Keep submatrices isolated for OpenCV border handling.
+        using var gray = src.Type() == MatType.CV_8UC1 && !src.IsSubmatrix()
+            ? new Mat(src, new Rect(0, 0, src.Width, src.Height)) : Img.ToGray8(src);
+        // Validate the path on every call, even on a cache hit. Image, mask and origin share the pinned bytes.
         var approved = plan?.Model(modelPath);
         var bytes = approved?.Data ?? File.ReadAllBytes(modelPath);
-        using var model = approved is { } pinned ? CheckedModel(ctx, pinned) : DecodeTemplate(ctx, modelPath, bytes);
-        using var valid = TemplateSearch.ReadMask(bytes);
+        var cache = ctx.GetOrCreateScopedResource("match-template/" + ctx.OperationUuid, () => new CachedTemplate());
+        var decoded = cache.Read(ctx, modelPath, bytes, approved?.Hash);
+        using var model = decoded.Model;
+        using var valid = decoded.Mask;
         if (model.Empty()) { ctx.Log("形状匹配：模板解码失败", true); return false; }
         Cv2.MeanStdDev(model,out _,out var modelDeviation,valid);
         if(modelDeviation.Val0<1e-6)throw new ArgumentException("模板没有灰度变化，无法进行相关匹配，请重新选择包含目标特征的区域");
@@ -446,16 +517,7 @@ public class ShapeMatchOp : IOperator
         double overlap = Math.Clamp(p.Dbl(key + "Max Overlap", .5), 0, .99);
         using var mask = p.Bool("Use Region") ? BlobDetectOp.RegionMask(gray.Size(), p.Raw("Region"), p) : null;
         if (mask != null && Cv2.CountNonZero(mask) == 0) throw new ArgumentException("模板搜索区域没有有效像素，请重新绘制区域");
-        Point[][] paths = [];
-        if (shape) paths = TemplateSearch.Contours(model, p.Int("Edge Threshold"), p.Int("Min Contour Length", 10),
-            p.Bool("Silhouette Only", true), p.Int("Edge Low"), p.Str("Outline Mode", "LegacyOutline"));
-        else if (p.Bool("Display Contours"))
-        {
-            using var edges = new Mat();
-            Cv2.Canny(model, edges, 50, 150);
-            Cv2.FindContours(edges, out paths, out _, RetrievalModes.List, ContourApproximationModes.ApproxNone);
-        }
-        paths = TemplateSearch.ClipPaths(paths, valid);
+        var paths = cache.Paths(bytes, model, valid, shape, p);
         TemplateSearch.Presence presence = null;
         List<TemplateSearch.Hit> hits;
         TemplateSearch.Hit? candidate = null;
@@ -652,6 +714,36 @@ public class ShapeMatchOp : IOperator
         return new Mat(cached, new Rect(0, 0, cached.Width, cached.Height));
     }
 
+    // Use the silhouette only to prioritize scales for an isolated part. Matching
+    // still searches all positions and angles and verifies the original gradients.
+    private static double? EstimatePartScale(Mat image, Point[][] paths)
+    {
+        if (paths is not { Length: > 0 } || image.Type() != MatType.CV_8UC1) return null;
+        var outer = paths.MaxBy(path => Cv2.ContourArea(path));
+        Cv2.MinEnclosingCircle(outer, out _, out float reference);
+        if (reference < 40) return null;
+        using var binary = new Mat();
+        Cv2.GaussianBlur(image, binary, new Size(5, 5), 1.1);
+        Cv2.Threshold(binary, binary, 0, 255, ThresholdTypes.Otsu | ThresholdTypes.Binary);
+        using var inner = new Mat(binary, new Rect(1, 1, binary.Width - 2, binary.Height - 2));
+        if (Cv2.CountNonZero(binary) - Cv2.CountNonZero(inner) > binary.Width + binary.Height - 2)
+            Cv2.BitwiseNot(binary, binary);
+        Cv2.FindContours(binary, out Point[][] parts, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        double area = Cv2.ContourArea(outer);
+        if (area < 100) return null;
+        double? estimate = null;
+        foreach (var part in parts)
+        {
+            if (part.Length < 3 || Cv2.ContourArea(part) < area * .05) continue;
+            var box = Cv2.BoundingRect(part);
+            if (estimate.HasValue || box.X == 0 || box.Y == 0 || box.Right >= image.Width || box.Bottom >= image.Height)
+                return null;
+            Cv2.MinEnclosingCircle(part, out _, out float radius);
+            estimate = radius / reference;
+        }
+        return estimate;
+    }
+
     private static List<TemplateSearch.Hit> SearchScales(Mat image, Mat model, Mat region, Mat valid,
         Point[][] paths, bool shape, double start, double end, double minScore, double overlap, int limit,
         TemplateSearch.Precision precision, ParamBag p, CancellationToken token, Action<TemplateSearch.Hit> observe, TemplateSearch.Presence presence)
@@ -673,7 +765,21 @@ public class ShapeMatchOp : IOperator
         for (int i = 1; min + i * step < max; i++) ratios.Add(Math.Round(min + i * step, 8));
         var found = new List<TemplateSearch.Hit>();
         var sizes = new HashSet<Size>();
-        foreach (double ratio in ratios.OrderBy(s => Math.Abs(1 - s)))
+        int radius = (int)Math.Ceiling(Math.Sqrt((double)w * w + (double)h * h) * max / 2) + 3;
+        using var pyramid = new TemplateSearch.ImagePyramid(image, shape, precision.Contrast, region, radius,
+            ratios.Count == 1 && precision.Mode != TemplateSearch.Profile.Accurate);
+        var estimate = shape && ratios.Count > 1 && limit == 1 && region == null && presence == null &&
+            !precision.Border && !precision.Partial && precision.Mode != TemplateSearch.Profile.Accurate &&
+            Math.Min(image.Width, image.Height) > 2
+            ? EstimatePartScale(image, paths) : null;
+        // Preserve the usual order for all other scales, including ties on fallback.
+        var ordered = ratios.OrderBy(s => Math.Abs(1 - s)).ToArray();
+        if (estimate.HasValue)
+        {
+            var nearest = ordered.MinBy(s => Math.Abs(estimate.Value - s));
+            ordered = ordered.OrderByDescending(s => s == nearest).ToArray();
+        }
+        foreach (double ratio in ordered)
         {
             token.ThrowIfCancellationRequested();
             int width = (int)Math.Round(w * ratio), height = (int)Math.Round(h * ratio);
@@ -706,14 +812,19 @@ public class ShapeMatchOp : IOperator
             double cutoff = precision.Mode == TemplateSearch.Profile.Accurate ? Math.Max(0, minScore - .12) : minScore;
             var candidates = !shape && start == 0 && end == 0 && precision.Mode != TemplateSearch.Profile.Fast
                 ? GrayMatches(image, template, region, included, cutoff, overlap, limit, precision.SubPixel, token, Track)
-                : TemplateSearch.Find(image, template, region, contours, shape, start, end, cutoff, overlap, limit,
+                : TemplateSearch.Find(pyramid, template, region, contours, shape, start, end, cutoff, overlap, limit,
                     p.Str("Polarity"), precision, included, token, Track);
             found.AddRange(candidates.Select(c => c with { Scale = ratio }));
+            if (estimate.HasValue && candidates.Count == 1 && candidates[0].Score >= Math.Max(.97, minScore)
+                && Math.Abs(estimate.Value - ratio) <= Math.Min(step * .5, ratio * .02))
+                break;
         }
+        if (estimate.HasValue && found.Count > 1)
+            found = found.OrderBy(c => Math.Abs(1 - c.Scale)).ThenBy(c => c.Scale).ToList();
         if (sizes.Count == 0) throw new ArgumentException("缩放后的模板无法放入图像，请调整比例范围");
         if (precision.Mode == TemplateSearch.Profile.Accurate)
         {
-            TemplateSearch.Refine(found, image, model, region, valid, paths, shape, precision, p.Str("Polarity"),
+            TemplateSearch.Refine(found, pyramid, model, region, valid, paths, shape, precision, p.Str("Polarity"),
                 start, end, min, max, step, token);
             foreach (var hit in found) observe(hit);
         }
@@ -740,7 +851,37 @@ public class ShapeMatchOp : IOperator
     {
         using var scores = new Mat();
         token.ThrowIfCancellationRequested();
-        Cv2.MatchTemplate(image, model, scores, TemplateMatchModes.CCoeffNormed, validPixels);
+        int w = model.Width, h = model.Height;
+        // A region constrains template centers. Crop in score coordinates first, then
+        // include the complete template footprint, even when it extends outside the ROI.
+        var bounds = new Rect(0, 0, image.Width - w + 1, image.Height - h + 1);
+        using var centers = mask == null ? null : new Mat(mask, new Rect(w / 2, h / 2, bounds.Width, bounds.Height));
+        if (centers != null)
+        {
+            bounds = Cv2.BoundingRect(centers);
+            if (bounds.Width == 0 || bounds.Height == 0) return [];
+        }
+        using var search = new Mat(image, new Rect(bounds.X, bounds.Y, bounds.Width + w - 1, bounds.Height + h - 1));
+        // Score strips are disjoint. The source strips overlap by the full template
+        // height minus one so matches crossing a strip boundary are evaluated once.
+        int strips = Math.Min(8, Math.Min(Environment.ProcessorCount, bounds.Height / Math.Max(h, 256)));
+        if (validPixels != null && (long)bounds.Width * bounds.Height >= 200_000)
+            strips = Math.Min(4, Math.Min(Environment.ProcessorCount, bounds.Height / 128));
+        if (strips < 2 || validPixels == null && (long)bounds.Width * bounds.Height < 1_000_000)
+            Cv2.MatchTemplate(search, model, scores, TemplateMatchModes.CCoeffNormed, validPixels);
+        else
+        {
+            scores.Create(bounds.Height, bounds.Width, MatType.CV_32FC1);
+            var options = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = strips };
+            Parallel.For(0, strips, options, i =>
+            {
+                int top = i * bounds.Height / strips, bottom = (i + 1) * bounds.Height / strips;
+                using var input = search.RowRange(top, bottom + h - 1);
+                using var output = scores.RowRange(top, bottom);
+                using var localMask = validPixels?.Clone();
+                Cv2.MatchTemplate(input, model, output, TemplateMatchModes.CCoeffNormed, localMask);
+            });
+        }
         if (validPixels != null)
         {
             var values = scores.AsRows<float>();
@@ -751,10 +892,9 @@ public class ShapeMatchOp : IOperator
                     else if (v > 1) v = 1;
         }
         token.ThrowIfCancellationRequested();
-        int w = model.Width, h = model.Height;
-        if (mask != null)
+        if (centers != null)
         {
-            using var valid = new Mat(mask, new Rect(w / 2, h / 2, scores.Width, scores.Height));
+            using var valid = new Mat(centers, bounds);
             using var invalid = new Mat();
             Cv2.Compare(valid, 0, invalid, CmpTypes.EQ);
             scores.SetTo(Scalar.All(-2), invalid);
@@ -766,7 +906,7 @@ public class ShapeMatchOp : IOperator
             token.ThrowIfCancellationRequested();
             Cv2.MinMaxLoc(scores, out _, out var score, out _, out var pos);
             if (hits.Count == 0 && score >= -1 && double.IsFinite(score))
-                observe(new(pos.X + w / 2d, pos.Y + h / 2d, 0, score));
+                observe(new(bounds.X + pos.X + w / 2d, bounds.Y + pos.Y + h / 2d, 0, score));
             if (score < minScore) break;
             double dx = 0, dy = 0;
             if (subPixel)
@@ -776,7 +916,7 @@ public class ShapeMatchOp : IOperator
                 if (pos.Y > 0 && pos.Y < rows - 1)
                     dy = TemplateSearch.PeakShift(scores.At<float>(pos.Y-1,pos.X), score, scores.At<float>(pos.Y+1,pos.X));
             }
-            hits.Add(new(pos.X + w / 2d + dx, pos.Y + h / 2d + dy, 0, score));
+            hits.Add(new(bounds.X + pos.X + w / 2d + dx, bounds.Y + pos.Y + h / 2d + dy, 0, score));
             if (hits.Count == maximum) break;
             for (int y = Math.Max(0, pos.Y-h+1); y < Math.Min(rows, pos.Y+h); y++)
                 for (int x = Math.Max(0, pos.X-w+1); x < Math.Min(cols, pos.X+w); x++)

@@ -72,6 +72,31 @@ internal static class Program
             Reject<IOException>(() => camera.Call());
             Check(camera.Closed && camera.Frees == 3, "Old frame leaked or stream was retained");
         }
+        using (var camera = new Camera())
+        {
+            using var single = camera.Call();
+            using var first = camera.Call(manual: true, burst: 2);
+            var second = ((DeviceFrame[])typeof(DeviceFrame).GetProperty("AdditionalFrames",
+                BindingFlags.NonPublic | BindingFlags.Instance).GetValue(first)).Single();
+            Check(first.FrameId == 2 && second.FrameId == 3 && first.DeviceTimestamp < second.DeviceTimestamp &&
+                camera.Triggers == 2 && camera.Frees == 3 && camera.BurstSetting == 1 && camera.Stops == 2,
+                "Burst must use one trigger and restore the count after both frames");
+            using var next = camera.Call();
+            Check(next.FrameId == 4 && camera.Triggers == 3 && !camera.Closed, "Single capture after burst");
+        }
+        foreach (var fault in new[] { "loss2", "duplicate", "stale2", "cancel2" })
+        {
+            using var camera = new Camera { Fault = fault };
+            if (fault == "cancel2")
+            {
+                using var result = camera.Call(burst: 2);
+                Check(result.IsCanceled && result.Image == null, "Canceled burst exposed a partial group");
+            }
+            else if (fault == "loss2") Reject<InvalidDataException>(() => camera.Call(burst: 2));
+            else Reject<IOException>(() => camera.Call(burst: 2));
+            Check(camera.Closed && camera.Triggers == 1 && camera.Frees == 2 && camera.BurstSetting == 1,
+                "Failed burst leaked a frame or did not restore the count on " + fault);
+        }
         foreach (var stale in new Func<ulong, ulong>[] { _ => 0, _ => 1, t => t - 1, t => t + 999, t => t + 1000 })
         {
             using var camera = new Camera { Stamp = stale };
@@ -141,7 +166,7 @@ internal static class Program
             Reject<InvalidDataException>(() => camera.Call());
             Check(camera.Closed && camera.Frees == 3, "Leaked invalid hardware frame on " + fault);
         }
-        Console.WriteLine("Verified soft-trigger ownership, cancellation, recovery, concurrency, full-size copy and queued hardware capture.");
+        Console.WriteLine("Verified soft-trigger ownership, bursts, cancellation, recovery, concurrency, full-size copy and queued hardware capture.");
     }
 
     private sealed class Camera : IDisposable
@@ -154,6 +179,8 @@ internal static class Program
         private readonly CancellationTokenSource stop = new();
         private readonly Mat pixels;
         private long clock;
+        private int burstIndex;
+        public long BurstSetting = 1;
         public string Fault, CancelAt;
         public Func<ulong, ulong> Stamp = t => t;
         public int Starts, Stops, Triggers, Polls, Frees, Clears;
@@ -190,8 +217,9 @@ internal static class Program
             if (mode == "软触发") Set("_soft", Activator.CreateInstance(Nested("SoftTriggerSession"), device, Profile));
         }
 
-        public DeviceFrame Call(bool connect = false, bool manual = false, bool queueStart = false)
+        public DeviceFrame Call(bool connect = false, bool manual = false, bool queueStart = false, int burst = 1)
         {
+            typeof(DeviceProfile).GetProperty("HikBurstCount", Private).SetValue(Profile, burst);
             if (queueStart) batch.GetType().GetProperty("ReuseFreeRunDevice", Private).SetValue(batch, true);
             var request = Enum.Parse(Nested("CameraRequest"), queueStart ? "PrepareStream" : connect ? "Connect" : manual ? "Manual" : "Capture");
             try
@@ -225,11 +253,15 @@ internal static class Program
                     });
                     args[1] = Stub.Make<IEnumValue>((_, _) => entry);
                     return 0;
+                case "SetIntValue" when key == "AcquisitionBurstFrameCount":
+                    Check(Starts == Stops, "Burst count changed while streaming");
+                    BurstSetting = (long)args[1];
+                    return 0;
                 case "GetIntValue":
                     args[1] = Stub.Make<IIntValue>((_, _) => key switch
                     {
                         "Width" => (long)pixels.Cols, "Height" => (long)pixels.Rows,
-                        "GevTimestampValue" => clock, "AcquisitionBurstFrameCount" => Fault == "burst" ? 2L : 1L,
+                        "GevTimestampValue" => clock, "AcquisitionBurstFrameCount" => Fault == "burst" ? 2L : BurstSetting,
                         _ => throw new NotSupportedException(key)
                     });
                     return 0;
@@ -239,6 +271,7 @@ internal static class Program
                     return 0;
                 case "SetCommandValue" when key == "TriggerSoftware":
                     Triggers++;
+                    burstIndex = 0;
                     return Fault == "send" ? -1 : 0;
                 default: throw new NotSupportedException(call + " " + key);
             }
@@ -258,8 +291,9 @@ internal static class Program
                     return Fault == "release" ? -1 : 0;
                 case "GetImageBuffer":
                     Polls++;
+                    if (BurstSetting > 1) burstIndex++;
                     if (Fault == "late") Thread.Sleep(120);
-                    if (CancelAt == "poll") stop.Cancel();
+                    if (CancelAt == "poll" || Fault == "cancel2" && burstIndex == 2) stop.Cancel();
                     pixels.SetTo(new Scalar(Triggers));
                     var image = Stub.Make<IImage>((key, _) => key switch
                     {
@@ -270,10 +304,10 @@ internal static class Program
                     });
                     args[1] = Stub.Make<IFrameOut>((key, _) => key switch
                     {
-                        "get_Image" => image, "get_LostPacket" => Fault == "loss" ? 1u : 0u,
+                        "get_Image" => image, "get_LostPacket" => Fault == "loss" || Fault == "loss2" && burstIndex == 2 ? 1u : 0u,
                         "get_FrameLen" => Fault == "truncated" ? 1UL : (ulong)pixels.Total(),
                         "get_FrameNum" => Fault == "duplicate" ? 1u : Fault == "skip" ? 5u : (uint)Polls,
-                        "get_DevTimeStamp" => Stamp((ulong)(clock - 999)),
+                        "get_DevTimeStamp" => Stamp((ulong)(clock - 999 + (burstIndex > 1 && Fault != "stale2" ? 1000 : 0))),
                         _ => throw new NotSupportedException(key)
                     });
                     return 0;

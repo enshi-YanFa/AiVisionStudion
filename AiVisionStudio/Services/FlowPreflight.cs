@@ -47,7 +47,7 @@ public partial class ExecutionEngine
                 }
                 // 记录入口程序实际启用的行，整块禁用时也跳过其中未单独禁用的子项。
                 if (program == entry) enabledEntry?.Add(op);
-                if (op.Driver is not ("Call" or "Jump" or "Parallel Call" or "SwitchRecipe")) continue;
+                if (op.Driver is not (ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture" or "Call" or "Jump" or "Parallel Call" or "SwitchRecipe")) continue;
                 try { CheckNode(op, frame, i); }
                 catch (FlowConfigurationError) { throw; }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException or OverflowException)
@@ -60,6 +60,15 @@ public partial class ExecutionEngine
         {
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
             bool Bound(string key) => p.Bindings.ContainsKey(key) || p.Globals.ContainsKey(key);
+            if (op.Driver is ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture")
+            {
+                if (p.Bindings.Count > 0 || p.Globals.Count > 0) return;
+                if (op.Driver == ImageFrameMeanOp.DriverName)
+                    ImageFrameMeanOp.Layout(p);
+                else
+                    NativeCaptureOp.CheckSlots(p, op.Driver == "Capture");
+                return;
+            }
             if (op.Driver is "Jump" or "SwitchRecipe")
             {
                 if (Bound("Active") || Bound("Reverse Active")) return;

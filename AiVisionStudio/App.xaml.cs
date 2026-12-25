@@ -310,6 +310,7 @@ public partial class App : Application
             await Dispatcher.Yield(DispatcherPriority.Render);
             await Task.Run(() => Models.DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json")))
                 .WaitAsync(TimeSpan.FromSeconds(20));
+            var matchWarmup = Task.Run(Services.TemplateMatchWarmup.Run);
             StartupLog("创建主窗口");
             splash.SetProgress(1, 3, "创建主窗口");
             await Dispatcher.Yield(DispatcherPriority.Render);
@@ -319,7 +320,9 @@ public partial class App : Application
                 main.CaptionTitle.Text += "    ·    " + EnshiVision.Licensing.LicenseFormat.Describe(_licenseClock.Deadline) + " 自动退出";
 #endif
             MainWindow = main;
-            splash.SetProgress(2, 3, "显示工作区");
+            splash.SetProgress(2, 3, "预热模板匹配");
+            try { await matchWarmup; }
+            catch (Exception error) { StartupLog("模板匹配预热失败：" + error.Message); }
             main.Show();
             _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,
                 (_, _) => Dispatcher.BeginInvoke(main.ActivateStudioWindow), null, Timeout.Infinite, false);

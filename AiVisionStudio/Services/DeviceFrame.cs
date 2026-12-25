@@ -21,6 +21,9 @@ public sealed class DeviceFrame : IDisposable
     public ulong? FrameId { get; internal set; }
     public ulong? DeviceTimestamp { get; internal set; }
     internal QueueDelivery Delivery { get; set; }
+    internal uint FrameNumber => (uint)(FrameId ?? 0);
+    internal long TimestampFrequency { get; set; }
+    internal uint LostPackets { get; set; }
     internal AcquisitionTiming? Timing { get; set; }
 
     internal void LabelQueuedImage(OpContext context, DeviceProfile device, int slot)
@@ -79,7 +82,12 @@ public sealed class DeviceFrame : IDisposable
     }
     /// <summary>创建正常停止结果，避免把设备等待取消转换为异常控制流。</summary>
     public static DeviceFrame Canceled() => new() { IsCanceled = true };
+    internal DeviceFrame[] AdditionalFrames { get; set; } = [];
     /// <summary>释放尚未交给图像池的帧；成功发布后调用方须把 Image 置空。</summary>
-    public void Dispose() => Image?.Dispose();
+    public void Dispose()
+    {
+        Image?.Dispose();
+        foreach (var frame in AdditionalFrames) frame?.Dispose();
+    }
 }
 

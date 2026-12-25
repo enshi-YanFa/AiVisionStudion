@@ -5,16 +5,16 @@ namespace AiVisionStudio.Algorithm.Impl;
 internal static partial class TemplateSearch
 {
     // Refine on the original image, independent of the integer sizes in the scale pyramid.
-    internal static void Refine(List<Hit> hits, Mat image, Mat model, Mat region, Mat valid, Point[][] paths,
+    internal static void Refine(List<Hit> hits, ImagePyramid pyramid, Mat model, Mat region, Mat valid, Point[][] paths,
         bool shape, Precision precision, string polarity, double start, double end, double minScale,
         double maxScale, double scaleStep, CancellationToken token)
     {
         // Avoid shifting an already aligned, nearly perfect discrete match.
         const double converged = .99999;
         if (hits.Count == 0 || hits.All(h => h.Score >= converged)) return;
-        var pixels = Pixels(image, shape, precision.Contrast);
+        var pixels = pyramid.Get(1).Data;
         var samples = Features(model, paths, shape, valid);
-        int w = image.Width, h = image.Height;
+        int w = pyramid.OriginalSize.Width, h = pyramid.OriginalSize.Height;
         int count = Math.Min(samples.Length, 16384);
         int required = (int)Math.Ceiling(count * precision.Visible / 100d);
         bool local = polarity == "Ignore Local Polarity", global = polarity == "Ignore Global Polarity";

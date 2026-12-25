@@ -111,6 +111,8 @@ public partial class MainViewModel
                     throw new ArgumentException($"{device.Name}：串口光源联动的开关灯时序不能使用后台图像队列。");
                 if (p.Bindings.Keys.Concat(p.Globals.Keys).Any(k => k != "IM Out"))
                     throw new ArgumentException($"{op.Name}：后台取流需要固定的相机配置，请取消动态采集参数绑定。");
+                if (NativeCaptureOp.Settings(p).Count > 1)
+                    throw new ArgumentException($"{device.Name}：队列取图不支持连拍，请把采集数量设为 1。");
                 device.Validate();
                 if (cameras.Any(c => c.Id == device.Id || DeviceRuntime.SameAreaCamera(c, device)))
                     throw new ArgumentException($"{device.Name}：每台队列相机只保留一个取图入口，请检查重复通道或并行分支。");

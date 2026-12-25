@@ -1,4 +1,5 @@
 using OpenCvSharp;
+using FloatVector = System.Numerics.Vector<float>;
 
 namespace AiVisionStudio.Algorithm.Impl;
 
@@ -42,7 +43,7 @@ internal static partial class TemplateSearch
     }
     private readonly record struct Sample(double X, double Y, float U, float V);
     private readonly record struct Tap(int Offset, float U, float V, int X = 0, int Y = 0);
-    private readonly record struct Pixel(float U, float V);
+    internal readonly record struct Pixel(float U, float V);
 
     // The preview and the matcher use exactly the same contour selection.
     internal static Point[][] Contours(Mat model, int threshold, int length, bool silhouette, int low = 0, string extraction = "LegacyOutline")
@@ -139,10 +140,10 @@ internal static partial class TemplateSearch
         return selected.ToArray();
     }
 
-    private static Pixel[] Pixels(Mat image, bool shape, int contrast = 5)
+    private static Pixel[] Pixels(Mat image, bool shape, int contrast = 5, Rect? area = null, Rect[] tiles = null, Pixel[] buffer = null)
     {
         int height = image.Rows, width = image.Cols;
-        var data = new Pixel[checked(height * width)];
+        var data = buffer ?? new Pixel[checked(height * width)];
         if (!shape)
         {
             var rows = image.AsRows<byte>();
@@ -151,8 +152,6 @@ internal static partial class TemplateSearch
             return data;
         }
         using var smooth = new Mat();
-        using var dx = new Mat();
-        using var dy = new Mat();
         Cv2.GaussianBlur(image, smooth, new Size(5, 5), 1.1);
         if (contrast == 0)
         {
@@ -160,9 +159,23 @@ internal static partial class TemplateSearch
             using var noise = new Mat();
             Cv2.Absdiff(image, smooth, noise);
             var bins = new int[256];
-            var rows = noise.AsRows<byte>();
-            for (int y = 0; y < height; y += 2)
-                for (int x = 0; x < width; x += 2) bins[rows[y][x]]++;
+            void CountRows(int start, int stride, int[] counts)
+            {
+                var rows = noise.AsRows<byte>();
+                for (int y = start; y < height; y += stride)
+                {
+                    var row = rows[y];
+                    for (int x = 0; x < width; x += 2) counts[row[x]]++;
+                }
+            }
+            if (noise.Total() < 1_000_000) CountRows(0, 2, bins);
+            else Parallel.For(0, 8, part =>
+            {
+                var local = new int[256];
+                CountRows(part * 2, 16, local);
+                lock (bins)
+                    for (int i = 0; i < bins.Length; i++) bins[i] += local[i];
+            });
             int half = ((width + 1) / 2) * ((height + 1) / 2) / 2;
             int median = 0;
             while (median < 255 && (half -= bins[median]) >= 0) median++;
@@ -175,34 +188,50 @@ internal static partial class TemplateSearch
                 Cv2.GaussianBlur(denoised, smooth, new Size(5, 5), 1.1);
             }
         }
-        Cv2.Sobel(smooth, dx, MatType.CV_32F, 1, 0);
-        Cv2.Sobel(smooth, dy, MatType.CV_32F, 0, 1);
-        var xs = dx.AsRows<float>();
-        var ys = dy.AsRows<float>();
-        for (int y = 0, i = 0; y < height; y++)
-        {
-            var a = xs[y];
-            var b = ys[y];
-            for (int x = 0; x < width; x++)
-            {
-                float magnitude = MathF.Sqrt(a[x] * a[x] + b[x] * b[x]);
-                if (magnitude >= contrast) data[i] = new(a[x] / magnitude, b[x] / magnitude);
-                i++;
-            }
-        }
+        // Keep noise estimation global. Sobel on a submatrix still sees the parent
+        // border pixels, so directions at the edges of the active area stay identical.
+        if (tiles != null)
+            Parallel.ForEach(tiles, new ParallelOptions { MaxDegreeOfParallelism = 8 }, Gradients);
+        else
+            Gradients(area ?? new Rect(0, 0, width, height));
         return data;
+
+        void Gradients(Rect active)
+        {
+            using var dx = new Mat();
+            using var dy = new Mat();
+            using var view = new Mat(smooth, active);
+            Cv2.Sobel(view, dx, MatType.CV_32F, 1, 0);
+            Cv2.Sobel(view, dy, MatType.CV_32F, 0, 1);
+            void Normalize(int y)
+            {
+                int i = (active.Y + y) * width + active.X;
+                var a = dx.AsRows<float>()[y];
+                var b = dy.AsRows<float>()[y];
+                for (int x = 0; x < active.Width; x++)
+                {
+                    float magnitude = MathF.Sqrt(a[x] * a[x] + b[x] * b[x]);
+                    data[i] = magnitude >= contrast ? new(a[x] / magnitude, b[x] / magnitude) : default;
+                    i++;
+                }
+            }
+            if (tiles == null && active.Width * active.Height >= 262144)
+                Parallel.For(0, active.Height, new ParallelOptions { MaxDegreeOfParallelism = 8 }, Normalize);
+            else
+                for (int y = 0; y < active.Height; y++) Normalize(y);
+        }
     }
 
     private static Sample[] Features(Mat model, Point[][] contours, bool shape, Mat valid)
     {
-        var data = Pixels(model, shape);
+        var data = shape ? Pixels(model, true) : null;
         int width = model.Width, height = model.Height;
         var samples = new List<Sample>();
         void Add(int x, int y)
         {
             if (valid != null && valid.At<byte>(y, x) == 0) return;
             var v = data[y * width + x];
-            if (!shape || v != default) samples.Add(new(x - width / 2, y - height / 2, v.U, v.V));
+            if (v != default) samples.Add(new(x - width / 2, y - height / 2, v.U, v.V));
         }
         if (shape)
         {
@@ -211,9 +240,16 @@ internal static partial class TemplateSearch
         }
         else
         {
-            int stride = Math.Max(1, (int)Math.Sqrt((valid == null ? data.Length : Cv2.CountNonZero(valid)) / 16384.0));
+            int stride = Math.Max(1, (int)Math.Sqrt((valid == null ? model.Total() : Cv2.CountNonZero(valid)) / 16384.0));
+            var rows = model.AsRows<byte>();
             for (int y = 0; y < height; y += stride)
-                for (int x = 0; x < width; x += stride) Add(x, y);
+            {
+                var row = rows[y];
+                ReadOnlySpan<byte> allowed = valid == null ? default : valid.AsRows<byte>()[y];
+                for (int x = 0; x < width; x += stride)
+                    if (allowed.IsEmpty || allowed[x] != 0)
+                        samples.Add(new(x - width / 2, y - height / 2, row[x], 0));
+            }
         }
         if (samples.Count < 2) throw new ArgumentException("掩膜后有效特征不足");
         return samples.ToArray();
@@ -310,6 +346,21 @@ internal static partial class TemplateSearch
             return Math.Min(1, (flip ? inverted : aligned) / Math.Sqrt(visible * (double)Math.Max(1, supported)));
         }
 
+        // Each lane evaluates a neighboring center. Tap order and float rounding
+        // match the scalar scorer; the caller only batches fully visible poses.
+        internal FloatVector ShapeScores(float[] u, float[] v, int center)
+        {
+            var dot = FloatVector.Zero;
+            foreach (ref readonly var t in taps.AsSpan())
+            {
+                int offset = center + t.Offset;
+                var d = new FloatVector(u, offset) * t.U + new FloatVector(v, offset) * t.V;
+                dot += polarity == 2 ? System.Numerics.Vector.Abs(d) : d;
+            }
+            if (polarity == 1) dot = System.Numerics.Vector.Abs(dot);
+            return System.Numerics.Vector.Min(FloatVector.One, dot / new FloatVector(taps.Length));
+        }
+
         internal double Score(Pixel[] image, int center)
         {
             if (shape)
@@ -349,7 +400,95 @@ internal static partial class TemplateSearch
     internal readonly record struct Precision(double AngleStep, int Levels, bool SubPixel, Profile Mode,
         int Contrast = 0, string Grain = "AutoGrain", bool Partial = false, bool Border = false, int Visible = 70);
 
-    internal static List<Hit> Find(Mat image, Mat model, Mat mask, Point[][] paths, bool shape,
+    // One search invocation only: never reuse gradients across frames or exposure retries.
+    internal sealed class ImagePyramid(Mat image, bool shape, int contrast, Mat region, int radius, bool singleSearch) : IDisposable
+    {
+        private readonly List<Pixel[]> rented = [];
+
+        public void Dispose()
+        {
+            foreach (var buffer in rented) System.Buffers.ArrayPool<Pixel>.Shared.Return(buffer);
+            rented.Clear();
+            levels.Clear();
+            foreach (var (u, v) in planes.Values)
+            {
+                System.Buffers.ArrayPool<float>.Shared.Return(u);
+                System.Buffers.ArrayPool<float>.Shared.Return(v);
+            }
+            planes.Clear();
+        }
+
+        private readonly Dictionary<int, (Pixel[] Data, Size Size)> levels = new();
+        internal Size OriginalSize => image.Size();
+        private readonly Dictionary<int, (float[] U, float[] V)> planes = [];
+
+        // Split gradients once per level for all template sizes. Pad the last
+        // vector so a 7-wide refinement row can use one 8-lane load.
+        internal (float[] U, float[] V) Planes(int scale)
+        {
+            if (planes.TryGetValue(scale, out var cached)) return cached;
+            var (data, size) = levels[scale];
+            int count = checked(size.Width * size.Height);
+            var pool = System.Buffers.ArrayPool<float>.Shared;
+            var u = pool.Rent(count + FloatVector.Count);
+            var v = pool.Rent(count + FloatVector.Count);
+            planes[scale] = (u, v);
+            for (int i = 0; i < count; i++)
+            {
+                u[i] = data[i].U;
+                v[i] = data[i].V;
+            }
+            return (u, v);
+        }
+
+        internal (Pixel[] Data, Size Size) Get(int scale, List<Hit> seeds = null)
+        {
+            if (levels.TryGetValue(scale, out var level)) return level;
+            using var resized = new Mat();
+            if (scale > 1) Cv2.Resize(image, resized, new Size(), 1d / scale, 1d / scale, InterpolationFlags.Area);
+            var source = scale == 1 ? image : resized;
+            Rect? active = null;
+            if (shape && region != null && scale == 1)
+            {
+                // All orientations, all requested scales and the bilinear refinement footprint.
+                var centers = Cv2.BoundingRect(region);
+                int x = Math.Max(0, centers.X - radius), y = Math.Max(0, centers.Y - radius);
+                active = new Rect(x, y, Math.Min(image.Width, centers.Right + radius) - x,
+                    Math.Min(image.Height, centers.Bottom + radius) - y);
+            }
+            Rect[] tiles = null;
+            if (singleSearch && shape && region == null && seeds is { Count: > 0 } && source.Total() >= 262144)
+            {
+                // After the exhaustive first level, only the 7x7 refinement windows
+                // can be visited. Cover every rotated tap plus final and subpixel offsets.
+                const int side = 256;
+                int margin = (radius + scale - 1) / scale + 6;
+                int width = source.Width, height = source.Height;
+                var blocks = new HashSet<Rect>();
+                foreach (var seed in seeds)
+                {
+                    int cx = (int)seed.X / scale, cy = (int)seed.Y / scale;
+                    for (int y = Math.Max(0, cy - margin) / side * side; y <= cy + margin && y < height; y += side)
+                        for (int x = Math.Max(0, cx - margin) / side * side; x <= cx + margin && x < width; x += side)
+                            blocks.Add(new Rect(x, y, Math.Min(side, width - x), Math.Min(side, height - y)));
+                }
+                tiles = blocks.ToArray();
+            }
+            // Large refinement layers are sparse. Each covered tile overwrites both
+            // nonzero and zero gradients before any scoring workers can read it.
+            Pixel[] buffer = null;
+            // Fully populated levels can also be rented. Keep masked levels
+            // zero-initialized outside their active rectangle.
+            if (tiles != null || (shape && active == null && source.Total() >= 16384))
+            {
+                buffer = System.Buffers.ArrayPool<Pixel>.Shared.Rent(checked((int)source.Total()));
+                rented.Add(buffer);
+            }
+            return levels[scale] = (Pixels(source, shape, contrast, active, tiles, buffer), source.Size());
+        }
+    }
+
+    internal static List<Hit> Find(ImagePyramid pyramid, Mat model, Mat mask, Point[][] paths, bool shape,
         double start, double end, double minScore, double overlap, int maximum, string polarity, Precision precision, Mat valid, CancellationToken token, Action<Hit> observe)
     {
         if (!double.IsFinite(start) || !double.IsFinite(end) || start > end || start < -360 || end > 360 || end - start > 360)
@@ -392,7 +531,7 @@ internal static partial class TemplateSearch
         }
         int mode = polarity switch { "Ignore Global Polarity" => 1, "Ignore Local Polarity" => 2, _ => 0 };
         int w = model.Width, h = model.Height;
-        int imageWidth = image.Width, imageHeight = image.Height;
+        int imageWidth = pyramid.OriginalSize.Width, imageHeight = pyramid.OriginalSize.Height;
         int scale = 1;
         while (Math.Min(w, h) >= scale * 36 && scale < (1 << (precision.Levels - 1)) &&
             (precision.Border ? Math.Min(imageWidth, imageHeight) >= scale * 36 : imageWidth - w >= scale * 2 && imageHeight - h >= scale * 2)) scale *= 2;
@@ -404,15 +543,13 @@ internal static partial class TemplateSearch
         var options = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8) };
         List<Hit> seeds = [];
         Pixel[] full = null;
+        float[] fullU = null, fullV = null;
         bool first = true;
         for (; scale >= 1; scale /= 2)
         {
             token.ThrowIfCancellationRequested();
-            using var level = new Mat();
-            if (scale > 1) Cv2.Resize(image, level, new Size(), 1d / scale, 1d / scale, InterpolationFlags.Area);
-            var source = scale > 1 ? level : image;
-            int width = source.Width, height = source.Height;
-            var pixels = Pixels(source, shape, precision.Contrast);
+            var (pixels, size) = pyramid.Get(scale, seeds);
+            int width = size.Width, height = size.Height;
             if (scale == 1) full = pixels;
             using var reduced = new Mat();
             if (mask != null && scale > 1)
@@ -420,9 +557,16 @@ internal static partial class TemplateSearch
                 using var expanded = new Mat();
                 using var box = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(scale * 2 + 1, scale * 2 + 1));
                 Cv2.Dilate(mask, expanded, box);
-                Cv2.Resize(expanded, reduced, source.Size(), 0, 0, InterpolationFlags.Nearest);
+                Cv2.Resize(expanded, reduced, size, 0, 0, InterpolationFlags.Nearest);
             }
             var allowed = scale > 1 && mask != null ? reduced : mask;
+            var bounds = allowed == null ? new Rect(0, 0, width, height) : Cv2.BoundingRect(allowed);
+            float[] u = null, v = null;
+            if (shape && allowed == null && !precision.Border && !precision.Partial &&
+                System.Numerics.Vector.IsHardwareAccelerated && width >= FloatVector.Count &&
+                (first || (width * (long)height <= 1048576 && maximum <= 4)))
+                (u, v) = pyramid.Planes(scale);
+            if (scale == 1) (fullU, fullV) = (u, v);
             var groups = new List<Hit>[first ? angles.Count : seeds.Count];
             // Keep the best pose per spatial cell, then refine distinct positions and orientations.
             int cell = Math.Max(3, Math.Min(w, h) / (4 * scale));
@@ -435,7 +579,8 @@ internal static partial class TemplateSearch
                 foreach (var angle in candidates)
                 {
                     var k = new Kernel(first ? coarseSamples : samples, first ? coarse : scale > 1 ? coarse * 2 : fine, angle, scale, width, height, shape, mode, precision);
-                    int x0 = k.Left, x1 = k.Right, y0 = k.Top, y1 = k.Bottom;
+                    int x0 = Math.Max(k.Left, bounds.X), x1 = Math.Min(k.Right, bounds.Right - 1);
+                    int y0 = Math.Max(k.Top, bounds.Y), y1 = Math.Min(k.Bottom, bounds.Bottom - 1);
                     if (!first)
                     {
                         int x = (int)seed.X / scale, y = (int)seed.Y / scale;
@@ -445,10 +590,20 @@ internal static partial class TemplateSearch
                     for (int y = y0; y <= y1; y++)
                     {
                         token.ThrowIfCancellationRequested();
+                        ReadOnlySpan<byte> row = allowed == null ? default : allowed.AsRows<byte>()[y];
+                        int vectorEnd = u == null ? x0 : x1 + 1;
+                        var batch = FloatVector.Zero;
                         for (int x = x0; x <= x1; x++)
                         {
-                            if (allowed != null && allowed.At<byte>(y, x) == 0) continue;
-                            double score = k.Score(pixels, y * width + x);
+                            if (!row.IsEmpty && row[x] == 0) continue;
+                            double score;
+                            if (x < vectorEnd)
+                            {
+                                int lane = (x - x0) % FloatVector.Count;
+                                if (lane == 0) batch = k.ShapeScores(u, v, y * width + x);
+                                score = batch[lane];
+                            }
+                            else score = k.Score(pixels, y * width + x);
                             if (score <= 0) continue;
                             var key = (x / cell, y / cell);
                             if (!best.TryGetValue(key, out var old) || score > old.Score)
@@ -466,12 +621,16 @@ internal static partial class TemplateSearch
                 seeds.Add(hit);
                 if (seeds.Count >= Math.Max(4, maximum) * candidatesPerTarget) break;
             }
+            if (seeds.Count == 0) return [];
             first = false;
             step /= 2;
         }
-        var final = new List<Hit>();
-        foreach (var seed in seeds)
+        // Evaluate full-resolution kernels independently, then publish in seed order
+        // to preserve tie breaking and keep the observer on the calling thread.
+        var verified = new Hit[seeds.Count];
+        Parallel.For(0, seeds.Count, options, index =>
         {
+            var seed = seeds[index];
             token.ThrowIfCancellationRequested();
             var best = seed with { Score = -1 };
             var nearby = new[] { seed.Angle, seed.Angle - step, seed.Angle + step, Math.Round(seed.Angle) };
@@ -479,16 +638,26 @@ internal static partial class TemplateSearch
             {
                 if (angle < start || angle > end) continue;
                 var k = new Kernel(samples, 16384, angle, 1, imageWidth, imageHeight, shape, mode, precision);
+                int left = Math.Max(k.Left, (int)seed.X - 1), right = Math.Min(k.Right, (int)seed.X + 1);
+                if (left > right) continue;
                 for (int y = Math.Max(k.Top, (int)seed.Y - 1); y <= Math.Min(k.Bottom, seed.Y + 1); y++)
-                    for (int x = Math.Max(k.Left, (int)seed.X - 1); x <= Math.Min(k.Right, seed.X + 1); x++)
+                {
+                    var row = fullU == null ? default : k.ShapeScores(fullU, fullV, y * imageWidth + left);
+                    for (int x = left; x <= right; x++)
                     {
                         if (mask != null && mask.At<byte>(y, x) == 0) continue;
-                        double score = k.Score(full, y * imageWidth + x);
+                        double score = fullU == null ? k.Score(full, y * imageWidth + x) : row[x - left];
                         if (score > best.Score || (score == best.Score && angle == best.Angle &&
                             Math.Abs(x - seed.X) + Math.Abs(y - seed.Y) < Math.Abs(best.X - seed.X) + Math.Abs(best.Y - seed.Y)))
                             best = new(x, y, angle, score);
                     }
+                }
             }
+            verified[index] = best;
+        });
+        var final = new List<Hit>();
+        foreach (var best in verified)
+        {
             if (best.Score >= 0) observe(best);
             if (best.Score >= minScore) final.Add(best);
         }

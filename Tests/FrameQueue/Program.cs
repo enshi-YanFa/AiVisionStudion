@@ -263,6 +263,9 @@ internal static class Program
             Check(vm.PlanFrameQueues(vm.ReadDevices()).Length == 0, "Direct override");
             field.SelectedOption = field.Options.Single(o => o.Value == "队列取图");
             Check(vm.PlanFrameQueues(vm.ReadDevices()).Length == 1, "Queue override");
+            vm.Params.Single(p => p.Name == "BurstCount").Value = "2";
+            Reject<ArgumentException>(() => vm.PlanFrameQueues(vm.ReadDevices()), "队列取图不支持连拍");
+            vm.Params.Single(p => p.Name == "BurstCount").Value = "1";
             vm.SelectedOperation.Breakpoint = true;
             Reject<InvalidOperationException>(() => vm.PlanFrameQueues(vm.ReadDevices()), "断点");
             vm.SelectedOperation.Breakpoint = false;

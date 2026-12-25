@@ -207,19 +207,12 @@ public partial class ParamsWindow
             int Read(string name, int fallback) => int.TryParse(_featureFields.FirstOrDefault(n => n.Name == name)?.Value, out int v) ? v : fallback;
             var outline = _featureFields.FirstOrDefault(n => n.Name == "Silhouette Only")?.BoolValue ?? true;
             var paths = TemplateSearch.ExtractContours(gray, Read("Edge Threshold", 0), Read("Min Contour Length", 10),
-                outline, Read("Edge Low", 0), OutlineMode, out var selectedMode);
+                outline, Read("Edge Low", 0), OutlineMode, out _);
             paths = TemplateSearch.ClipPaths(paths, valid);
             qualityPaths = paths;
             int count = paths.SelectMany(c => c).Distinct().Count();
             hasEdges = count >= 4;
             info = hasEdges ? $"    边缘点 {count}" : "    特征不足，请调整阈值";
-            if (hasEdges && OutlineMode == "AutoOutline")
-                info += selectedMode switch
-                {
-                    "EnhancedOutline" => "    自动选用增强轮廓",
-                    "AllEdges" => "    自动选用全部边缘",
-                    _ => "    自动选用整体轮廓"
-                };
             if (OriginalView.IsChecked != true)
             {
                 using var canvas = new Mat(gray.Size(), MatType.CV_8UC3, Scalar.All(20));

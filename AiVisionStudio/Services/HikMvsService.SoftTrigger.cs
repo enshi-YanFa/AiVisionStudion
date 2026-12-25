@@ -19,7 +19,8 @@ public static partial class HikMvsService
         private readonly string selector;
         private long before, after;
         private uint? lastFrame;
-        private bool pending;
+        private int pending;
+        private ulong? previousInBurst;
 
         public SoftTriggerSession(IDevice device, DeviceProfile profile)
         {
@@ -65,16 +66,17 @@ public static partial class HikMvsService
 
         public void Prepare(IDevice device)
         {
-            if (pending) throw new IOException("上一次海康软触发尚未结束，不能重复触发。");
+            if (pending != 0) throw new IOException("上一次海康软触发尚未结束，不能重复触发。");
             // 清除排队图像只能减少积压，迟到的传输仍需逐帧核对设备时间。
             Check(device.StreamGrabber.ClearImageBuffer(), "清理软触发前的缓存");
             Check(device.Parameters.SetCommandValue(latch), "锁存触发前的设备时间");
         }
 
-        public void Trigger(IDevice device, bool reuseStream)
+        public void Trigger(IDevice device, bool reuseStream, int count = 1)
         {
             var nodes = device.Parameters;
-            pending = true;
+            pending = count;
+            previousInBurst = null;
             Check(nodes.SetCommandValue("TriggerSoftware"), "发送软件触发");
             // 上一次锁存值保持到下一条锁存命令。把两次读数移到发令后，与图像传输重叠。
             long previous = after;
@@ -133,11 +135,17 @@ public static partial class HikMvsService
             });
         }
 
+        // 新取流的帧号可以从头开始。设备时钟仍须跨流推进。
+        public void EndStream() => lastFrame = null;
+
         public IImage VerifyFrame(IFrameOut frame, long sentAt, long readyAt, int timeoutMs)
         {
             if (Stopwatch.GetElapsedTime(sentAt, readyAt).TotalMilliseconds >= timeoutMs)
                 throw new TimeoutException($"海康软触发图像到达超时（{timeoutMs} ms），已丢弃迟到帧。");
-            if (!pending || frame == null || frame.DevTimeStamp <= (ulong)before || frame.DevTimeStamp >= (ulong)after)
+            // 连拍仅首帧在软触发命令期间曝光。后续帧需要时间戳递增且帧号连续。
+            if (pending <= 0 || frame == null || (previousInBurst is ulong previous
+                ? frame.DevTimeStamp <= previous
+                : frame.DevTimeStamp <= (ulong)before || frame.DevTimeStamp >= (ulong)after))
                 throw new IOException("海康帧时间戳不在本次软触发区间内，已拒绝归属不明的图像。");
             if (lastFrame is uint last && frame.FrameNum != unchecked(last + 1) &&
                 !(last is ushort.MaxValue or uint.MaxValue && frame.FrameNum == 1))
@@ -149,7 +157,8 @@ public static partial class HikMvsService
                 image.PixelType != MvGvspPixelType.PixelType_Gvsp_Mono8))
                 throw new InvalidDataException("海康软触发图像的尺寸或格式与连接时不一致，请重新连接。");
             lastFrame = frame.FrameNum;
-            pending = false;
+            pending--;
+            if (pending > 0) previousInBurst = frame.DevTimeStamp;
             return image;
         }
     }

@@ -502,6 +502,87 @@ public static partial class HikMvsService
                     ArmManualTrigger(profile);
                     software = true;
                 }
+                DeviceFrame ReadFrame(long waitStarted)
+                {
+                    var waitMs = profile.TimeoutMs;
+                    if (profile.CaptureStarted != 0)
+                    {
+                        var remaining = software
+                            ? profile.CaptureBudgetMs - Stopwatch.GetElapsedTime(profile.CaptureStarted, waitStarted).TotalMilliseconds
+                            : profile.CaptureRemaining.TotalMilliseconds;
+                        waitMs = Math.Clamp((int)Math.Ceiling(remaining), 1, hardware ? int.MaxValue : waitMs);
+                    }
+                    return HikFrameWait.Acquire(
+                        timeout =>
+                        {
+                            var code = _device.StreamGrabber.GetImageBuffer(timeout, out var frame);
+                            return new HikFramePoll<IFrameOut>(code, frame);
+                        },
+                        frame => Check(_device.StreamGrabber.FreeImageBuffer(frame), "释放图像缓存"),
+                        frame =>
+                        {
+                            long bufferReady = Stopwatch.GetTimestamp();
+                            var image = software ? _soft.VerifyFrame(frame, waitStarted, bufferReady, waitMs) : frame.Image;
+                            if (hardware && profile.FrameQueueEnabled &&
+                                (frame.LostPacket != 0 || image == null || frame.FrameLen < image.ImageSize))
+                                throw new InvalidDataException($"海康第 {frame.FrameNum} 帧不完整（丢包 {frame.LostPacket}）。");
+                            var copied = CopyImage(_device, image, destination);
+                            copied.FrameId = frame.FrameNum;
+                            copied.DeviceTimestamp = frame.DevTimeStamp;
+                            if (software) copied.LostPackets = frame.LostPacket;
+                            if (ReferenceEquals(copied.Image, destination)) destination = null;
+                            copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
+                            return copied;
+                        },
+                        () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token, software ? waitStarted : 0);
+                }
+
+                // 手动执行流程也会经过 Manual。仅显式配置连拍的软触发步骤可进入此分支。
+                if (profile.HikBurstCount > 1 && request is CameraRequest.Capture or CameraRequest.Manual)
+                {
+                    if (profile.TriggerMode != "软触发" || profile.TriggerSelector != "FrameBurstStart")
+                        throw new InvalidOperationException("海康相机连拍需要选择软触发和 FrameBurstStart。");
+                    // 预先开启的单帧流可能锁定连拍帧数节点，必须停流后配置并在整组结束后恢复。
+                    StopBurstStream();
+                    var frequency = profile.ReadHikClock &&
+                        _device.Parameters.GetIntValue("GevTimestampTickFrequency", out var clock) == MvError.MV_OK
+                            ? clock.CurValue : 0;
+                    long waitStartedAt = 0;
+                    void TriggerBurst()
+                    {
+                        _soft.Prepare(_device);
+                        if (token.IsCancellationRequested || batch.IsClosing) throw new OperationCanceledException(token);
+                        if (profile.CaptureStarted != 0 && profile.CaptureRemaining <= TimeSpan.Zero)
+                            throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
+                        waitStartedAt = Stopwatch.GetTimestamp();
+                        _soft.Trigger(_device, reuseStream: false, count: profile.HikBurstCount);
+                    }
+                    DeviceFrame NextFrame()
+                    {
+                        if (batch.IsClosing) throw new OperationCanceledException(token);
+                        var frame = ReadFrame(waitStartedAt);
+                        waitStartedAt = Stopwatch.GetTimestamp();
+                        return frame;
+                    }
+                    DeviceFrame frames;
+                    try
+                    {
+                        frames = HikBurst.Capture(profile.HikBurstCount, ReadBurstCount, SetBurstCount, StartStream,
+                            TriggerBurst, NextFrame, StopBurstStream, token);
+                    }
+                    catch (OperationCanceledException) when (batch.IsClosing || token.IsCancellationRequested)
+                    {
+                        return Cancel();
+                    }
+                    if (frames.IsCanceled || token.IsCancellationRequested || batch.IsClosing)
+                    {
+                        frames.Dispose();
+                        return Cancel();
+                    }
+                    frames.TimestampFrequency = frequency;
+                    keepDevice = true;
+                    return frames;
+                }
                 StartStream();
                 if (token.IsCancellationRequested) return Cancel();
                 if (request == CameraRequest.PrepareStream)
@@ -519,7 +600,7 @@ public static partial class HikMvsService
                 }
                 if (profile.CaptureStarted != 0 && profile.CaptureRemaining <= TimeSpan.Zero)
                     throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
-                long waitStarted = Stopwatch.GetTimestamp();
+                long singleWaitStarted = Stopwatch.GetTimestamp();
                 if (software)
                 {
                     _soft.Trigger(_device, _reuseStream);
@@ -530,36 +611,7 @@ public static partial class HikMvsService
                 progress?.Report(hardware
                     ? $"等待硬触发：{profile.TriggerSelector} / {profile.TriggerSource} / {profile.TriggerActivation}；点击停止退出"
                     : "正在等待图像");
-                var waitMs = profile.TimeoutMs;
-                if (profile.CaptureStarted != 0)
-                {
-                    var remaining = software
-                        ? profile.CaptureBudgetMs - Stopwatch.GetElapsedTime(profile.CaptureStarted, waitStarted).TotalMilliseconds
-                        : profile.CaptureRemaining.TotalMilliseconds;
-                    waitMs = Math.Clamp((int)Math.Ceiling(remaining), 1, hardware ? int.MaxValue : waitMs);
-                }
-                var result = HikFrameWait.Acquire(
-                    timeout =>
-                    {
-                        var code = _device.StreamGrabber.GetImageBuffer(timeout, out var frame);
-                        return new HikFramePoll<IFrameOut>(code, frame);
-                    },
-                    frame => Check(_device.StreamGrabber.FreeImageBuffer(frame), "释放图像缓存"),
-                    frame =>
-                    {
-                        long bufferReady = Stopwatch.GetTimestamp();
-                        var image = software ? _soft.VerifyFrame(frame, waitStarted, bufferReady, waitMs) : frame.Image;
-                        if (hardware && profile.FrameQueueEnabled &&
-                            (frame.LostPacket != 0 || image == null || frame.FrameLen < image.ImageSize))
-                            throw new InvalidDataException($"海康第 {frame.FrameNum} 帧不完整（丢包 {frame.LostPacket}）。");
-                        var copied = CopyImage(_device, image, destination);
-                        copied.FrameId = frame.FrameNum;
-                        copied.DeviceTimestamp = frame.DevTimeStamp;
-                        if (ReferenceEquals(copied.Image, destination)) destination = null;
-                        copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
-                        return copied;
-                    },
-                    () => _device.IsConnected, hardware && profile.CaptureStarted == 0, waitMs, token, software ? waitStarted : 0);
+                var result = ReadFrame(singleWaitStarted);
                 if (result.IsCanceled) return Cancel();
                 if (preview) keepDevice = true;
                 else if (!token.IsCancellationRequested)
@@ -588,6 +640,25 @@ public static partial class HikMvsService
                 }
                 finally { _gate.Release(); }
             }
+        }
+
+        private long ReadBurstCount()
+        {
+            Check(_device.Parameters.GetIntValue("AcquisitionBurstFrameCount", out var value),
+                "读取 AcquisitionBurstFrameCount（请确认机型支持多帧触发）");
+            return value.CurValue;
+        }
+
+        private void SetBurstCount(long value) =>
+            Check(_device.Parameters.SetIntValue("AcquisitionBurstFrameCount", value),
+                $"设置 AcquisitionBurstFrameCount={value}（请检查节点是否可写及帧数范围）");
+
+        private void StopBurstStream()
+        {
+            if (!_grabbing) return;
+            Check(_device.StreamGrabber.StopGrabbing(), "停止连拍取流");
+            _soft.EndStream();
+            _grabbing = false;
         }
 
         private void StartStream()
