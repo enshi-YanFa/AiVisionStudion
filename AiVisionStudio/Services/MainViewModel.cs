@@ -255,6 +255,9 @@ public partial class MainViewModel : INotifyPropertyChanged
             });
             await OnUiAsync(() =>
             {
+                // FinishRun publishes ImageChanged. A stop requested by that event applies to
+                // the next frame, not the result that was just delivered.
+                bool interrupted = cancellation.IsCancellationRequested || IsExecutionPaused;
                 if (separate || (DeviceRuntime.FrameQueues != null && cancellation.IsCancellationRequested))
                 {
                     // 各站最新帧没有工件关联。取消时的半批图像也不能向 HMI 发布整件结果。
@@ -264,16 +267,29 @@ public partial class MainViewModel : INotifyPropertyChanged
                         DeviceRuntime.FrameQueues?.Fail("相机独立循环意外结束。");
                 }
                 else FinishRun(timer.Elapsed);
+                DeviceRuntime.RunHealth?.EndFrame(ExecutionFailureCount > 0 || Status.StartsWith("运行失败", StringComparison.Ordinal)
+                    ? Status : null, interrupted);
                 keepManualCamera = manualRun && _engine.IsCompleted && ExecutionFailureCount == 0;
                 if (cancellation.IsCancellationRequested)
                     Status = "运行已停止";
             });
+            if (!IsCycling && !UseNativeKernel && !cancellation.IsCancellationRequested &&
+                _engine.Context.Inspection is { PendingAlarm: not null } alarm)
+                await AcknowledgeInspectionAsync(alarm, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             await OnUiAsync(() => { Status = "运行已停止"; Log(Status); });
         }
-        catch (Exception ex) { await OnUiAsync(() => { Status = "运行失败：" + ex.Message; Log(Status, true); }); }
+        catch (Exception ex)
+        {
+            await OnUiAsync(() =>
+            {
+                Status = "运行失败：" + ex.Message;
+                DeviceRuntime.RunHealth?.EndFrame(Status, cancellation.IsCancellationRequested);
+                Log(Status, true);
+            });
+        }
         finally { await EndInteractiveRunAsync(keepManualCamera); }
     }
 
@@ -815,6 +831,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (programs.Count == 0)
             throw new InvalidDataException("工程不包含 programs.define 程序定义。");
         HasRunCurrentProject = false;
+        LastRunHealth = null;
         _invalidParameters.Clear();
         _nodeDrafts.Clear();
         ClearPreflightError();
@@ -986,6 +1003,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         }
         HasRunCurrentProject = false;
         _pendingNativeGlobals.Clear();
+        LastRunHealth = null;
         _invalidParameters.Clear();
         _nodeDrafts.Clear();
         ClearPreflightError();

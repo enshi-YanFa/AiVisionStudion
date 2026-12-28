@@ -158,6 +158,12 @@ public sealed class NativeModbusOp(string driver):IOperator
                 perRequest = 123 / words * words; // Keep multi-register numeric values in a single request.
             }
 
+            if (!bits && ctx.Inspection?.Product is { } trace)
+            {
+                // Validate the full address range before sending any part of a multi-frame result.
+                ctx.Inspection.CheckAddress(profile, profile.UnitId, address, quantity);
+                trace.ExpectWrites((quantity + perRequest - 1) / perRequest);
+            }
             for (int offset = 0; offset < quantity;)
             {
                 ctx.CancellationToken.ThrowIfCancellationRequested();
@@ -167,7 +173,9 @@ public sealed class NativeModbusOp(string driver):IOperator
                 try
                 {
                     var response = !bits && ctx.Inspection != null
-                        ? ctx.Inspection.Write(ctx, profile, request, address + offset, count)
+                        ? ctx.Inspection.Write(ctx, profile, request, address + offset, count,
+                            textFormat && offset == 0 && ctx.Inspection.Product != null
+                                ? values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)).ToArray() : null)
                         : Exchange(request);
                     if (!response.AsSpan().SequenceEqual(request.AsSpan(0, 5)))
                         throw new IOException("Modbus 写入回执地址或数量不匹配");

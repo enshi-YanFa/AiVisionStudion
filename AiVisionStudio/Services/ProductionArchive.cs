@@ -10,6 +10,9 @@ public sealed record ProductionArchiveOptions(string RootDirectory, int Retentio
 {
     internal ArchiveSchedule Schedule { get; init; }
     public bool DirectDirectory { get; init; }
+    public bool UseSharedCapacity { get; init; }
+    public long ReserveBytes { get; init; }
+    public long WarningBytes { get; init; }
 }
 
 /// <summary>默认分层归档，也可由单个控件选择直接存到归档目录。每次原子发布一张 JPG。</summary>
@@ -30,20 +33,28 @@ public static partial class ProductionArchive
     private static ConcurrentDictionary<string, Maintenance> LayoutRoots(bool direct)
         => direct ? DirectRoots : Roots;
 
+    internal static long CapacityBytes(double gib)
+    {
+        double bytes = gib * (1L << 30);
+        if (!double.IsFinite(bytes) || bytes < 1 || bytes >= (double)long.MaxValue)
+            throw new ArgumentException("存图容量上限须为有效正数（GiB），且至少能容纳 1 字节。");
+        return (long)bytes;
+    }
+
     public static string Save(ProductionArchiveOptions options, DateTimeOffset capturedAt,
         string barcode, string mode, bool isOk, string role, Action<string> writeFile,
         CancellationToken token = default)
     {
         string stem = capturedAt.ToString(StampFormat, CultureInfo.InvariantCulture) + "_" +
             SafeSegment(barcode, "无条码") + "_" + Status(isOk) + "_" + Path.GetFileNameWithoutExtension(role);
-        return SaveImage(options, capturedAt, mode, isOk, role, stem, writeFile, token, markImage: false);
+        return SaveImage(options, capturedAt, mode, isOk, role, stem, writeFile, token, out _, markImage: false);
     }
 
     internal static string Status(bool? passed) => passed switch { true => "OK", false => "NG", null => "未判定" };
 
     internal static string SaveImage(ProductionArchiveOptions options, DateTimeOffset capturedAt,
         string mode, bool? isOk, string role, string fileName, Action<string> writeFile,
-        CancellationToken token, bool markImage = true)
+        CancellationToken token, out long bytes, bool markImage = true)
     {
         ArgumentNullException.ThrowIfNull(writeFile);
         if (!IsArchiveMode(mode)) throw new ArgumentException("存图模式应为 2D 或 3D", nameof(mode));
@@ -60,6 +71,7 @@ public static partial class ProductionArchive
         {
             Directory.CreateDirectory(root);
             RejectLink(root);
+            if (options.ReserveBytes > 0) CheckSpace(root, options);
             folder = root;
             if (!options.DirectDirectory)
             {
@@ -80,17 +92,26 @@ public static partial class ProductionArchive
             writeFile(pending);
             token.ThrowIfCancellationRequested();
             if (options.DirectDirectory) MarkImage(pending, capturedAt, DirectTag);
-            else if (markImage) MarkImage(pending, capturedAt, label);
-            long bytes = new FileInfo(pending).Length;
+            else if (markImage || options.UseSharedCapacity) MarkImage(pending, capturedAt, label);
+            bytes = new FileInfo(pending).Length;
             if (bytes == 0) throw new IOException("归档没有生成有效的 JPG 文件");
             if (options.RetentionMode == "Capacity" && bytes > options.MaxBytes)
                 throw new IOException($"本张 JPG 为 {bytes:N0} 字节，超过归档容量上限 {options.MaxBytes:N0} 字节，请提高容量上限。");
+            if (options.UseSharedCapacity) PrepareCapacity(root, options.DirectDirectory, token);
             string final;
             lock (state)
             {
                 token.ThrowIfCancellationRequested();
+                // Both branches can encode concurrently. Recheck the space left after staging
+                // under the same lock that publishes the image. A refusal rolls back our stage.
+                var spaceWarning = CheckSpace(folder, options);
+                token.ThrowIfCancellationRequested();
+                if (options.UseSharedCapacity)
+                    MakeRoom(root, options, state, bytes, capturedAt.DateTime, token);
                 final = Publish(pending, folder, stem);
                 committed = true;
+                state.SpaceWarning = spaceWarning;
+                if (spaceWarning == null) state.NextSpaceLog = 0;
                 ScheduleMaintenance(options, state, bytes, final, capturedAt.DateTime);
             }
             return final;
@@ -167,6 +188,10 @@ public static partial class ProductionArchive
         if (options.RetentionMode is not ("Time" or "Capacity")) throw new ArgumentException("请选择按时间或按容量保留存图");
         if (options.RetentionMode == "Time" && options.RetentionDays < 1) throw new ArgumentException("保留天数须至少为 1");
         if (options.RetentionMode == "Capacity" && options.MaxBytes < 1) throw new ArgumentException("归档容量上限须大于 0");
+        if (options.UseSharedCapacity && options.RetentionMode != "Capacity") throw new ArgumentException("共用上限需要按容量保留存图");
+        if (options.ReserveBytes < 0 || options.WarningBytes < 0 ||
+            options.WarningBytes > 0 && options.WarningBytes < options.ReserveBytes)
+            throw new ArgumentException("生产存图的预留和预警空间不能为负，启用预警时阈值须不小于预留空间。");
         if (options.DayStartHour < 0 || options.NightStartHour > 23 || options.DayStartHour >= options.NightStartHour)
             throw new ArgumentException("白班和夜班开始小时须为 0 至 23，白班须早于夜班");
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.RootDirectory));

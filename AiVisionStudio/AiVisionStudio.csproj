@@ -42,6 +42,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OptCameraProbe" />
     <InternalsVisibleTo Include="FrameQueue" />
+    <InternalsVisibleTo Include="InspectionStability" />
     <InternalsVisibleTo Include="Ei400" />
     <InternalsVisibleTo Include="DotBoard" />
   </ItemGroup>

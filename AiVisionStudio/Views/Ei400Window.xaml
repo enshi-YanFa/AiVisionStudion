@@ -246,6 +246,14 @@
                         <StackPanel>
                             <TextBlock Text="原机控制   ·   只读计数" Style="{StaticResource SectionTitle}"/>
                             <UniformGrid x:Name="PassiveFields" Columns="5"/>
+                            <WrapPanel Margin="0,2,0,0">
+                                <Button x:Name="ProbeButton" Content="只读核对板卡和相机" Click="OnPassiveProbe" Padding="14,5"/>
+                                <CheckBox x:Name="MatchTrigger" Visibility="Collapsed" Content="采用读数到工程" Margin="18,0,0,0" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="TrialCheck" Content="仅试采一件" Margin="18,0,0,0" VerticalAlignment="Center"
+                                          ToolTip="空盘开始，原机只进一件。五路收齐并过末站后结束本机采集，记录取图时间。"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="ProbeReport" Foreground="{DynamicResource Text}" TextWrapping="Wrap"
+                                       LineHeight="22" Margin="0,7,0,0" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Section}">

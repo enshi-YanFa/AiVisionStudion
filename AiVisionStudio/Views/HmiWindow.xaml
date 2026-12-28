@@ -16,11 +16,14 @@
         <DockPanel.ContextMenu>
             <ContextMenu Opened="OnRuntimeMenuOpened">
                 <MenuItem x:Name="_runtimePages" Header="切换看板"/>
+                <MenuItem x:Name="_runtimeHealth" Header="连续运行监控…" Click="OnShowRunHealth"/>
                 <MenuItem Header="刷新" Click="OnRefreshRuntime"/>
                 <MenuItem Header="全屏" InputGestureText="F11" Click="OnToggleFullScreen"/>
             </ContextMenu>
         </DockPanel.ContextMenu>
         <DockPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="_storageAlert" DockPanel.Dock="Right" Foreground="{StaticResource Warn}"
+                       Margin="10,5" Visibility="Collapsed" VerticalAlignment="Center"/>
             <Button x:Name="_runtimeUnlock" DockPanel.Dock="Right" Content="解锁" Visibility="Collapsed"
                     Style="{StaticResource HmiRuntimeButton}" Click="OnUnlock"/>
             <TextBlock x:Name="_status" Margin="12,5,10,5" VerticalAlignment="Center"

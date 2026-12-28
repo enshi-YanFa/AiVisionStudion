@@ -297,6 +297,7 @@ public partial class ExecutionEngine
             if (!_executing) _workerScope?.Clear();
             if (!_executing && IsPaused)
             {
+                CloseProductTrace(true, null);
                 foreach (var frame in _frames)
                     if (frame.Caller != null)
                     {
@@ -318,6 +319,7 @@ public partial class ExecutionEngine
         lock (_lifecycleGate)
         {
             RequireIdle();
+            if (IsPaused) CloseProductTrace(true, null);
             _workerScope?.Clear();
             _pauseRequested = false;
             _frames.Clear();
@@ -363,10 +365,12 @@ public partial class ExecutionEngine
         void SettleCancellation()
         {
             aborted = true;
-            if (deadline?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested && !_stopRequested)
+            bool inspectionExpired = _parallelDepth == 0 && Context.Inspection?.Expired == true;
+            if ((inspectionExpired || deadline?.IsCancellationRequested == true) && !cancellationToken.IsCancellationRequested && !_stopRequested)
             {
                 var interrupted = executingOperation ?? NextOperation;
-                var error = $"流程超过触发至回传时限 {Context.Shot.ReplyMs} ms";
+                var error = inspectionExpired ? Context.Inspection.TimeoutMessage : $"流程超过触发至回传时限 {Context.Shot.ReplyMs} ms";
+                if (inspectionExpired) Context.Inspection.Fault(Context, error);
                 if (interrupted != null)
                 {
                     interrupted.State = OpState.Fail;
@@ -388,12 +392,14 @@ public partial class ExecutionEngine
             bool resume = IsPaused && _entry != null && _entry.SequenceEqual(list);
             if (resume)
             {
+                if (_parallelDepth == 0) Context.Inspection?.ArmDeadline(_cancellation);
                 foreach (var frame in _frames)
                     if (frame.NamedOutputSources.IsValueCreated)
                         frame.ResetOutputSources();
             }
             else
             {
+                if (IsPaused) CloseProductTrace(true, log);
                 _pauseRequested = false;
                 _frames.Clear();
                 _entry = list;
@@ -528,6 +534,8 @@ public partial class ExecutionEngine
                         // Idle, held trigger or awaiting the first heartbeat.
                         frame.Position = frame.Operations.Count;
                     }
+                    else if (_parallelDepth == 0 && ReferenceEquals(op, list[0]))
+                        cycle.ArmDeadline(_cancellation);
                 }
                 if (!Context.CancellationToken.IsCancellationRequested) executingOperation = null;
                 steps++;
@@ -570,6 +578,8 @@ public partial class ExecutionEngine
         }
         finally
         {
+            if (_parallelDepth == 0) Context.Inspection?.ReleaseDeadline();
+            if (!IsPaused) CloseProductTrace(aborted || testTarget != null, log);
             Context.Log = (_, _) => { };
             if (testTarget != null)
             {
@@ -582,6 +592,25 @@ public partial class ExecutionEngine
         }
         log($"{(IsPaused ? "运行暂停" : "运行结束")}：OK {LastOkCount}，NG {LastFailCount}，本次耗时 {swAll.Elapsed.TotalMilliseconds:0} ms", LastFailCount > 0);
         return LastOkCount;
+    }
+
+    // Only the root may seal a record, after both parallel branches have joined.
+    private void CloseProductTrace(bool interrupted, Action<string, bool> log)
+    {
+        if (_parallelDepth != 0 || Context.Inspection is not { Product: not null } cycle) return;
+        try
+        {
+            var status = LastFailCount > 0 ? "异常" : interrupted ? "中止" : "完成";
+            string file = cycle.FinishProduct(status, LastFailCount > 0 ? cycle.Message : null);
+            log?.Invoke("工件追溯已保存：" + file, false);
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Text.Json.JsonException)
+        {
+            LastFailCount++;
+            cycle.Fault(Context, "追溯日志保存失败，请核对本件回传状态，勿自动重发。" + error.Message);
+            log?.Invoke(cycle.Message, true);
+        }
     }
 
     /// <summary>统一清理停止状态，不增加 NG 计数，也不发布未完成的子程序输出。</summary>

@@ -11,6 +11,26 @@ namespace AiVisionStudio.Services;
 
 public static partial class HikMvsService
 {
+    // 临时只读核对：按唯一序列号打开，仅读当前节点，不配置、不取流、不触发。
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static Ei400Trigger ReadPassiveTrigger(DeviceProfile profile)
+    {
+#if HIK_MVS
+        Ei400CameraGuard.Validate(profile, true);
+        if (!profile.KeepCameraParameters || profile.Protocol != "海康 MVS")
+            throw new InvalidOperationException("只支持原机参数保护下的海康相机。");
+        using var sdk = new SdkLease();
+        var info = Devices().SingleOrDefault(i => i.SerialNumber == profile.SerialNumber)
+            ?? throw new IOException("未找到对应序列号。");
+        using var device = DeviceFactory.CreateDevice(info);
+        Check(device.Open(), "只读打开相机");
+        try { return Ei400Trigger.Read(key => ReadEnumNode(device, key), () => ReadBurstCount(device)); }
+        finally { Check(device.Close(), "结束核对"); }
+#else
+        throw new InvalidOperationException("此版本未包含海康 MVS SDK。");
+#endif
+    }
+
 #if HIK_MVS
     private static readonly object SdkLifecycleGate = new();
     private static readonly ConcurrentDictionary<string, CameraSlot> Cameras = new(StringComparer.Ordinal);
@@ -797,9 +817,20 @@ public static partial class HikMvsService
         return null;
     }
 
+    private static string ReadEnumNode(IDevice device, string key)
+    {
+        try { return device.Parameters.GetEnumValue(key, out var node) == MvError.MV_OK ? node?.CurEnumEntry?.Symbolic : null; }
+        catch (MvException) { return null; }
+    }
+
+    private static long? ReadBurstCount(IDevice device)
+    {
+        try { return device.Parameters.GetIntValue("AcquisitionBurstFrameCount", out var node) == MvError.MV_OK ? node?.CurValue : null; }
+        catch (MvException) { return null; }
+    }
+
     private static void VerifyCurrentTrigger(IDevice device, DeviceProfile profile) =>
-        Ei400CameraGuard.Verify(profile, key => device.Parameters.GetEnumValue(key, out var node) == MvError.MV_OK
-            ? node?.CurEnumEntry?.Symbolic : null);
+        Ei400CameraGuard.Verify(profile, key => ReadEnumNode(device, key), () => ReadBurstCount(device));
 
     /// <summary>先区分沿用现场参数和允许写入的配方。沿用时不探测包长或修改线路。</summary>
     private static string ConfigureCamera(IDevice device, DeviceProfile profile)

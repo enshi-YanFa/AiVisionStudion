@@ -184,6 +184,7 @@ internal static class Program
     private static void CheckEngine()
     {
         CheckWorkerLifetime(false);
+        CheckFaultCleanup();
         CheckPipeline(6);
         CheckPipeline(24);
         Run(1);
@@ -201,6 +202,81 @@ internal static class Program
         Run(30, cancel: true);
         Run(129);
         Run(30, legacyLimit: -1);
+    }
+
+    private sealed class FaultProbe : IOperator, IDisposable
+    {
+        public string Driver => "TestParallelFault";
+        public DeviceRuntime Runtime;
+        public Mat Input;
+        public Mat Image;
+        public Mat ResultImage;
+        public int Disposals;
+        public void Dispose() => Disposals++;
+
+        public bool Run(OpContext context, ParamBag parameters)
+        {
+            Runtime = context.DeviceRuntime;
+            Input = context.Images.Get(0);
+            int slot = parameters.Int("Slot");
+            Image = new Mat(64, 64, MatType.CV_8UC1, Scalar.All(slot));
+            context.SetImage(slot, Image);
+            if (slot == 1) context.Vars.Set("Bad output", BrokenSequence());
+            ResultImage = Image.Clone();
+            context.Vars.Set("Separate output", ResultImage);
+            return true;
+        }
+
+        private static IEnumerable<int> BrokenSequence()
+        {
+            yield return 1;
+            throw new InvalidDataException("Injected output error");
+        }
+    }
+
+    private static void CheckFaultCleanup()
+    {
+        var probes = new System.Collections.Concurrent.ConcurrentBag<FaultProbe>();
+        OperatorRegistry.RegisterFactory("TestParallelFault", () =>
+        {
+            var probe = new FaultProbe();
+            probes.Add(probe);
+            return probe;
+        });
+        var values = new YamlMappingNode { { "Target Count", "2" } };
+        var call = new Operation { Driver = "Parallel Call", Name = "Fault",
+            ParametersRaw = new YamlMappingNode { { "value", values } } };
+        var programs = new List<ProgramModel>();
+        for (int i = 1; i <= 2; i++)
+        {
+            var child = new ProgramModel { Name = "Fault" + i };
+            child.Operations.Add(new Operation { Name = "Fail", Driver = "TestParallelFault",
+                ParametersRaw = new YamlMappingNode { { "Slot", i.ToString() } } });
+            programs.Add(child);
+            values.Add("Target" + i, new YamlMappingNode { { "Program", child.Name },
+                { "IM Read Permission", new YamlMappingNode { { "IM0", "true" } } },
+                { "IM Write Permission", new YamlMappingNode { { "IM" + i, "true" } } } });
+        }
+        var engine = new ExecutionEngine();
+        engine.ConfigurePrograms(programs);
+        engine.Context.SetImage(0, new Mat(4, 4, MatType.CV_8UC1, Scalar.All(17)));
+        try
+        {
+            for (int frame = 0; frame < 20; ++frame)
+            {
+                engine.Run([call], (_, _) => { });
+                Check(call.State == OpState.Fail && call.ErrorMessage.Contains("Injected output error"),
+                    "Original branch error lost: " + call.ErrorMessage);
+                Check(probes.Count == 2 && probes.All(p => p.Runtime == engine.Context.DeviceRuntime &&
+                    p.Disposals == 1 && p.Image.IsDisposed && p.Input.IsDisposed), "Branch resources leaked after an output error");
+                Check(probes.All(p => p.ResultImage.IsDisposed), "Independent result after bad output was leaked");
+                Check(engine.Context.Images.All.Count == 1 && engine.Context.Images.Get(0).At<byte>(0, 0) == 17,
+                    "Failed batch replaced the parent input or published a partial image");
+                probes.Clear();
+            }
+            Console.WriteLine("Both branches released operator instances and images on output errors");
+        }
+        finally { engine.Reset(); }
     }
 
     private static void CheckWorkerLifetime(bool waitForTimeout)

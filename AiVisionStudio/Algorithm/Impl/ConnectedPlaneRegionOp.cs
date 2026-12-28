@@ -1,8 +1,9 @@
+using System.Buffers;
 using System.IO;
 
 namespace AiVisionStudio.Algorithm.Impl;
 
-internal sealed record ConnectedPlaneSelection(List<int> Indices, double Coverage, int SampleIndex);
+internal sealed record ConnectedPlaneSelection(int[] Indices, double Coverage, int SampleIndex);
 
 /// <summary>Grow the largest continuous low-slope patch near an input plane and recover its full-resolution returns.</summary>
 internal sealed record ConnectedPlaneOptions(int MinimumCells, int MinimumSectorCells, int MaximumMissingSectors,
@@ -61,24 +62,39 @@ internal sealed record ConnectedPlaneOptions(int MinimumCells, int MinimumSector
         if (coverage < MinimumCoverage || longestGap > MaximumMissingSectors)
             throw new InvalidDataException($"平面覆盖不足，有效方位覆盖 {coverage:P1}，最大连续缺失 {longestGap} 个扇区");
 
-        var indices = new List<int>();
-        int sampleIndex = -1;
-        double bestDistance = double.PositiveInfinity, targetX = grid.CenterX + samples.Radius * sampleRadiusScale;
-        for (int i = 0; i < cloud.Count; i++)
+        // A dense plane can contain millions of points. Only the exact-size index array
+        // escapes this call. Every membership flag is initialized before the second pass.
+        int length = cloud.Count;
+        var selected = ArrayPool<bool>.Shared.Rent(length);
+        try
         {
-            if ((i & 16383) == 0) token.ThrowIfCancellationRequested();
-            if (!float.IsFinite(cloud.Z[i])) continue;
-            double x = cloud.X[i], y = cloud.Y[i];
-            int cell = grid.Cell(x, y);
-            if (cell < 0 || !cells[cell] || samples.Excludes(x, y) || Math.Abs(SeedPlaneOptions.Residual(plane, cloud, i)) > tolerance) continue;
-            indices.Add(i);
-            double dx = x - targetX, dy = y - grid.CenterY, distance = dx * dx + dy * dy;
-            if (distance >= bestDistance) continue;
-            bestDistance = distance;
-            sampleIndex = i;
+            int selectedCount = 0, sampleIndex = -1;
+            double bestDistance = double.PositiveInfinity, targetX = grid.CenterX + samples.Radius * sampleRadiusScale;
+            for (int i = 0; i < length; i++)
+            {
+                if ((i & 16383) == 0) token.ThrowIfCancellationRequested();
+                selected[i] = false;
+                if (!float.IsFinite(cloud.Z[i])) continue;
+                double x = cloud.X[i], y = cloud.Y[i];
+                int cell = grid.Cell(x, y);
+                if (cell < 0 || !cells[cell] || samples.Excludes(x, y) || Math.Abs(SeedPlaneOptions.Residual(plane, cloud, i)) > tolerance) continue;
+                selected[i] = true;
+                selectedCount++;
+                double dx = x - targetX, dy = y - grid.CenterY, distance = dx * dx + dy * dy;
+                if (distance >= bestDistance) continue;
+                bestDistance = distance;
+                sampleIndex = i;
+            }
+            if (selectedCount < 3) throw new InvalidDataException("连通区域的实测点不足");
+            var indices = new int[selectedCount];
+            for (int i = 0, next = 0; i < length; i++)
+            {
+                if ((i & 16383) == 0) token.ThrowIfCancellationRequested();
+                if (selected[i]) indices[next++] = i;
+            }
+            return new(indices, coverage, sampleIndex);
         }
-        if (indices.Count < 3) throw new InvalidDataException("连通区域的实测点不足");
-        return new(indices, coverage, sampleIndex);
+        finally { ArrayPool<bool>.Shared.Return(selected); }
     }
 
     private static int Neighbors(int width, int length, int cell, Span<int> output)
@@ -136,8 +152,8 @@ internal sealed class ConnectedPlaneRegionOp : IOperator
             sectorCount, p.Int("Minimum Neighbors", 2));
         var selection = options.Select(samples, plane, p.Dbl("Tolerance", .05), p.Dbl("Sample Radius Scale", .5), context.CancellationToken);
         int sample = selection.SampleIndex;
-        context.Vars.Set("Region", PointSet3D.FromOrderedIndices(cloud, selection.Indices));
-        context.Vars.Set("Point Count", selection.Indices.Count);
+        context.Vars.Set("Region", PointSet3D.FromOwnedOrderedIndices(cloud, selection.Indices));
+        context.Vars.Set("Point Count", selection.Indices.Length);
         context.Vars.Set("Coverage", selection.Coverage);
         context.Vars.Set("Sample Point", new Dictionary<string, object>
         {

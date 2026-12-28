@@ -206769,6 +206769,71 @@
         "default": 30
       },
       {
+        "field": "basic", "type": "bool", "name": "Verify Trigger Before Reply",
+        "display_name": "回传前复核触发值", "default": false,
+        "depends": { "Action": "读取检测触发（回零复位）" }
+      },
+      {
+        "field": "basic", "type": "bool", "name": "Pause On Fault",
+        "display_name": "异常暂停，人工确认恢复", "default": false,
+        "depends": { "Action": "读取检测触发（回零复位）" }
+      },
+      {
+        "field": "basic", "type": "int", "name": "Inspection Timeout Ms",
+        "display_name": "整件回传时限 (ms，0 关闭)", "min": 0, "max": 3600000, "default": 0,
+        "depends": { "Action": "读取检测触发（回零复位）" }
+      },
+      {
+        "field": "basic", "type": "bool", "name": "Product Trace", "default": false,
+        "display_name": "绑定工件编码并记录追溯日志",
+        "depends": { "Action": "读取检测触发（回零复位）" }
+      },
+      {
+        "field": "basic", "type": "enum", "name": "Product Code Area",
+        "display_name": "编码寄存器区", "items": ["保持寄存器 (03)", "输入寄存器 (04)"], "default": "保持寄存器 (03)",
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "int", "name": "Product Code Address",
+        "display_name": "编码起始地址（零起始）", "min": -1, "max": 65535, "default": -1,
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "int", "name": "Product Code Registers",
+        "display_name": "编码寄存器数量", "min": 1, "max": 125, "default": 32,
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "int", "name": "Product Code Bytes",
+        "display_name": "编码有效字节数（0 可变）", "min": 0, "max": 250, "default": 0,
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "enum", "name": "Product Code Encoding",
+        "display_name": "工件编码格式", "items": ["ASCII", "UTF-8", "GBK"], "default": "ASCII",
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "enum", "name": "Product Byte Order",
+        "display_name": "每个寄存器内的字节顺序", "items": ["AB", "BA"], "default": "AB",
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "bool", "name": "Verify Product Code", "default": true,
+        "display_name": "回传前复核工件编码",
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "string", "name": "Product Trace Directory",
+        "display_name": "逐件追溯目录", "default": "./生产追溯",
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
+        "field": "basic", "type": "enum", "name": "Product Trace Format",
+        "display_name": "逐件日志格式", "items": ["JSON", "CSV"], "default": "JSON",
+        "depends": { "Action": "读取检测触发（回零复位）", "Product Trace": true }
+      },
+      {
         "field": "basic",
         "type": "string",
         "name": "Status Variable",
@@ -206794,12 +206859,27 @@
       { "name": "Bytes", "type": "int" },
       { "name": "Registers", "type": "array" },
       { "name": "Triggered", "type": "bool" },
-      { "name": "Value", "type": "int" }
+      { "name": "Value", "type": "int" },
+      { "name": "Product Code", "type": "string" },
+      { "name": "Trace ID", "type": "string" }
     ],
     "parameter_values": {
       "Device": "",
       "Action": "Send / Receive",
       "Poll Delay Ms": 30,
+      "Verify Trigger Before Reply": false,
+      "Pause On Fault": false,
+      "Inspection Timeout Ms": 0,
+      "Product Trace": false,
+      "Product Code Area": "保持寄存器 (03)",
+      "Product Code Address": -1,
+      "Product Code Registers": 32,
+      "Product Code Bytes": 0,
+      "Product Code Encoding": "ASCII",
+      "Product Byte Order": "AB",
+      "Verify Product Code": true,
+      "Product Trace Directory": "./生产追溯",
+      "Product Trace Format": "JSON",
       "Request": "",
       "Value": 0
     },
@@ -210857,8 +210937,18 @@
         }
       },
       {
+        "name": "Use Shared Capacity",
+        "display_name": "使用系统共用上限",
+        "type": "bool",
+        "default": false,
+        "field": "basic",
+        "depends": {
+          "Retention Mode": "Capacity"
+        }
+      },
+      {
         "name": "Max Size GB",
-        "display_name": "归档容量上限（GB）",
+        "display_name": "归档容量上限（GiB）",
         "type": "float",
         "default": 10.0,
         "field": "basic",

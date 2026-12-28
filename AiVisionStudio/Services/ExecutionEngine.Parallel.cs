@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Models;
 using OpenCvSharp;
@@ -130,6 +131,7 @@ public partial class ExecutionEngine
         public Operation[] Executed { get; set; }=[];
         public VarPool Output { get; set; }
         public ExecutionValueSnapshot OutputSnapshot { get; set; }
+        public HashSet<Mat> OutputImages { get; set; }
     }
     private sealed class BranchLogBuffer
     {
@@ -197,6 +199,7 @@ public partial class ExecutionEngine
         var branches = new ParallelBranch[count];
         var owners = new Dictionary<int,int>();
         var transferredImages=new HashSet<Mat>(ReferenceEqualityComparer.Instance);
+        bool completed = false;
         try
         {
             for(int i=1;i<=count;i++)
@@ -472,25 +475,67 @@ public partial class ExecutionEngine
                 if(branches[i].Logs.Dropped>0)log($"Target{i+1}：省略 {branches[i].Logs.Dropped} 条较早日志（分支日志缓冲上限）",false);
                 foreach(var entry in branches[i].Logs.Entries)log($"Target{i+1}：{entry.Text}",entry.Error);
             }
+            completed = true;
             return allSuccess;
         }
         finally
         {
+            List<Exception> failures = null;
             if (previews != null)
-                foreach (var preview in previews) preview?.Dispose();
-            foreach(var branch in branches)
+                foreach (var preview in previews)
+                {
+                    try { preview?.Dispose(); }
+                    catch (Exception error) { (failures ??= []).Add(error); }
+                }
+            foreach (var branch in branches)
             {
                 if (branch == null) continue;
-                var child=branch.Engine.Context;
-                var remaining=ExecutionValueSnapshot.FindImages(child.OpOutputs.Values.Cast<object>().Append(child.Globals).Append(child.Vars));
-                remaining.ExceptWith(transferredImages);foreach(var image in remaining)image.Dispose();
-                child.Images.Dispose();child.DisposeResources();branch.Inputs.ReleaseImages(transferredImages);branch.Inputs.Dispose();branch.OutputSnapshot?.Dispose();
-                // Unregister the linked token immediately. A root loop can call a
-                // branch many times before its own cancellation source is replaced.
-                branch.Engine._cancellation.Dispose();
+                try { ReleaseBranch(branch, transferredImages); }
+                catch (Exception error) { (failures ??= []).Add(error); }
+            }
+            if (failures != null)
+            {
+                var failure = new AggregateException("释放并行子程序资源失败", failures);
+                if (completed) throw failure;
+                // Preserve the original execution error or cancellation.
+                System.Diagnostics.Trace.TraceWarning(failure.ToString());
             }
         }
     }
+
+    private static void ReleaseBranch(ParallelBranch branch, HashSet<Mat> transferred)
+    {
+        var child = branch.Engine.Context;
+        // Even a malformed operator output must not keep sibling resources or
+        // the callback on the parent's cancellation source alive.
+        using var cancellation = branch.Engine._cancellation;
+        using var output = branch.OutputSnapshot;
+        using var inputs = branch.Inputs;
+        inputs.ReleaseImages(transferred);
+        try
+        {
+            using var pool = child.Images;
+            var remaining = CollectBranchImages(branch, out var error);
+            remaining.ExceptWith(transferred);
+            foreach (var image in remaining) image.Dispose();
+            if (error != null) ExceptionDispatchInfo.Throw(error);
+        }
+        finally { child.DisposeResources(); }
+    }
+
+    private static HashSet<Mat> CollectBranchImages(ParallelBranch branch, out Exception error)
+    {
+        // Enumerate even partially invalid outputs once, retaining the images to
+        // release before propagating the first error. The worker has finished.
+        var child = branch.Engine.Context;
+        Exception first = null;
+        branch.OutputImages ??= ExecutionValueSnapshot.FindImages(
+            child.OpOutputs.Values.Cast<object>().Append(child.Globals).Append(child.Vars),
+            ex => first ??= ex);
+        error = first;
+        return branch.OutputImages;
+    }
+
     private static void ReleaseBranchInputs(ParallelBranch branch, VarPool initialGlobals)
     {
         // Keep only the values needed for the ordered merge. In particular an IM
@@ -514,9 +559,9 @@ public partial class ExecutionEngine
             child.Clouds.Remove(slot);
         foreach (int slot in child.Profiles.Keys.Where(slot => !branch.Writes.Contains(slot)).ToArray())
             child.Profiles.Remove(slot);
-        var retained = ExecutionValueSnapshot.FindImages(child.OpOutputs.Values.Cast<object>().Append(changes).Append(child.Vars));
-        retained.UnionWith(child.Images.All.Values);
-        branch.Inputs.ReleaseImages(retained);
+        branch.Inputs.ReleaseImages(CollectBranchImages(branch, out var error));
+        if (error != null) ExceptionDispatchInfo.Throw(error);
+        branch.Inputs.ReleaseImages(child.Images.All.Values);
         branch.Inputs.Dispose();
     }
 

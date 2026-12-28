@@ -340,7 +340,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         Ei400CameraGuard.Validate(this, Enabled);
         if (FrameQueueEnabled && IsAreaCamera)
         {
-            if (TriggerMode != "硬触发" || TriggerSelector != "FrameStart" || TriggerSource == "Software")
+            if (TriggerMode != "硬触发" || (TriggerSelector != "FrameStart" && !Ei400CameraGuard.SingleBurst(this)) || TriggerSource == "Software")
                 throw new ArgumentException($"{Name}：图像队列需要外部硬触发和 FrameStart。");
             if (FrameQueueCapacity is < 1 or > 256 || FrameQueueWarningDepth < 0 || FrameQueueWarningDepth > FrameQueueCapacity)
                 throw new ArgumentException($"{Name}：图像队列容量须为 1–256 张，预警张数须在 0 到容量之间。");

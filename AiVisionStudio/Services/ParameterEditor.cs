@@ -188,7 +188,17 @@ public partial class MainViewModel
                     ? "海康 FrameBurstStart 一次触发整组，帧间等待请设为 0。FrameStart 每帧触发一次，可设置等待时间。"
                 : driver == "ES Device Acquire" && name == "AcquisitionMode" ? "跟随设备使用相机的队列开关。指定队列取图需要硬触发 FrameStart。单次、单步仍直接取图。"
                 : driver == "ES Device Exchange" && name == "Poll Delay Ms" ? "回零复位模式下，连续运行每轮结束到下次读取前的等待时间。实际间隔还包括检测、存图和通信耗时。调小前请确认 PLC 的轮询负载。"
+                : driver == "ES Device Exchange" && name == "Verify Trigger Before Reply" ? "仅适用于 PLC 持续保持触发值且通过 ModbusWriteRegister 回传的流程。写前复读触发地址，值不同则拒绝本次写入。无法识别两次读取间的回零再触发，不保护原始报文、写单寄存器或线圈。"
+                : driver == "ES Device Exchange" && name == "Pause On Fault" ? "连续检测中工具执行失败时报警并等待人工确认。恢复后仍须读到触发回零，不重发本件。正常 NG 不暂停。"
+                : driver == "ES Device Exchange" && name == "Inspection Timeout Ms" ? "从接收有效触发到发出结果写请求，包含复核。超过时限会请求停止本件，禁止迟发。已发出的写请求仍按设备超时等待回执。0 表示关闭。"
+                : driver == "ES Device Exchange" && name == "Product Trace" ? "有效触发后从同一设备和站号读取编码。并行支路共用本件编码，生产存图按编码、模式和判定命名。每件生成一份追溯日志。"
+                : driver == "ES Device Exchange" && name == "Product Code Address" ? "请按运控约定填写 0–65535 的零起始地址。-1 表示未配置。"
+                : driver == "ES Device Exchange" && name == "Product Code Bytes" ? "每个寄存器容纳两个字节。去掉末尾空格、回车、换行和零填充后核对字节数，0 表示接受任意非空长度。"
+                : driver == "ES Device Exchange" && name == "Verify Product Code" ? "通过 Modbus 写寄存器回传前，再读一次本件编码。读数变化或无效时禁止本次写入。需运控在本件结束前保持编码不变。"
+                : driver == "ES Device Exchange" && name == "Product Trace Directory" ? "相对路径以工程所在目录为基准。每件一份文件，按日期分目录，结果含图片路径和寄存器写入确认状态。日志保留时间由现场安排。"
                 : driver == "Production Archive" && name == "Direct Directory" ? "本控件直接写入所选目录，跳过日期、班次、模式和判定子目录。文件名模板仍生效。保留策略仅处理此目录中带直接归档标记的图片。"
+                : driver == "Production Archive" && name == "Use Shared Capacity" ? "在“设置 → 系统参数 → 生产存图”统一调整上限。相同目录和布局的存图工具应使用同一种保留方式和同一个上限。"
+                : driver == "Production Archive" && name == "Max Size GB" ? "同一归档目录、同一布局的 2D 和 3D 图片合计容量。超过上限会按拍摄时间优先清理最早的归档图。"
                 : driver == "Parallel Call" && name == "Independent Queues" ? "连续运行时各分支分别取图、检测，不等待其他相机。主程序只放本调用，每个子程序以独立的硬触发队列取图开始。各分支输出只供分站查看，不做整件合并。"
                 : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
                 : BoxSearch.Supports(driver) ? FindHint(name)
@@ -611,6 +621,8 @@ public partial class MainViewModel
                 node.Error = node.Path.Length == 1 ? Params.FirstOrDefault(p => p.Name == node.Name)?.Error ?? "" : "";
             }
             node.IsVisible = (node.Parent?.IsVisible ?? true) && MatchDependencies(values, node.Specification?.Depends, node);
+            if (SelectedOperation.Driver == "Production Archive" && node.Path is ["Max Size GB"] &&
+                ReadBoolean(values, "Use Shared Capacity")) node.IsVisible = false;
             if (SelectedOperation.Driver == "2D Unit Conversion" && node.Name is "Height Compensation" or "Height Method"
                 or "Board Height" or "Effective Distance" or "Scale Rate" or "Product Height" or "Product Lift" or "Allow Extrapolation")
             {

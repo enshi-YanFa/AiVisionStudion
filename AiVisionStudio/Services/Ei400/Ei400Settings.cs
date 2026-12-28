@@ -41,6 +41,10 @@ public sealed class Ei400Settings
     public int PositionTolerance { get; set; }
     public int PollMs { get; set; } = 5;
     public int FrameWindowMs { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SinglePartTrial { get; set; }
+    // 只在主流程根据本次绑定的相机超时生成，不能作为连续生产的配对窗口保存。
+    internal int TrialWaitMs { get; set; }
     public int DecisionMs { get; set; }
     public int AckMs { get; set; }
     public int TransitMs { get; set; }
@@ -84,6 +88,8 @@ public sealed class Ei400Settings
             throw new ArgumentException("EI400H 卡号须为 0–11，分选组为 1 或 2。");
         ValidateTable();
         Archive?.Validate();
+        if (SinglePartTrial && (Archive?.CaptureOnly != true || Sort))
+            throw new ArgumentException("单件试采只适用于原机控制的只存图工程。");
         if (Archive?.CaptureOnly == true && (Sort || Cameras.Any(c => !c.SaveOriginal)))
             throw new ArgumentException("只存图工程不能开启分选或关闭任一路原图。");
         if (PositionTolerance < 0) throw new ArgumentException("位置容差不能为负。");

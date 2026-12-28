@@ -20,24 +20,6 @@ public static partial class ProductionArchive
 
     // Length is the sum of the owned payloads for an old, manifest-backed batch.
     private sealed record ArchiveEntry(string Path, DateTime Stamp, long Length, bool Legacy = false);
-    private sealed class CapacityIndex
-    {
-        private readonly SortedSet<ArchiveEntry> _files = new(Comparer<ArchiveEntry>.Create((a, b) =>
-        {
-            int stamp = a.Stamp.CompareTo(b.Stamp);
-            return stamp != 0 ? stamp : StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path);
-        }));
-        public long Bytes { get; private set; }
-        public ArchiveEntry Oldest => _files.Min;
-        public void Add(ArchiveEntry entry)
-        {
-            if (_files.Add(entry)) Bytes += entry.Length;
-        }
-        public void Remove(ArchiveEntry entry)
-        {
-            if (_files.Remove(entry)) Bytes -= entry.Length;
-        }
-    }
 
     private sealed class Maintenance
     {
@@ -47,13 +29,28 @@ public static partial class ProductionArchive
         public DateOnly? CheckedDay;
         public DateOnly? CheckedLegacyDay;
         public CapacityIndex Capacity;
-        public List<ArchiveEntry> PublishedDuringScan;
+        public List<(IndexedFile Removed, ArchiveEntry Added)> ChangesDuringScan;
         public DateTimeOffset NextScan;
         public DateTimeOffset RetryAfter;
         public bool Busy;
         public long TimeRevision;
         public long ModeRevision;
         public string Warning;
+        public string CapacityWarning;
+        public string SpaceWarning;
+        public long NextSpaceLog;
+    }
+
+    // Caller holds state. A queued cleanup must never apply a superseded quota.
+    private static void SetPolicy(Maintenance state, ProductionArchiveOptions options)
+    {
+        if (state.Policy == options) return;
+        if (state.Policy?.RetentionMode != options.RetentionMode ||
+            state.Policy?.UseSharedCapacity != options.UseSharedCapacity) state.ModeRevision++;
+        state.Policy = options;
+        state.CheckedDay = null;
+        state.RetryAfter = default;
+        state.CapacityWarning = null;
     }
 
     /// <summary>新图落盘后只更新容量索引；第一次使用容量策略以及定期对账时才扫描目录。</summary>
@@ -62,23 +59,17 @@ public static partial class ProductionArchive
         var now = DateTimeOffset.Now;
         lock (state)
         {
-            if (state.Policy != options)
-            {
-                if (state.Policy?.RetentionMode != options.RetentionMode) state.ModeRevision++;
-                state.Policy = options;
-                state.CheckedDay = null;
-                state.RetryAfter = default;
-                if (options.RetentionMode == "Time") state.Capacity = null;
-            }
+            SetPolicy(state, options);
             stamp = stamp.AddTicks(-(stamp.Ticks % TimeSpan.TicksPerMillisecond));
             if (options.RetentionMode == "Capacity")
             {
                 var entry = new ArchiveEntry(path, stamp, bytes);
                 state.Capacity?.Add(entry);
-                state.PublishedDuringScan?.Add(entry);
+                state.ChangesDuringScan?.Add((default, entry));
             }
             else
             {
+                state.Capacity = null;
                 if (DateOnly.FromDateTime(stamp).DayNumber < Cutoff(options, DateOnly.FromDateTime(now.DateTime)))
                 { state.CheckedDay = null; state.TimeRevision++; }
             }
@@ -117,8 +108,9 @@ public static partial class ProductionArchive
                 lock (state)
                 {
                     if (state.Policy != policy) continue;
-                    state.RetryAfter = now.AddMinutes(1);
+                    state.RetryAfter = DateTimeOffset.Now.AddMinutes(1);
                     state.Warning = "生产归档清理失败：" + ex.Message;
+                    if (policy.RetentionMode == "Capacity") state.CapacityWarning = state.Warning;
                     Trace.TraceWarning(state.Warning);
                 }
             }
@@ -130,8 +122,30 @@ public static partial class ProductionArchive
 
     public static string TakeMaintenanceWarning(string rootDirectory, bool directDirectory)
     {
+        var warning = ReadWarnings(rootDirectory, directDirectory, out bool log);
+        return log ? warning : null;
+    }
+
+    // Keep Warning/Message visible on each affected capture. Throttle only the log,
+    // and never let a disk warning suppress an unrelated retention failure.
+    internal static string ReadWarnings(string rootDirectory, bool directDirectory, out bool log)
+    {
+        log = false;
         if (!LayoutRoots(directDirectory).TryGetValue(Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)), out var state)) return null;
-        lock (state) { var warning = state.Warning; state.Warning = null; return warning; }
+        lock (state)
+        {
+            var warning = state.Warning;
+            state.Warning = null;
+            log = warning != null;
+            if (state.SpaceWarning == null) return warning;
+            long now = Environment.TickCount64;
+            if (now >= state.NextSpaceLog)
+            {
+                state.NextSpaceLog = now + 60_000;
+                log = true;
+            }
+            return warning == null ? state.SpaceWarning : warning + Environment.NewLine + state.SpaceWarning;
+        }
     }
 
     /// <summary>按指定布局同步清理。直接存图仅处理根目录内有专用标记的 JPG。</summary>
@@ -176,58 +190,42 @@ public static partial class ProductionArchive
 
         CapacityIndex index;
         bool rescan;
-        long modeRevision;
         lock (state)
         {
             if (!force && policy != state.Policy) return;
             index = state.Capacity;
-            modeRevision = state.ModeRevision;
             rescan = force || index == null || now >= state.NextScan;
-            if (rescan) state.PublishedDuringScan = [];
         }
-        if (rescan)
-        {
-            try
-            {
-                index = new CapacityIndex();
-                foreach (var entry in Scan(root, policy.DirectDirectory, null, state, token)) index.Add(entry);
-                lock (state)
-                {
-                    foreach (var entry in state.PublishedDuringScan) index.Add(entry);
-                    state.PublishedDuringScan = null;
-                    if (state.Policy?.RetentionMode == "Capacity" && state.ModeRevision == modeRevision)
-                    {
-                        state.Capacity = index;
-                        state.NextScan = now + ReconciliationInterval;
-                    }
-                }
-            }
-            finally { lock (state) state.PublishedDuringScan = null; }
-        }
+        if (rescan) index = Inventory(root, policy, state, token, preparing: false);
         while (true)
         {
             token.ThrowIfCancellationRequested();
             lock (state)
             {
-                if (!force && state.Policy != policy || index.Bytes <= policy.MaxBytes) return;
-                var oldest = index.Oldest;
-                RemoveEntry(root, policy.DirectDirectory, oldest);
-                index.Remove(oldest);
+                if (!force && state.Policy != policy) return;
+                if (index.Bytes <= policy.MaxBytes)
+                {
+                    if (state.Policy == policy) state.CapacityWarning = null;
+                    return;
+                }
+                EvictOldest(root, policy, state, index);
             }
         }
     }
 
-    private static IEnumerable<ArchiveEntry> Scan(string root, bool direct, (int Calendar, int Legacy)? cutoffs, Maintenance state, CancellationToken token)
+    private static IEnumerable<ArchiveEntry> Scan(string root, bool direct, (int Calendar, int Legacy)? cutoffs, Maintenance state, CancellationToken token,
+        bool shared = false, bool inventoryOnly = false)
     {
         if (direct)
         {
-            foreach (string path in Entries(root, false))
+            foreach (var file in Files(root, "*.jpg"))
             {
                 token.ThrowIfCancellationRequested();
-                var name = Path.GetFileName(path);
+                var name = file.Name;
+                var path = file.FullName;
                 if (name.StartsWith(PendingPrefix, StringComparison.Ordinal))
                 {
-                    PruneOrphanStage(root, path, state);
+                    if (!inventoryOnly) PruneOrphanStage(root, path, state);
                     continue;
                 }
                 // High-throughput stations can keep millions of images. The usual
@@ -236,9 +234,9 @@ public static partial class ProductionArchive
                     DateTime.TryParseExact(name.AsSpan(0, 18), StampFormat, CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out var named) && DateOnly.FromDateTime(named).DayNumber >= cutoffs.Value.Calendar)
                     continue;
-                if (TryLength(path, out var length) && ReadImageMarker(path, DirectMarker, out var stamp) == true &&
+                if (file.Exists && ReadImageMarker(path, DirectMarker, out var stamp, shared) == true &&
                     (!cutoffs.HasValue || DateOnly.FromDateTime(stamp).DayNumber < cutoffs.Value.Calendar))
-                    yield return new ArchiveEntry(path, stamp, length);
+                    yield return new ArchiveEntry(path, stamp, file.Length);
             }
             yield break;
         }
@@ -261,41 +259,61 @@ public static partial class ProductionArchive
                         {
                             string resultName = Path.GetFileName(result);
                             if (resultName is not ("OK" or "NG" or "未判定")) continue;
-                            foreach (var entry in ScanLeaf(root, result, day, shiftName, resultName, inspect, false, state, token))
+                            foreach (var entry in ScanLeaf(root, result, day, shiftName, resultName, inspect, false, state, token, shared, inventoryOnly))
                                 yield return entry;
+                            // During continuous rotation, check a leaf once per reconciliation,
+                            // not on every single deletion in a folder with thousands of files.
+                            if (shared && !inventoryOnly)
+                            {
+                                lock (state)
+                                    if (RealDirectory(root, result)) RemoveEmptyParents(root, result, preserveMarkers: true);
+                            }
                         }
                         continue;
                     }
 
-                    if (shiftName is not ("白班" or "夜班") || status is not ("OK" or "NG")) continue;
+                    // Legacy batches can contain point clouds and other non-image payloads.
+                    // Shared image quotas only manage the current camera layout.
+                    if (shared || shiftName is not ("白班" or "夜班") || status is not ("OK" or "NG")) continue;
                     bool inspectLegacy = !cutoffs.HasValue || day.DayNumber < cutoffs.Value.Legacy;
                     IEnumerable<string> leaves = status == "OK" ? [group] : Directories(group);
                     foreach (var leaf in leaves)
                     {
-                        foreach (var entry in ScanLeaf(root, leaf, day, shiftName, status, inspectLegacy, true, state, token))
+                        foreach (var entry in ScanLeaf(root, leaf, day, shiftName, status, inspectLegacy, true, state, token, shared, inventoryOnly))
                             yield return entry;
-                        if (status == "NG") RetireGroupMarker(root, leaf, state);
+                        if (!inventoryOnly && status == "NG") RetireGroupMarker(root, leaf, state);
                     }
-                    RetireGroupMarker(root, group, state);
+                    if (!inventoryOnly) RetireGroupMarker(root, group, state);
                 }
-                RetireGroupMarker(root, shift, state);
+                if (!inventoryOnly && !shared) RetireGroupMarker(root, shift, state);
             }
-            RetireGroupMarker(root, datePath, state);
+            if (!inventoryOnly && !shared) RetireGroupMarker(root, datePath, state);
         }
     }
 
     private static IEnumerable<ArchiveEntry> ScanLeaf(string root, string leaf, DateOnly day, string shift, string status,
-        bool inspectPayloads, bool legacyLayout, Maintenance state, CancellationToken token)
+        bool inspectPayloads, bool legacyLayout, Maintenance state, CancellationToken token, bool shared, bool inventoryOnly)
     {
         string pattern = inspectPayloads ? "*.jpg" : PendingPrefix + "*.jpg";
-        foreach (var path in Entries(leaf, false, pattern))
+        foreach (var file in Files(leaf, pattern))
         {
             token.ThrowIfCancellationRequested();
-            string name = Path.GetFileName(path);
+            string name = file.Name;
+            string path = file.FullName;
             if (name.StartsWith(PendingPrefix, StringComparison.Ordinal))
-                PruneOrphanStage(root, path, state);
-            else if (inspectPayloads && TryLength(path, out long length) && TryImageStamp(path, day, shift, status, legacyLayout, out var time))
-                yield return new ArchiveEntry(path, time, length);
+            {
+                if (!inventoryOnly) PruneOrphanStage(root, path, state);
+            }
+            else if (inspectPayloads && file.Exists)
+            {
+                // Directory enumeration already returns lengths. On large production volumes avoid
+                // opening every conventional JPEG every five minutes. Validate ownership again at eviction.
+                if (shared && !legacyLayout && StandardStamp(name, status, out var standard) &&
+                    DateOnly.FromDateTime(standard) == day)
+                    yield return new ArchiveEntry(path, standard, file.Length);
+                else if (TryImageStamp(path, day, shift, status, legacyLayout, out var time, shared, shared))
+                    yield return new ArchiveEntry(path, time, file.Length);
+            }
         }
 
         if (!legacyLayout || !inspectPayloads) yield break;
@@ -308,17 +326,19 @@ public static partial class ProductionArchive
     }
 
     private static IEnumerable<string> Directories(string parent)
-        => Entries(parent, true);
+        => Enumerate(parent, () => Directory.EnumerateDirectories(parent, "*", SafeEnumeration));
+
+    private static IEnumerable<FileInfo> Files(string parent, string pattern)
+        => Enumerate(parent, () => new DirectoryInfo(parent).EnumerateFiles(pattern, SafeEnumeration));
 
     // A consumed leaf can disappear while its parent enumeration is still in progress.
-    private static IEnumerable<string> Entries(string parent, bool directories, string pattern = "*.jpg")
+    private static IEnumerable<T> Enumerate<T>(string parent, Func<IEnumerable<T>> list)
     {
-        IEnumerator<string> entries;
+        IEnumerator<T> entries;
         try
         {
             RejectLink(parent);
-            entries = (directories ? Directory.EnumerateDirectories(parent, "*", SafeEnumeration)
-                : Directory.EnumerateFiles(parent, pattern, SafeEnumeration)).GetEnumerator();
+            entries = list().GetEnumerator();
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3) { yield break; }
         using (entries)
@@ -353,9 +373,12 @@ public static partial class ProductionArchive
     }
 
     private static readonly byte[] DirectMarker = ImageMarker(DirectTag, new string('0', 18));
+    private static readonly byte[] OkMarker = ImageMarker("OK", new string('0', 18));
+    private static readonly byte[] NgMarker = ImageMarker("NG", new string('0', 18));
+    private static readonly byte[] UnclassifiedMarker = ImageMarker("未判定", new string('0', 18));
 
     // Only an absent marker may fall back to the original dated layout's filename rules.
-    private static bool? ReadImageMarker(string path, byte[] marker, out DateTime stamp)
+    private static bool? ReadImageMarker(string path, byte[] marker, out DateTime stamp, bool failIfLocked = false)
     {
         stamp = default;
         Span<byte> tail = stackalloc byte[marker.Length];
@@ -370,16 +393,19 @@ public static partial class ProductionArchive
             return DateTime.TryParseExact(Encoding.ASCII.GetString(tail[^20..^2]), StampFormat,
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp);
         }
-        catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 or 32 or 33) { return false; }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 ||
+            !failIfLocked && (ex.HResult & 0xffff) is 32 or 33) { return false; }
     }
 
-    private static bool TryImageStamp(string path, DateOnly day, string shift, string status, bool legacyLayout, out DateTime stamp)
+    private static bool TryImageStamp(string path, DateOnly day, string shift, string status, bool legacyLayout, out DateTime stamp,
+        bool failIfLocked = false, bool requireMarker = false)
     {
         if (!legacyLayout)
         {
-            var marker = ImageMarker(status, new string('0', 18));
-            if (ReadImageMarker(path, marker, out stamp) is bool valid)
+            var marker = status switch { "OK" => OkMarker, "NG" => NgMarker, _ => UnclassifiedMarker };
+            if (ReadImageMarker(path, marker, out stamp, failIfLocked) is bool valid)
                 return valid && DateOnly.FromDateTime(stamp) == day;
+            if (requireMarker) return false;
         }
         // Middle-shift and off-hours folders have no legacy filename-only archives.
         if (shift is not ("白班" or "夜班"))
@@ -492,7 +518,7 @@ public static partial class ProductionArchive
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 || pending && (ex.HResult & 0xffff) is 32 or 33) { return null; }
     }
 
-    private static void RemoveEntry(string root, bool direct, ArchiveEntry entry)
+    private static void RemoveEntry(string root, bool direct, ArchiveEntry entry, bool capacity = false, bool shared = false)
     {
         string parent = Path.GetDirectoryName(entry.Path)!;
         if (direct)
@@ -500,7 +526,7 @@ public static partial class ProductionArchive
             if (!string.Equals(parent, root, StringComparison.OrdinalIgnoreCase) || entry.Legacy) return;
             RejectLink(root);
             if (TryLength(entry.Path, out var bytes) && bytes == entry.Length &&
-                ReadImageMarker(entry.Path, DirectMarker, out var captured) == true && captured == entry.Stamp)
+                ReadImageMarker(entry.Path, DirectMarker, out var captured, capacity) == true && captured == entry.Stamp)
                 File.Delete(entry.Path);
             return;
         }
@@ -520,18 +546,18 @@ public static partial class ProductionArchive
                 if (legacyLayout && Directory.Exists(entry.Path)) { RejectLink(entry.Path); ReadLegacy(entry.Path, day, status, true); }
             }
             else if (TryLength(entry.Path, out var length) && length == entry.Length &&
-                TryImageStamp(entry.Path, day, parts[1], status, legacyLayout, out var stamp) && stamp == entry.Stamp)
+                TryImageStamp(entry.Path, day, parts[1], status, legacyLayout, out var stamp, capacity, shared) && stamp == entry.Stamp)
                 File.Delete(entry.Path);
-            RemoveEmptyParents(root, parent);
+            if (!shared) RemoveEmptyParents(root, parent);
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3) { /* Another process already removed the item. */ }
     }
 
-    private static void RemoveEmptyParents(string root, string current)
+    private static void RemoveEmptyParents(string root, string current, bool preserveMarkers = false)
     {
         while (!current.Equals(root, StringComparison.OrdinalIgnoreCase))
         {
-            if (!DeleteEmptyDirectory(current)) break;
+            if (!DeleteEmptyDirectory(current, preserveMarkers)) break;
             current = Path.GetDirectoryName(current)!;
         }
     }
@@ -549,10 +575,10 @@ public static partial class ProductionArchive
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3) { return false; }
     }
 
-    private static bool DeleteEmptyDirectory(string path)
+    private static bool DeleteEmptyDirectory(string path, bool preserveMarkers = false)
     {
         if (!Directory.Exists(path)) return true;
-        DeleteLegacyMarker(path);
+        if (!preserveMarkers) DeleteLegacyMarker(path);
         if (Directory.EnumerateFileSystemEntries(path).Any()) return false;
         try { Directory.Delete(path, recursive: false); return true; }
         catch (IOException ex) when ((ex.HResult & 0xffff) == 145) { return false; }

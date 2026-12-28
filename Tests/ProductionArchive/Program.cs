@@ -10,7 +10,7 @@ using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
 // dotnet run --project Tests/ProductionArchive
-internal static class Program
+internal static partial class Program
 {
     static void Check(bool ok, string message)
     {
@@ -29,8 +29,39 @@ internal static class Program
         finally { temp.Delete(true); }
     }
 
+    static void TestDiskSpace(string root)
+    {
+        var stamp = DateTimeOffset.Now;
+        string directory = Path.Combine(root, "并行归档");
+        var options = new ProductionArchiveOptions(directory) { ReserveBytes = 1, WarningBytes = long.MaxValue };
+        int encoders = 0;
+        string Write(ProductionArchiveOptions policy, string mode)
+            => ProductionArchive.Save(policy, stamp, "A", mode, true, "结果图.jpg", path =>
+            {
+                Interlocked.Increment(ref encoders);
+                File.WriteAllBytes(path, [0xff, 0xd8, 0xff, 0xd9]);
+            });
+        var kept = Task.WhenAll(Task.Run(() => Write(options, "2D")), Task.Run(() => Write(options, "3D")))
+            .WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        Check(kept.Distinct().Count() == 2 && encoders == 2, "Parallel archive");
+        Check(ProductionArchive.TakeMaintenanceWarning(directory)?.Contains("预警线") == true &&
+            ProductionArchive.TakeMaintenanceWarning(directory) == null, "Parallel warning flood");
+        foreach (bool direct in new[] { false, true })
+        {
+            var limited = options with { DirectDirectory = direct, RetentionMode = "Capacity", ReserveBytes = long.MaxValue };
+            try { Write(limited, "2D"); throw new InvalidOperationException("Reserve guard missing"); }
+            catch (IOException error) when (error.Message.Contains("预留线")) { }
+        }
+        Check(encoders == 2 && kept.All(File.Exists) &&
+            Directory.GetFiles(directory, "*.jpg", SearchOption.AllDirectories).Length == 2,
+            "Reserve guard must run before encoding without deleting images or leaving stages");
+        Console.WriteLine("Concurrent archive, space warning, reserve protection and layout isolation passed");
+    }
+
     static void Test(string root)
     {
+        TestDiskSpace(root);
+        TestCircularArchive(root);
         var vm = new MainViewModel(root);
         vm.NewProject();
         vm.AddTool(new ToolNode { Label = "Production Archive" });
@@ -61,6 +92,14 @@ internal static class Program
         Check(vm.ToolWindowKind == "list_horizontal" && Rows().Children.Count == 0, "Empty list");
         Check(Field("Shift Schedule").Value == "白班 08:00 17:00", "Default day shift");
         Check(!Field("Direct Directory").BoolValue, "Direct layout must be opt-in");
+        Check(!Field("Use Shared Capacity").BoolValue && !Field("Use Shared Capacity").IsVisible, "Shared quota must be opt-in");
+        Field("Retention Mode").Value = "Capacity";
+        Check(Field("Use Shared Capacity").IsVisible && Field("Max Size GB").IsVisible, "Local capacity missing");
+        Field("Use Shared Capacity").BoolValue = true;
+        Check(!Field("Max Size GB").IsVisible && ParamBag.FromYaml(Parse(ProjectFile.Serialize(vm.Programs)))
+            .Bool("Use Shared Capacity"), "Shared quota not persisted or conflicting controls visible");
+        Field("Use Shared Capacity").BoolValue = false;
+        Field("Retention Mode").Value = "Time";
         var plain = Save();
         Check(plain.Contains(@"\2D\未判定\") && File.Exists(plain), "Missing unclassified image");
         using (var decoded = Cv2.ImRead(plain)) Check(!decoded.Empty() && Cv2.Mean(decoded).Val0 == 0, "Unexpected caption");
@@ -68,6 +107,42 @@ internal static class Program
         using (var decoded = Cv2.ImRead(Save())) Check(decoded.Width == 960, "Missing 3D JPEG");
         Field("Mode").Value = "2D";
         Console.WriteLine("2D and 3D without bindings passed");
+
+        // Only change this test process's settings. Simulate a nearly full volume
+        // by raising the thresholds, never by consuming the machine's free space.
+        {
+            var settings = StudioSettings.Current;
+            var original = settings.Copy();
+            var originalLog = ctx.Log;
+            string before = Field("Directory").Value;
+            Field("Directory").Value = Path.Combine(root, "预警");
+            int alerts = 0;
+            ctx.Log = (text, _) => { if (text.Contains("存图盘空间预警")) alerts++; };
+            try
+            {
+                settings.ArchiveWarningGiB = int.MaxValue;
+                var kept = Save();
+                Save();
+                Check(File.Exists(kept) && ctx.Vars.Get("Warning") is true && alerts == 1 &&
+                    ((string)ctx.Vars.Get("Message")).Contains("预警线"), "Low disk warning output or throttling");
+                settings.ArchiveReserveGiB = int.MaxValue;
+                try { Save(); throw new InvalidOperationException("Low disk write allowed"); }
+                catch (IOException error) when (error.Message.Contains("预留线")) { }
+                Check(File.Exists(kept) && (string)ctx.Vars.Get("Saved File") == "", "Stale output on refused save");
+                settings.ArchiveReserveGiB = settings.ArchiveWarningGiB = 0;
+                Check(File.Exists(Save()) && ctx.Vars.Get("Warning") is false, "Space warning not cleared");
+                settings.ArchiveWarningGiB = int.MaxValue;
+                Save();
+                Check(alerts == 2, "New low-space episode suppressed");
+            }
+            finally
+            {
+                settings.ArchiveWarningGiB = original.ArchiveWarningGiB;
+                settings.ArchiveReserveGiB = original.ArchiveReserveGiB;
+                Field("Directory").Value = before;
+                ctx.Log = originalLog;
+            }
+        }
 
         // Both layouts can share a root. Only the selected layout's images
         // should participate in its retention policy.

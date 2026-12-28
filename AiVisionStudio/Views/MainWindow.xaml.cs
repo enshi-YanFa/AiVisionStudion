@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         RefreshMenuSettings();
         _vm.ProjectFileReady += OnProjectFileReady;
         _vm.ConfirmCaptureResume = ConfirmCaptureResumeAsync;
+        _vm.ConfirmInspectionFault = (message, token) => ConfirmCaptureResumeAsync(token, message);
         _vm.ConfirmEi400 = board => Ei400Window.Confirm(this, board, board.Ei400.Sort ? "启动视觉分选" : "启动只读监视");
         _vm.NotifyInspectionOffline = ShowInspectionMessage;
         ImageSlotSelector.ItemsSource = Enumerable.Range(0, 32).Select(index => "IM" + index);
@@ -223,22 +224,37 @@ public partial class MainWindow : Window
     private void OnManageRecipes(object sender, RoutedEventArgs e)
     { if (_recipesWindow != null) { _recipesWindow.Activate(); return; } _recipesWindow = new RecipeManagerWindow(_vm) { Owner = this }; _recipesWindow.Closed += (_, _) => _recipesWindow = null; _recipesWindow.Show(); }
     private async void OnCycleRun(object sender, RoutedEventArgs e) => await _vm.RunContinuouslyAsync();
-    private async Task<bool> ConfirmCaptureResumeAsync(CancellationToken token)
+    private Task<bool> ConfirmCaptureResumeAsync(CancellationToken token) => ConfirmCaptureResumeAsync(token, null);
+    private async Task<bool> ConfirmCaptureResumeAsync(CancellationToken token, string alarm)
     {
-        if (token.IsCancellationRequested) return false;
+        if (token.IsCancellationRequested || _closeWhenStopped || _isClosed) return false;
         var window = new Window
         {
-            Owner = this, Title = "恢复连续运行", ResizeMode = ResizeMode.NoResize,
+            Owner = _hmiWindow?.HasVisibleRuntimeSurface == true ? _hmiWindow : this,
+            Title = alarm == null ? "恢复连续运行" : "检测报警 · 等待人工确认", ResizeMode = ResizeMode.NoResize,
             SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false
         };
         window.SetResourceReference(BackgroundProperty, "Bg");
         window.SetResourceReference(ForegroundProperty, "Text");
         var content = new StackPanel { Margin = new Thickness(20) };
-        content.Children.Add(new TextBlock { Text = "已收到触发信号。恢复并执行一次当前流程？" });
+        if (alarm == null)
+            content.Children.Add(new TextBlock { Text = "已收到触发信号。恢复并执行一次当前流程？" });
+        else
+        {
+            var detail = new TextBlock { Text = alarm, TextWrapping = TextWrapping.Wrap, Width = 470, FontSize = 15 };
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+            content.Children.Add(new ScrollViewer { Content = detail, MaxHeight = 200, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            content.Children.Add(new TextBlock
+            {
+                Text = "请排除故障、核对本件并让 PLC 触发信号保持为 0。确认后仍须读到 0 才会接收下一件，不补发本件。此操作不会停止 PLC 或机械运动。",
+                TextWrapping = TextWrapping.Wrap, Width = 470, Margin = new Thickness(0, 14, 0, 0)
+            });
+        }
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        var cancel = new Button { Content = "保持暂停", Padding = new Thickness(10, 4, 10, 4) };
-        var resume = new Button { Content = "恢复运行", Padding = cancel.Padding, Margin = new Thickness(8, 0, 0, 0) };
+        var cancel = new Button { Content = alarm == null ? "保持暂停" : "停止检测", Padding = new Thickness(10, 4, 10, 4) };
+        var resume = new Button { Content = alarm == null ? "恢复运行" : _vm.IsCycling ? "确认并等待回零" : "确认报警",
+            Padding = cancel.Padding, Margin = new Thickness(8, 0, 0, 0) };
         buttons.Children.Add(cancel);
         buttons.Children.Add(resume);
         content.Children.Add(buttons);
@@ -877,6 +893,7 @@ public partial class MainWindow : Window
         ShowParameterEditor(this);
     }
 
+    private void OnShowRunHealth(object sender, RoutedEventArgs e) => RunHealthWindow.Open(this, _vm);
     private void OnShowLog(object sender, RoutedEventArgs e)
     {
         if (_logWindow != null) { _logWindow.Activate(); return; }
@@ -1023,6 +1040,8 @@ public partial class MainWindow : Window
         {
             try
             {
+                StorageAlert.Text = _vm.DeviceRuntime.RunHealth?.SpaceAlert ?? "";
+                StorageAlert.Visibility = StorageAlert.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 var opt = _vm.DeviceRuntime.OptSummary();
                 var queues = _vm.DeviceRuntime.GetQueueStatus();
                 var board = _vm.DeviceRuntime.Ei400Status;

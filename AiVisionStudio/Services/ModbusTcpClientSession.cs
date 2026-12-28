@@ -5,6 +5,8 @@ using System.Net.Sockets;
 
 namespace AiVisionStudio.Services;
 
+internal readonly record struct TriggerCheck(ushort Address, ushort Expected, ProductTrace Product = null, bool VerifyTrigger = true);
+
 /// <summary>一个工程设备复用一个 TCP 连接，单次事务独占收发直到回执读取完毕。</summary>
 internal sealed class ModbusTcpClientSession(string host, int port) : IDisposable
 {
@@ -44,15 +46,17 @@ internal sealed class ModbusTcpClientSession(string host, int port) : IDisposabl
     internal Task ConnectAsync(int timeoutMs, CancellationToken token) =>
         ConnectOrExchangeAsync(0, null, timeoutMs, token);
 
-    internal Task<byte[]> ExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token, Action beforeSend = null)
+    internal Task<byte[]> ExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token,
+        Action beforeSend = null, TriggerCheck? trigger = null)
     {
         if (request is not { Length: >= 1 and <= MaxPduLength })
             throw new ArgumentException("Modbus TCP 请求 PDU 长度须为 1 至 253 字节", nameof(request));
-        return ConnectOrExchangeAsync(unit, request, timeoutMs, token, beforeSend);
+        return ConnectOrExchangeAsync(unit, request, timeoutMs, token, beforeSend, trigger);
     }
 
     // A manual connect and a request share the same socket, queue and timeout semantics.
-    private async Task<byte[]> ConnectOrExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token, Action beforeSend = null)
+    private async Task<byte[]> ConnectOrExchangeAsync(byte unit, byte[] request, int timeoutMs, CancellationToken token,
+        Action beforeSend = null, TriggerCheck? trigger = null)
     {
         CancellationTokenSource deadline;
         lock (_state)
@@ -69,14 +73,39 @@ internal sealed class ModbusTcpClientSession(string host, int port) : IDisposabl
                 try
                 {
                     byte[] response;
+                    bool resetOnFailure = true;
                     try
                     {
                         var stream = await OpenStreamAsync(deadline.Token).ConfigureAwait(false);
                         if (request == null) return Array.Empty<byte>();
+                        // Keep the read and write on this stream under a single transaction gate.
+                        // A PLC transition between the two requests still requires a PLC-side interlock.
+                        if (trigger?.Product is { } product)
+                        {
+                            var code = await SendAndReceiveAsync(stream, unit, product.Options.Request(), deadline.Token).ConfigureAwait(false);
+                            resetOnFailure = false;
+                            product.Verify(code);
+                        }
+                        if (trigger is { VerifyTrigger: true } check)
+                        {
+                            resetOnFailure = true;
+                            byte[] read = [3, (byte)(check.Address >> 8), (byte)check.Address, 0, 1];
+                            var sample = await SendAndReceiveAsync(stream, unit, read, deadline.Token).ConfigureAwait(false);
+                            if (sample is not [3, 2, _, _])
+                                throw new IOException($"回传前复核 HR{check.Address} 的回执无效，未发送本次写请求");
+                            // A valid read followed by a local veto leaves no reply outstanding.
+                            // Retain the established connection while the operator clears the part.
+                            resetOnFailure = false;
+                            int actual = BinaryPrimitives.ReadUInt16BigEndian(sample.AsSpan(2));
+                            if (actual != check.Expected)
+                                throw new IOException($"回传前 HR{check.Address} 已变为 {actual}，应为 {check.Expected}。本件作废，未发送本次写请求");
+                        }
+                        deadline.Token.ThrowIfCancellationRequested();
                         beforeSend?.Invoke();
+                        resetOnFailure = true;
                         response = await SendAndReceiveAsync(stream, unit, request, deadline.Token).ConfigureAwait(false);
                     }
-                    catch
+                    catch when (resetOnFailure)
                     {
                         // A late reply after cancellation or a partial frame belongs to the abandoned transaction.
                         ResetConnection();

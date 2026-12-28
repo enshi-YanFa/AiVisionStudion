@@ -18,6 +18,17 @@ internal sealed class ArchiveFields
     private readonly string _stateName;
     public bool? Passed { get; }
     public bool ShouldSave { get; }
+    private Dictionary<string, string> _rendered;
+
+    // A hidden measurement or a skipped photo can still be part of the inspection record.
+    internal IReadOnlyDictionary<string, string> TraceFields()
+    {
+        var fields = _rendered ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string name in _names)
+            if (!fields.ContainsKey(name))
+                fields[name] = name == _stateName ? ProductionArchive.Status(Passed) : FormatField(_parameters, name, Value(name));
+        return fields;
+    }
 
     public ArchiveFields(ParamBag parameters)
     {
@@ -115,6 +126,7 @@ internal sealed class ArchiveFields
         if (showStatus || lines.Count > 0)
             blocks.Insert(0, new CaptionBlock(showStatus ? Passed : null, string.Join("\n", lines)));
         var caption = new ProductionImageCaption(blocks);
+        _rendered = text;
         return (caption, FileStem(template, time, mode, role, shift, ProductionArchive.Status(Passed), text));
     }
 

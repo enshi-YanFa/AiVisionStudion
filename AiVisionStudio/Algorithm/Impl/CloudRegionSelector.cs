@@ -3,6 +3,15 @@ namespace AiVisionStudio.Algorithm.Impl;
 /// <summary>Exact membership for supported 3D regions; array order is preserved.</summary>
 public static class CloudRegionSelector
 {
+    // A bound point set already owns a sorted, immutable index buffer. Only reuse it
+    // on its exact source cloud. Other clouds still require coordinate matching.
+    internal static ReadOnlySpan<int> SelectReadOnly(PointCloud cloud, ParamBag p)
+    {
+        if (p.Bool("Use Region") && p.Raw("Region") is PointSet3D set && ReferenceEquals(set.Source, cloud))
+            return set.IndexSpan;
+        return System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Select(cloud, p));
+    }
+
     public static List<int> Select(PointCloud cloud, ParamBag p)
     {
         if (p.Bool("Use Region") && p.Raw("Region") is PointSet3D set)

@@ -79,20 +79,26 @@ internal sealed class ExecutionValueSnapshot : IDisposable
     public void ReleaseImages(IEnumerable<Mat> transferred){foreach(var image in transferred)images.Remove(image);}
     public HashSet<Mat> TakeImages(){var owned=new HashSet<Mat>(images,ReferenceEqualityComparer.Instance);images.Clear();return owned;}
     public void Dispose(){foreach(var image in images)image.Dispose();images.Clear();copies.Clear();}
-    public static HashSet<Mat> FindImages(IEnumerable<object> roots)
+    // During branch cleanup a broken output sequence must not hide images in
+    // unrelated outputs. Normal callers still fail on the first invalid value.
+    public static HashSet<Mat> FindImages(IEnumerable<object> roots, Action<Exception> onError = null)
     {
         var found=new HashSet<Mat>(ReferenceEqualityComparer.Instance);var visited=new HashSet<object>(ReferenceEqualityComparer.Instance);
         void Visit(object value)
         {
             if(value==null||Atomic(value.GetType())||!visited.Add(value))return;
             if(value is Mat image){found.Add(image);return;}
-            if(value is VarPool pool){foreach(var v in pool.All.Values)Visit(v);return;}
-            if(value is IDictionary map){foreach(DictionaryEntry item in map)Visit(item.Value);return;}
-            var type=value.GetType();if(value is Array array&&Atomic(type.GetElementType()))return;
-            if(type.IsGenericType&&type.GetGenericArguments().All(Atomic)&&value is IEnumerable)return;
-            if(value is IEnumerable list){foreach(var item in list)Visit(item);return;}
-            if(type.Namespace?.StartsWith("AiVisionStudio.Algorithm",StringComparison.Ordinal)==true||type.Namespace?.StartsWith("SealInspection.",StringComparison.Ordinal)==true)
-                foreach(var field in DataFields(type))Visit(field.GetValue(value));
+            try
+            {
+                if(value is VarPool pool){foreach(var v in pool.All.Values)Visit(v);return;}
+                if(value is IDictionary map){foreach(DictionaryEntry item in map)Visit(item.Value);return;}
+                var type=value.GetType();if(value is Array array&&Atomic(type.GetElementType()))return;
+                if(type.IsGenericType&&type.GetGenericArguments().All(Atomic)&&value is IEnumerable)return;
+                if(value is IEnumerable list){foreach(var item in list)Visit(item);return;}
+                if(type.Namespace?.StartsWith("AiVisionStudio.Algorithm",StringComparison.Ordinal)==true||type.Namespace?.StartsWith("SealInspection.",StringComparison.Ordinal)==true)
+                    foreach(var field in DataFields(type))Visit(field.GetValue(value));
+            }
+            catch (Exception error) when (onError != null) { onError(error); }
         }
         foreach(var root in roots)Visit(root);return found;
     }

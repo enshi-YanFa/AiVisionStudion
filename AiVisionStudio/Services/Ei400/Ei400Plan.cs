@@ -18,8 +18,11 @@ public partial class MainViewModel
         if (independentCall == null || queued.Length != s.Cameras.Count ||
             s.Cameras.Any(c => queued.Count(d => d.Id == c.DeviceId && d.Enabled) != 1))
             throw new InvalidOperationException("请在主流程逐路绑定独立队列相机。");
-        if (s.FrameWindowMs <= s.PollMs)
+        if (!s.SinglePartTrial && s.FrameWindowMs <= s.PollMs)
             throw new InvalidOperationException("请在图像保存页填写实测取图窗口，须大于轮询周期。");
+        s.TrialWaitMs = s.SinglePartTrial ? queued.Max(d => d.TimeoutMs) : 0;
+        if (s.SinglePartTrial && (s.TrialWaitMs <= s.PollMs || s.TrialWaitMs > 60000))
+            throw new InvalidOperationException("单件试采需有效的相机超时，且须大于轮询周期。");
         if (queued.Any(d => !d.KeepCameraParameters))
             throw new InvalidOperationException("只存图工程的相机必须沿用现场硬触发参数。请重新应用设备配置。");
         foreach (var camera in queued) Ei400CameraGuard.Validate(camera, true);

@@ -49,6 +49,30 @@
                 <TextBlock Text="结果表格小数位数（3–6，不改变计算精度）" Style="{StaticResource FieldLabel}"/>
                 <TextBox x:Name="DecimalPlacesBox" MinHeight="30"
                          Text="{Binding DecimalPlaces, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"/>
+                <TextBlock Text="生产存图" FontWeight="SemiBold" FontSize="18" Margin="0,22,0,4"/>
+                <TextBlock Text="共用存图容量上限（GiB）" Style="{StaticResource FieldLabel}"/>
+                <TextBox x:Name="SharedCapacityBox" MinHeight="30"
+                         Text="{Binding SharedArchiveCapacityGiB, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"/>
+                <TextBlock Text="仅限勾选“使用系统共用上限”的存图工具。同一目录、同一归档布局下的各工程和 2D、3D 共用一份容量，按拍摄时间从旧到新循环清理。不同目录各自计量。"
+                           Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                <TextBlock Text="请填写大于 0 的数值。下次启动连续检测或存图时，超出上限的旧图将自动删除，无法撤销。"
+                           Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,4,0,12"/>
+                <TextBlock Text="以下两项按存图盘的实际可用空间检查，填 0 关闭对应保护。"
+                           Foreground="{DynamicResource TextDim}" TextWrapping="Wrap"/>
+                <UniformGrid Columns="2">
+                    <StackPanel Margin="0,0,8,0">
+                        <TextBlock Text="可用空间预警（GiB）" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="ArchiveWarningBox" MinHeight="30"
+                                 Text="{Binding ArchiveWarningGiB, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"/>
+                    </StackPanel>
+                    <StackPanel Margin="8,0,0,0">
+                        <TextBlock Text="最低预留空间（GiB）" Style="{StaticResource FieldLabel}"/>
+                        <TextBox x:Name="ArchiveReserveBox" MinHeight="30"
+                                 Text="{Binding ArchiveReserveGiB, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}"/>
+                    </StackPanel>
+                </UniformGrid>
+                <TextBlock Text="启用预留后，空间不足或无法核实可用空间时，生产存图步骤会报错。"
+                           Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

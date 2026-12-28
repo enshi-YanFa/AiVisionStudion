@@ -254,6 +254,17 @@ public sealed partial class DeviceConfigWindow : Window
         var dialog = new Ei400Window(_vm, device, Devices) { Owner = this };
         if (dialog.ShowDialog() != true) return false;
         Ready();
+        if (dialog.AdoptTriggers is { } matches)
+        {
+            var updates = matches.Select(m => (Match: m, Target: Devices.Single(d => d.Id == m.Id &&
+                d.KeepCameraParameters && d.Protocol == m.Protocol && d.SerialNumber == m.SerialNumber))).ToArray();
+            foreach (var (match, target) in updates)
+            {
+                target.TriggerSelector = match.TriggerSelector;
+                target.TriggerSource = match.TriggerSource;
+                target.TriggerActivation = match.TriggerActivation;
+            }
+        }
         device.Host = dialog.Draft.Host;
         device.Ei400 = dialog.Draft.Ei400.Copy();
         RefreshEditor(device);

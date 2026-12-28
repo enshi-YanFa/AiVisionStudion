@@ -90,11 +90,11 @@ public sealed partial class DeviceRuntime
 
     // 不重发失败的请求，特别是写寄存器请求。心跳轮询仍由已有的心跳逻辑负责。
     internal async Task<byte[]> ExchangeModbusAsync(DeviceProfile device, byte[] data, CancellationToken token,
-        Action beforeSend = null)
+        Action beforeSend = null, TriggerCheck? trigger = null)
     {
         try
         {
-            return await GetModbusClient(device).ExchangeAsync((byte)device.UnitId, data, device.TimeoutMs, token, beforeSend)
+            return await GetModbusClient(device).ExchangeAsync((byte)device.UnitId, data, device.TimeoutMs, token, beforeSend, trigger)
                 .ConfigureAwait(false);
         }
         catch (Exception error) when (!token.IsCancellationRequested &&

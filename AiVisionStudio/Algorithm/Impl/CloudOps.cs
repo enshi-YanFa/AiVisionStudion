@@ -357,7 +357,7 @@ public class CutFilterOp : IOperator
             int count = c.Count;
             var keep = new bool[count];
             int kept = 0;
-            foreach (int index in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(CloudRegionSelector.Select(c, p)))
+            foreach (int index in CloudRegionSelector.SelectReadOnly(c, p))
                 if ((uint)index < (uint)count && !keep[index]) { keep[index] = true; kept++; }
             if (invert) kept = count - kept;
             outCloud = new PointCloud(kept);
@@ -388,10 +388,10 @@ public class PlaneOp : IOperator
         var c = ctx.Clouds.Get(p.Int("IM In", 0));
         if (c == null) { ctx.Log("3D 平面：输入为空", true); return false; }
 
-        var idx = CloudRegionSelector.Select(c, p);
-        if (idx.Count < 3) { ctx.Log($"3D 平面：有效点 {idx.Count} 个，不足", true); return false; }
+        var idx = CloudRegionSelector.SelectReadOnly(c, p);
+        if (idx.Length < 3) { ctx.Log($"3D 平面：有效点 {idx.Length} 个，不足", true); return false; }
 
-        var plane = FitPlane(c, idx);
+        var plane = FitSelectedPlane(c, idx);
         if (plane == null) { ctx.Log("3D 平面：拟合失败", true); return false; }
 
         ctx.Vars.Set("Plane", plane);
@@ -415,18 +415,26 @@ public class PlaneOp : IOperator
             ctx.Vars.Set("Plane", new PlaneObj { NX=0,NY=0,NZ=1,D=0,CX=plane.CX,CY=plane.CY,CZ=0,Inliers=plane.Inliers });
         }
 
-        ctx.Log($"3D 平面：{plane} 内点 {plane.Inliers}/{idx.Count}", false);
+        ctx.Log($"3D 平面：{plane} 内点 {plane.Inliers}/{idx.Length}", false);
         return true;
     }
 
-    internal static PlaneObj FitPlane(PointCloud c, IReadOnlyList<int> idx)
+    private static ReadOnlySpan<int> ReadIndices(IReadOnlyList<int> idx) => idx switch
+    {
+        int[] array => array,
+        List<int> list => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list),
+        _ => idx.ToArray()
+    };
+
+    internal static PlaneObj FitPlane(PointCloud c, IReadOnlyList<int> idx) => FitSelectedPlane(c, ReadIndices(idx));
+
+    private static PlaneObj FitSelectedPlane(PointCloud c, ReadOnlySpan<int> list)
     {
         // 原版实测为区域内点的整体最小二乘（3D角度案例：原版法向与纯 LSQ 只差 0.58°，残差裁剪会拉到 4°）。
-        var list = idx.ToList();
-        if (list.Count < 3) return null;
+        if (list.Length < 3) return null;
         double sx = 0, sy = 0, sz = 0;
         foreach (var i in list) { sx += c.X[i]; sy += c.Y[i]; sz += c.Z[i]; }
-        int n = list.Count;
+        int n = list.Length;
         double mx = sx / n, my = sy / n, mz = sz / n;
 
         double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
@@ -495,11 +503,11 @@ public class PlaneOp : IOperator
     }
 
     internal static double Flatness(PointCloud c, IReadOnlyList<int> idx, PlaneObj pl) =>
-        PlaneResiduals(c, idx, pl).Range;
+        PlaneResiduals(c, ReadIndices(idx), pl).Range;
 
-    private static (double Range, double Rms) PlaneResiduals(PointCloud c, IReadOnlyList<int> idx, PlaneObj pl)
+    private static (double Range, double Rms) PlaneResiduals(PointCloud c, ReadOnlySpan<int> idx, PlaneObj pl)
     {
-        if (idx.Count == 0) return (0, 0);
+        if (idx.Length == 0) return (0, 0);
         double max = double.MinValue, min = double.MaxValue, sumSquares = 0;
         foreach (var i in idx)
         {
@@ -508,7 +516,7 @@ public class PlaneOp : IOperator
             if (d > max) max = d;
             if (d < min) min = d;
         }
-        return (max - min, Math.Sqrt(sumSquares / idx.Count));
+        return (max - min, Math.Sqrt(sumSquares / idx.Length));
     }
 
     internal static PointCloud Transform(PointCloud c, PlaneObj pl)
@@ -814,13 +822,21 @@ public class Region3DOp : IOperator
             if (group == null || !group.TryGetValue("Enable", out var enabled) || enabled is not true) continue;
             if (!group.TryGetValue("Region", out var region)) throw new InvalidOperationException("3D Region: enabled region is missing");
             var mask = new bool[pointCount];
-            foreach (var indices in CloudRegionSelector.SelectGroups(cloud, region, ctx, reference))
-                foreach (int index in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(indices))
+            if (region is PointSet3D set && ReferenceEquals(set.Source, cloud))
+                Mark(set.IndexSpan);
+            else
+                foreach (var indices in CloudRegionSelector.SelectGroups(cloud, region, ctx, reference))
+                    Mark(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(indices));
+            groups.Add(mask);
+
+            void Mark(ReadOnlySpan<int> indices)
+            {
+                foreach (int index in indices)
                 {
                     if ((uint)index >= (uint)pointCount) throw new ArgumentOutOfRangeException(nameof(indices));
                     mask[index] = true;
                 }
-            groups.Add(mask);
+            }
         }
         if (groups.Count == 0) throw new InvalidOperationException("3D Region: no region is enabled");
         var result = groups[0];

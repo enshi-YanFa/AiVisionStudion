@@ -25,6 +25,8 @@ internal partial class Ei400Window : Window
     private Ei400Session _watch;
     private DeviceRuntime _watchRuntime;
     private Ei400Telemetry _last;
+    private Ei400SiteProbe _probe;
+    internal IReadOnlyList<DeviceProfile> AdoptTriggers => MatchTrigger.IsChecked == true ? _probe?.Matched : null;
     internal DeviceProfile Draft { get; }
     private Ei400Settings S => Draft.Ei400;
 
@@ -132,9 +134,46 @@ internal partial class Ei400Window : Window
 
     private void OnAccept(object sender, RoutedEventArgs e) => Guard(() =>
     {
+        if (S.Archive?.CaptureOnly == true) S.SinglePartTrial = TrialCheck.IsChecked == true;
         Draft.Validate();
         DialogResult = true;
     });
+
+    private async void OnPassiveProbe(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        try
+        {
+            CheckEditor();
+            if (S is not { Sort: false, Archive.CaptureOnly: true } || !Draft.Enabled)
+                throw new InvalidOperationException("请先启用只读板卡。");
+            Draft.Validate();
+            var board = Draft.Copy();
+            var cameras = S.Cameras.Select(c => _devices.SingleOrDefault(d => d.Id == c.DeviceId)?.Copy() ??
+                throw new InvalidOperationException("请先绑定全部工位。")).ToArray();
+            if (cameras.Any(c => _vm.DeviceRuntime.IsConnected(c)))
+                throw new InvalidOperationException("请先在本软件断开已连接的相机，再进行独立核对。");
+            if (!Confirm(this, board, "只读核对")) return;
+            _busy = true;
+            Body.IsEnabled = false;
+            _probe = null;
+            MatchTrigger.Visibility = Visibility.Collapsed;
+            MatchTrigger.IsChecked = false;
+            ProbeReport.Visibility = Visibility.Visible;
+            ProbeReport.Text = "正在读取板卡计数和相机当前触发设置…";
+            var open = _vm.DeviceRuntime.Ei400Factory;
+            _probe = await Task.Run(() => Ei400SiteProbe.Read(board, cameras, open, HikMvsService.ReadPassiveTrigger));
+            ProbeReport.Text = _probe.Report;
+            if (_probe.Matched != null) MatchTrigger.Visibility = Visibility.Visible;
+            Message(_probe.Matched == null ? "有相机未通过单帧硬触发核对。未写设备。" : "只更新工程内的触发选择器、输入线和边沿。未写设备。");
+        }
+        catch (Exception error)
+        {
+            if (_busy) ProbeReport.Text = error.Message;
+            Message(error.Message, true);
+        }
+        finally { _busy = false; Body.IsEnabled = true; }
+    }
 
     private void OnCancel(object sender, RoutedEventArgs e) => Close();
     private void OnStop(object sender, RoutedEventArgs e)
@@ -146,10 +185,15 @@ internal partial class Ei400Window : Window
     internal static bool Confirm(Window owner, DeviceProfile device, string action)
     {
         var s = device.Ei400;
+        if (s.Archive?.CaptureOnly == true && action == "只读核对")
+            return MessageBox.Show(owner, $"{device.Host}   ·   卡 {s.CardId}   ·   第 {s.Group} 组\n\n" +
+                "请确认原机允许同时读卡，相机可供本机读取。仅读取计数及相机触发设置，随后断开。继续？",
+                "EI400H · 只读核对", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
         if (s.Archive?.CaptureOnly == true)
             return MessageBox.Show(owner, $"{device.Host}   ·   卡 {s.CardId}   ·   第 {s.Group} 组\n\n" +
                 "原机负责触发和分选。本软件只读取计数并保存相机原图，不写入板卡。\n" +
-                "请确认此设备允许原机与本机同时连接，当前空盘，待采集就绪后再进料。\n继续只读存图？",
+                "请确认此设备允许原机与本机同时连接，当前空盘，待采集就绪后再进料。\n" +
+                (s.SinglePartTrial ? "单件试采：仅允许一件，收齐并过站后自动结束本机采集。\n" : "") + "继续只读存图？",
                 "EI400H · 只读存图", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         string extra = action switch
         {
@@ -450,6 +494,7 @@ internal partial class Ei400Window : Window
         if (archive.CaptureOnly)
         {
             ReadOnlyCardPanel.Visibility = Visibility.Visible;
+            TrialCheck.IsChecked = S.SinglePartTrial;
             Field(PassiveFields, "板卡 IP", Edit(Draft, nameof(Draft.Host), "板卡 IP", "Plt_CardOpen · 192.168.X.Y"));
             Field(PassiveFields, "卡号", Select(S.CardId, x => S.CardId = x,
                 Enumerable.Range(0, 12).Select(i => (i, i.ToString())), "cardid · 0–11"));

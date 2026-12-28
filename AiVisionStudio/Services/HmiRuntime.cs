@@ -24,6 +24,19 @@ public partial class MainViewModel
     private (long Start, int Intervals, double Fps) _previewRate;
     public bool IsCycling => _cycleCancellation != null;
     internal Func<CancellationToken, Task<bool>> ConfirmCaptureResume { get; set; }
+    internal Func<string, CancellationToken, Task<bool>> ConfirmInspectionFault { get; set; }
+    internal RunHealth LastRunHealth { get; private set; }
+
+    private async Task<bool> AcknowledgeInspectionAsync(InspectionCycle cycle, CancellationToken token)
+    {
+        Status = cycle.PendingAlarm;
+        if (ConfirmInspectionFault == null || !await ConfirmInspectionFault(Status, token) || token.IsCancellationRequested)
+            return false;
+        cycle.Acknowledge(_engine.Context);
+        Status = cycle.Message;
+        Log(Status);
+        return true;
+    }
     internal OpContext HmiContext => _engine.Context;
     internal CancellationToken HmiCycleToken => _cycleCancellation?.Token ?? default;
     internal CancellationToken HmiFrameToken => _interactiveCancellation?.Token ?? default;
@@ -75,6 +88,12 @@ public partial class MainViewModel
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
                     ReportStartupError("模型准备失败，请检查模型、预处理文件和推理设备：" + ex.Message);
+                    return Status;
+                }
+                try { await PrepareSharedArchivesAsync(cancellation.Token); }
+                catch (Exception ex) when (!cancellation.IsCancellationRequested)
+                {
+                    ReportStartupError("无法完成循环存图准备，请检查归档目录及文件权限。" + ex.Message);
                     return Status;
                 }
             }
@@ -195,6 +214,10 @@ public partial class MainViewModel
                 Log($"图像队列已就绪，等待外部触发：{string.Join("、", queuedCameras.Select(d => d.Name))}");
             if (checkDevices) SetCycleState(cancellation);
             StartConfiguredHeartbeats(devices, signalDevice);
+            bool triggered = !UseNativeKernel && Operations.FirstOrDefault()?.Driver == "ES Device Exchange" &&
+                InspectionCycle.IsTrigger(Operations[0]);
+            LastRunHealth = DeviceRuntime.RunHealth = new RunHealth(SelectedProgram?.Name, triggered);
+            LastRunHealth.StartSampling();
             HasRunCurrentProject = true;
             // 自检后已排除的离线相机不能中断其余设备的拍照等待。
             var optIds = devices.Where(d => d.Enabled && d.Protocol == DeviceProfile.OptProtocol)
@@ -216,11 +239,26 @@ public partial class MainViewModel
                 }
                 multiRunning = !UseNativeKernel && Operations.FirstOrDefault()?.Driver == MultiShotSession.Trigger;
                 long before = queues?.Taken ?? 0;
-                try { if (!interrupted) await RunInteractiveAsync(false, signals != null); }
+                try
+                {
+                    if (!interrupted)
+                    {
+                        if (!triggered) LastRunHealth.StartFrame();
+                        await RunInteractiveAsync(false, signals != null);
+                    }
+                }
                 finally { DeviceRuntime.ModbusProgramCommand = null; }
                 if (IsExecutionPaused || cancellation.IsCancellationRequested) break;
                 checkOpt?.Invoke();
                 var lost = DeviceRuntime.InterruptedDevices(devices, Log);
+                if (triggered && _engine.Context.Inspection is { PendingAlarm: not null } alarm)
+                {
+                    // No polling or automatic reconnect while the operator is checking the failed part.
+                    await DeviceRuntime.EndCameraBatchAsync();
+                    needPrepare = inspectionCameras.Length > 0;
+                    if (!await AcknowledgeInspectionAsync(alarm, cancellation.Token)) break;
+                    if (lost.Length == 0) continue;
+                }
                 if (lost.Length > 0)
                 {
                     if (queues != null)
@@ -281,6 +319,8 @@ public partial class MainViewModel
         }
         finally
         {
+            DeviceRuntime.RunHealth?.Stop();
+            DeviceRuntime.RunHealth = null;
             if (sorter != null)
             {
                 try
@@ -630,6 +670,7 @@ internal sealed class HmiStateChangedEventArgs : EventArgs
 public sealed class HmiRuntimeBridge : IHmiRuntimeContext, IDisposable
 {
     private readonly MainViewModel _vm;
+    internal MainViewModel MonitorSource => _disposed || _disconnectedReason != null ? null : _vm;
     private readonly Dictionary<string, object> _values = new(StringComparer.Ordinal);
     private readonly Dictionary<int, Mat> _images = new();
     private readonly Dictionary<int, PointCloud> _clouds = new();

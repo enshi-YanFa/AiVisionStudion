@@ -18,6 +18,9 @@ public sealed class StudioSettings
     public int StartupDelayMs {get;set;}=1000;
     public bool FastMode {get;set;}
     public bool KeepTensorRtWarm {get;set;}
+    public int ArchiveWarningGiB { get; set; } = 10;
+    public int ArchiveReserveGiB { get; set; } = 1;
+    public double SharedArchiveCapacityGiB { get; set; } = 800;
     public int DecimalPlaces {get;set;}=3;
     public static string SettingsPath=>Path.Combine(AppContext.BaseDirectory,"UserData","studio-settings.json");
     public static StudioSettings Current {get;private set;}=new();
@@ -30,6 +33,11 @@ public sealed class StudioSettings
     }
     public void Validate(bool checkFile=true)
     {
+        _ = ProductionArchive.CapacityBytes(SharedArchiveCapacityGiB);
+        if (ArchiveWarningGiB < 0 || ArchiveReserveGiB < 0)
+            throw new ArgumentException("生产存图预警和预留空间不能为负数。");
+        if (ArchiveWarningGiB > 0 && ArchiveWarningGiB < ArchiveReserveGiB)
+            throw new ArgumentException("生产存图预警空间不能小于预留空间。");
         if(StartupDelayMs<0||StartupDelayMs>3600000)throw new ArgumentException("启动延时须为 0..3600000 毫秒");
         if(DecimalPlaces<3||DecimalPlaces>6)throw new ArgumentException("小数位数须在 3..6 范围");
         if((RunOnStartup||OpenHmiOnStartup)&&!LoadProjectOnStartup)throw new ArgumentException("自动运行或自动打开 HMI 需要启用自动加载工程");

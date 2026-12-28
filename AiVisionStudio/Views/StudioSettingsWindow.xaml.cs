@@ -29,7 +29,7 @@ public sealed partial class StudioSettingsWindow : Window
     /// <summary>提交文本绑定并拒绝转换失败的字段，避免旧数值被误保存。</summary>
     private void CommitFields()
     {
-        foreach (var field in new[] { ProjectPathBox, ProgramNameBox, StartupDelayBox, DecimalPlacesBox })
+        foreach (var field in new[] { ProjectPathBox, ProgramNameBox, StartupDelayBox, DecimalPlacesBox, SharedCapacityBox, ArchiveWarningBox, ArchiveReserveBox })
         {
             field.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
             if (Validation.GetHasError(field))

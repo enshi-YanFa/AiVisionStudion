@@ -88,6 +88,7 @@
                 <MenuItem Header="平铺图像窗口" Click="OnTileImages" />
                 <MenuItem Header="恢复默认布局" Click="OnResetLayout" />
                 <MenuItem Header="日志管理" Click="OnShowLog" />
+                <MenuItem Header="连续运行监控…" Click="OnShowRunHealth" />
                 <MenuItem Header="全局变量管理" Click="OnManageGlobals" />
                 <MenuItem Header="配方管理" Click="OnManageRecipes" />
                 <MenuItem Header="HMI 运行界面" Click="OnShowHmi" InputGestureText="F8" />
@@ -910,6 +911,9 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <DockPanel>
+                    <TextBlock x:Name="StorageAlert" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11"
+                               Foreground="{StaticResource Warn}" Cursor="Hand" MouseLeftButtonUp="OnShowRunHealth"
+                               ToolTip="查看连续运行监控" Margin="8,0,0,0" Visibility="Collapsed" />
                     <TextBlock x:Name="Ei400Text" DockPanel.Dock="Right" MaxWidth="250" VerticalAlignment="Center"
                                MouseLeftButtonUp="OnEi400" Cursor="Hand" Margin="8,0,0,0" FontSize="11"
                                TextTrimming="CharacterEllipsis" Visibility="Collapsed" />

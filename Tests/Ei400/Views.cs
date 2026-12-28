@@ -30,6 +30,22 @@ internal static partial class Program
                 editor.ShowPage(5);
                 if (only)
                 {
+                    var protectedEditor = new DeviceConfigWindow(vm);
+                    var deviceList = (ListBox)protectedEditor.FindName("_list");
+                    for (int station = 0; station < 5; station++)
+                    {
+                        deviceList.SelectedIndex = station;
+                        Flush();
+                        Check(protectedEditor.Devices[station].KeepCameraParameters &&
+                            ((TextBlock)protectedEditor.FindName("KeepCameraNote")).Visibility == Visibility.Visible &&
+                            !((TextBox)protectedEditor.FindName("_areaCameraIndex")).IsEnabled &&
+                            !((TextBox)protectedEditor.FindName("_hikExposure")).IsEnabled &&
+                            ((GroupBox)protectedEditor.FindName("HikStrobeSection")).Visibility == Visibility.Collapsed,
+                            "capture camera settings are not protected");
+                        if (station == 0) Draw(protectedEditor, "passive-camera", 1024, 768);
+                    }
+                    protectedEditor.Close();
+                    Console.WriteLine("All five camera editors show hardware parameter protection. No enumeration, board or camera connection.");
                     Check(editor.ReadOnlyCardPanel.IsVisible || editor.ReadOnlyCardPanel.Visibility == Visibility.Visible, "read only fields");
                     Check(editor.Navigation.Visibility == Visibility.Collapsed && editor.PassiveFields.Children.Count == 5, "pure capture controls");
                     Draw(editor, "passive-save", 1024, 760);
@@ -207,6 +223,10 @@ internal static partial class Program
                 return;
             }
             var manager = new DeviceConfigWindow(vm);
+            Flush();
+            Check(!manager.Devices[0].KeepCameraParameters &&
+                ((TextBlock)manager.FindName("KeepCameraNote")).Visibility == Visibility.Collapsed &&
+                ((TextBox)manager.FindName("_hikExposure")).IsEnabled, "camera guard leaked into normal project");
             Check(manager.CatalogGroups.Any(g => g.Entries.Any(e => e.Protocol == board.Protocol)), "Device catalog");
             var list = (ListBox)manager.FindName("_list");
             list.SelectedIndex = 4;

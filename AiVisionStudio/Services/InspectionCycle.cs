@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Models;
@@ -18,6 +19,24 @@ internal sealed class InspectionCycle
     private string _fault;
     private bool _configuring;
     private string _statusVariable;
+    private bool _verifyTrigger, _pauseOnFault, _writeStarted;
+    private ushort _expected;
+    private int _timeoutMs;
+    private long _acceptedAt;
+    private ReplyDeadline _deadline;
+    private ProductTraceOptions _traceOptions;
+    internal ProductTrace Product { get; private set; }
+    internal string PendingAlarm { get; private set; }
+    internal bool Expired => _deadline?.Expired == true;
+    internal string TimeoutMessage => $"整件检测已超过 {_timeoutMs} ms，未发送本次写请求";
+
+    internal void Acknowledge(OpContext context)
+    {
+        if (PendingAlarm == null) return;
+        PendingAlarm = _fault = null;
+        // Confirmation does not rearm the station. A later PLC sample must be zero.
+        Status(context, "已确认报警，等待触发回零");
+    }
     public bool Accepted { get; private set; }
     public bool Rearmed { get; private set; }
     public string Message { get; private set; }
@@ -39,7 +58,13 @@ internal sealed class InspectionCycle
         Multi?.Fault(context, this, _device);
         _latched = true;
         Accepted = false;
-        _fault = (_configuring ? "启动校验未通过，请检查配置：" : "检测报警，等待触发回零：") + reason;
+        if (_pauseOnFault && !_configuring)
+        {
+            PendingAlarm ??= "检测暂停，等待人工确认。" + reason +
+                (_writeStarted ? " 已尝试回传，请核对 PLC 收件及计数，禁止自动补发。" : "");
+            _fault = PendingAlarm;
+        }
+        else _fault = (_configuring ? "启动校验未通过，请检查配置：" : "检测报警，等待触发回零：") + reason;
         Status(context, _fault);
     }
 
@@ -49,6 +74,7 @@ internal sealed class InspectionCycle
         _configuring = true;
         Rearmed = false;
         Accepted = false;
+        _writeStarted = false;
         _epoch = null;
         var previous = Multi;
         // Keep the unfinished part on a preflight failure, without writing to a changed device.
@@ -79,7 +105,8 @@ internal sealed class InspectionCycle
             return devices.SingleOrDefault(d => d.Id == key || d.Name == key)
                 ?? throw new ArgumentException("未配置检测设备：" + key);
         }
-        _device = Find(ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode));
+        var parameters = ParamBag.FromYaml(ops[0].ParametersRaw as YamlNode);
+        _device = Find(parameters);
         if (_device.Protocol != "Modbus TCP") throw new ArgumentException("检测触发需要 Modbus TCP 客户端");
         _device.Validate();
         if (ops[0].Driver == MultiShotSession.Trigger)
@@ -87,6 +114,21 @@ internal sealed class InspectionCycle
             if (devices.Any(d => d.IsCaptureSignalSource))
                 throw new ArgumentException("多拍触发不能同时启用服务器拍照指令源");
             _multiSettings = MultiShotSession.Validate(_device, ops);
+        }
+        else
+        {
+            _traceOptions = ProductTraceOptions.Read(parameters, _device);
+            const string verify = "Verify Trigger Before Reply", pause = "Pause On Fault", timeout = "Inspection Timeout Ms";
+            foreach (var key in new[] { verify, pause, timeout })
+                if (parameters.Bindings.ContainsKey(key) || parameters.Globals.ContainsKey(key))
+                    throw new ArgumentException("检测保护参数须设置固定值：" + key);
+            _verifyTrigger = Flag(verify);
+            _pauseOnFault = Flag(pause);
+            _timeoutMs = parameters.Int(timeout, parameters.Has(timeout) ? -1 : 0);
+            if (_timeoutMs is < 0 or > 3600000) throw new ArgumentException("整件回传时限须为 0–3600000 ms");
+
+            bool Flag(string key) => !parameters.Has(key) ? false : bool.TryParse(parameters.Str(key), out var value)
+                ? value : throw new ArgumentException("检测保护参数无效：" + key);
         }
         if (_device.MonitorsHeartbeat && _device.HeartbeatRegister == _device.Register)
             throw new ArgumentException("心跳与检测触发寄存器不能相同");
@@ -99,7 +141,7 @@ internal sealed class InspectionCycle
         }
     }
 
-    private void CheckAddress(DeviceProfile device, int unit, int address, int length)
+    internal void CheckAddress(DeviceProfile device, int unit, int address, int length)
     {
         if (_device.Id != device.Id || _device.UnitId != unit || _device.Protocol != device.Protocol ||
             _device.Port != device.Port || !string.Equals(_device.Host, device.Host, StringComparison.OrdinalIgnoreCase))
@@ -107,6 +149,8 @@ internal sealed class InspectionCycle
         bool Overlap(int register) => register >= address && register - address < length;
         if (Overlap(_device.Register) || _device.MonitorsHeartbeat && Overlap(_device.HeartbeatRegister))
             throw new ArgumentException("回传区域与触发或心跳地址重叠，请检查零起始地址");
+        if (_traceOptions?.Overlaps(address, length) == true)
+            throw new ArgumentException("回传区域与工件编码寄存器重叠");
     }
 
     private sealed record SavedCloud(string Path, long Length, DateTime Written, byte[] Hash);
@@ -154,6 +198,7 @@ internal sealed class InspectionCycle
 
     public bool Poll(OpContext context, int trigger, int pollDelayMs = DefaultPollDelayMs)
     {
+        if (PendingAlarm != null) throw new InvalidOperationException(PendingAlarm);
         if (trigger is < 1 or > 65535) throw new ArgumentException("检测触发值须在 1–65535，0 用于复位");
         var read = _device.Copy();
         read.RegisterCount = 1;
@@ -179,8 +224,23 @@ internal sealed class InspectionCycle
             return false;
         }
         _latched = Accepted = true;
+        _expected = (ushort)trigger;
+        _acceptedAt = Stopwatch.GetTimestamp();
+        runtime.RunHealth?.StartFrame();
+        if (_traceOptions != null)
+        {
+            Product = new ProductTrace(_traceOptions, context);
+            Product.Bind(context, _device);
+        }
         Status(context, "检测中");
         return true;
+    }
+
+    internal string FinishProduct(string status, string error)
+    {
+        var item = Product;
+        Product = null;
+        return item?.Publish(status, error);
     }
 
     internal bool SampleHeartbeat(OpContext context)
@@ -234,17 +294,85 @@ internal sealed class InspectionCycle
             throw new InvalidOperationException("本次触发已失效或检测期间心跳中断，禁止回传");
     }
 
-    public byte[] Write(OpContext context, DeviceProfile device, byte[] pdu, int address, int count)
+    public byte[] Write(OpContext context, DeviceProfile device, byte[] pdu, int address, int count, string[] text = null)
     {
         CheckAddress(device, device.UnitId, address, count);
         if (Multi?.Overlaps(address, count) == true)
             throw new ArgumentException("普通回传不能覆盖多拍握手寄存器");
         device.Validate();
         VerifyHeartbeat(context);
-        // Validate again after waiting for other transactions and establishing the socket.
-        var reply = context.DeviceRuntime.ExchangeModbusAsync(device, pdu,
-            context.CancellationToken, () => VerifyHeartbeat(context)).GetAwaiter().GetResult();
-        VerifyHeartbeat(context);
-        return reply;
+        var product = Product;
+        var verifyCode = product?.Options.Verify == true ? product : null;
+        TriggerCheck? check = _verifyTrigger || verifyCode != null
+            ? new((ushort)_device.Register, _expected, verifyCode, _verifyTrigger) : null;
+        // Check again after any queue wait, reconnect and trigger read, before handing the write to TCP.
+        bool started = false, confirmed = false;
+        try
+        {
+            var reply = context.DeviceRuntime.ExchangeModbusAsync(device, pdu,
+                context.CancellationToken, BeforeSend, check).GetAwaiter().GetResult();
+            confirmed = reply.AsSpan().SequenceEqual(pdu.AsSpan(0, 5));
+            VerifyHeartbeat(context);
+            return reply;
+        }
+        finally
+        {
+            if (started) product?.RecordWrite(address, count, pdu, text, confirmed);
+        }
+
+        void BeforeSend()
+        {
+            VerifyHeartbeat(context);
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (_timeoutMs > 0 && (Stopwatch.GetElapsedTime(_acceptedAt).TotalMilliseconds >= _timeoutMs ||
+                _deadline?.TryDisarm() == false))
+                throw new IOException(TimeoutMessage); // Local deadline, not a transport timeout.
+            started = _writeStarted = true;
+        }
+    }
+
+    internal void ArmDeadline(CancellationTokenSource execution)
+    {
+        if (_timeoutMs == 0 || !Accepted || _writeStarted || _deadline != null) return;
+        var left = _timeoutMs - Stopwatch.GetElapsedTime(_acceptedAt).TotalMilliseconds;
+        _deadline = new ReplyDeadline(execution, Math.Max(0, (int)Math.Ceiling(left)));
+    }
+
+    internal void ReleaseDeadline()
+    {
+        _deadline?.Dispose();
+        _deadline = null;
+    }
+
+    // The deadline may cancel cooperative work only until the write starts. Never abandon an
+    // outstanding receipt because the pre-send budget ran out, and never cancel the next run.
+    private sealed class ReplyDeadline : IDisposable
+    {
+        private readonly CancellationTokenSource _clock = new();
+        private readonly CancellationTokenRegistration _registration;
+        private int _state; // 0 running, 1 write started or finished, 2 expired
+        internal bool Expired => Volatile.Read(ref _state) == 2;
+        internal bool TryDisarm() => Interlocked.CompareExchange(ref _state, 1, 0) != 2;
+
+        internal ReplyDeadline(CancellationTokenSource execution, int remainingMs)
+        {
+            _registration = _clock.Token.Register(() =>
+            {
+                if (Interlocked.CompareExchange(ref _state, 2, 0) != 0) return;
+                // A device cancellation callback must not crash the timer thread. The
+                // execution thread still handles the expired condition and blocks the write.
+                try { execution.Cancel(); }
+                catch (AggregateException ex) { Trace.TraceError("整件超时取消回调失败：" + ex); }
+            });
+            if (remainingMs == 0) _clock.Cancel();
+            else _clock.CancelAfter(remainingMs);
+        }
+
+        public void Dispose()
+        {
+            TryDisarm();
+            _registration.Dispose();
+            _clock.Dispose();
+        }
     }
 }

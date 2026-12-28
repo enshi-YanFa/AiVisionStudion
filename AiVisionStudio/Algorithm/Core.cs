@@ -435,7 +435,13 @@ public class OpContext
     }
     internal IReadOnlyList<string> CheckFailures { get; set; } = [];
     public IReadOnlyList<AiVisionStudio.Services.DeviceProfile> Devices { get; set; } = Array.Empty<AiVisionStudio.Services.DeviceProfile>();
-    public AiVisionStudio.Services.DeviceRuntime DeviceRuntime {get;internal set;}=new();
+    // 并行子程序在启动前会接收父级设备会话，无需为每一件再分配一套空的设备表。
+    private AiVisionStudio.Services.DeviceRuntime _deviceRuntime;
+    public AiVisionStudio.Services.DeviceRuntime DeviceRuntime
+    {
+        get => LazyInitializer.EnsureInitialized(ref _deviceRuntime);
+        internal set => _deviceRuntime = value;
+    }
     internal AiVisionStudio.Services.InspectionCycle Inspection { get; set; }
     internal AiVisionStudio.Services.ReplayInspection Replay { get; set; }
     internal AiVisionStudio.Services.ShotTiming Shot { get; set; }

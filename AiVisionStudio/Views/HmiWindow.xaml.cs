@@ -127,6 +127,13 @@ public sealed partial class HmiWindow : Window
             _runtimePages.Items.Add(item);
         }
         _runtimePages.Visibility = _runtimePages.Items.Count > 1 && !_locked ? Visibility.Visible : Visibility.Collapsed;
+        _runtimeHealth.Visibility = !_locked && _runtime is HmiRuntimeBridge { MonitorSource: not null }
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnShowRunHealth(object sender, RoutedEventArgs e)
+    {
+        if (!_locked && _runtime is HmiRuntimeBridge { MonitorSource: { } vm }) RunHealthWindow.Open(this, vm);
     }
 
     /// <summary>主动刷新绑定数据和组件状态。</summary>
@@ -243,6 +250,8 @@ public sealed partial class HmiWindow : Window
     }
     private void RefreshStatusText()
     {
+        _storageAlert.Text = (_runtime as HmiRuntimeBridge)?.MonitorSource?.DeviceRuntime.RunHealth?.SpaceAlert ?? "";
+        _storageAlert.Visibility = _storageAlert.Text.Length == 0 || IsDesignMode ? Visibility.Collapsed : Visibility.Visible;
         if (Surface?.Errors.Count > 0) SetStatus(Surface.Errors[^1]);
         else _status.Text = IsDesignMode ? "设计模式 · Ctrl 多选 · 拖动/方向键移动 · Ctrl+S 保存 · Ctrl+Z 撤销" : _runtime?.Status ?? "运行模式";
     }
@@ -316,6 +325,7 @@ public sealed partial class HmiWindow : Window
                 return true;
             case "IcRoundLockOpen": case "lockScreen":
                 _locked = true;
+                foreach (var monitor in OwnedWindows.OfType<RunHealthWindow>().ToArray()) monitor.Close();
                 _runtimeUnlock.Visibility = Visibility.Visible;
                 if (Surface != null) Surface.IsHitTestVisible = false;
                 SetStatus("界面已锁定，点击右下角“解锁”恢复操作");

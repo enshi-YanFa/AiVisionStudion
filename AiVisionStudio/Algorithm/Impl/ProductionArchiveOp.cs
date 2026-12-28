@@ -18,67 +18,84 @@ public sealed class ProductionArchiveOp : IOperator
         return (mode, rendered, slot);
     }
 
+    internal static string ResolveDirectory(OpContext ctx, ParamBag parameters)
+    {
+        var configured = parameters.Str("Directory", "./" + ArchiveFolderName);
+        // Some projects already live inside the default archive directory.
+        if ((Path.TrimEndingDirectorySeparator(configured) is ArchiveFolderName or "./" + ArchiveFolderName or @".\" + ArchiveFolderName) &&
+            string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(ctx.ProjectDir)), ArchiveFolderName, StringComparison.OrdinalIgnoreCase))
+            configured = ".";
+        var directory = ctx.ResolveOutputPath(configured);
+        return string.IsNullOrWhiteSpace(directory) ? throw new ArgumentException("请选择归档目录") : directory;
+    }
+
     public bool Run(OpContext ctx, ParamBag parameters)
     {
         var (mode, rendered, slot) = ReadImageSelection(parameters);
         if (mode is not ("2D" or "3D")) throw new ArgumentException("存图模式应为 2D 或 3D");
         bool is3D = mode == "3D";
+        SetOutputs(ctx, "", rendered);
+        ctx.Vars.Set("Warning", false);
+        ctx.Vars.Set("Message", "");
         var fields = new ArchiveFields(parameters);
+        var product = ctx.Inspection?.Product;
         if (!fields.ShouldSave)
         {
-            SetOutputs(ctx, "", rendered);
+            product?.RecordStation(mode, fields.Passed, null, fields.TraceFields());
             ctx.Log("未满足存图条件，已跳过本件", false);
             return true;
         }
         var capturedAt = fields.CaptureTime(ctx.FrameStartedAt);
 
-        var configuredDirectory = parameters.Str("Directory", "./" + ArchiveFolderName);
-        // The default is relative to the project, which may already live inside 生产存图.
-        if ((Path.TrimEndingDirectorySeparator(configuredDirectory) is ArchiveFolderName or "./" + ArchiveFolderName or @".\" + ArchiveFolderName) &&
-            string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(ctx.ProjectDir)), ArchiveFolderName, StringComparison.OrdinalIgnoreCase))
-            configuredDirectory = ".";
-        var directory = ctx.ResolveOutputPath(configuredDirectory);
-        if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("请选择归档目录");
+        var directory = ResolveDirectory(ctx, parameters);
 
         int quality = parameters.Int("JPEG Quality", 90);
         if (quality is < 1 or > 100) throw new ArgumentOutOfRangeException("JPEG Quality", "JPEG 质量范围为 1 至 100");
         string role = rendered ? "结果图.jpg" : "原图.jpg";
         string retention = parameters.Str("Retention Mode", "Time");
+        var settings = StudioSettings.Current;
         const long bytesPerGb = 1L << 30;
         long maxBytes = 10 * bytesPerGb;
+        bool shared = retention == "Capacity" && parameters.Bool("Use Shared Capacity");
         if (retention == "Capacity")
         {
-            double gb = parameters.Dbl("Max Size GB", parameters.Has("Max Size GB") ? double.NaN : 10);
-            double bytes = gb * bytesPerGb;
-            if (!double.IsFinite(bytes) || bytes < 1 || bytes >= (double)long.MaxValue)
-                throw new ArgumentOutOfRangeException("Max Size GB", "归档容量上限须为有效正数（GB），且至少能容纳 1 字节");
-            maxBytes = (long)bytes;
+            double gib = shared
+                ? settings.SharedArchiveCapacityGiB
+                : parameters.Dbl("Max Size GB", parameters.Has("Max Size GB") ? double.NaN : 10);
+            maxBytes = ProductionArchive.CapacityBytes(gib);
         }
         var schedule = ArchiveSchedule.Read(parameters);
         var options = new ProductionArchiveOptions(directory, parameters.Int("Retention Days", 10),
             RetentionMode: retention, MaxBytes: maxBytes)
         {
             Schedule = schedule,
+            UseSharedCapacity = shared,
+            ReserveBytes = settings.ArchiveReserveGiB * bytesPerGb,
+            WarningBytes = settings.ArchiveWarningGiB * bytesPerGb,
             DirectDirectory = parameters.Bool("Direct Directory", false)
         };
         var shift = schedule.At(capturedAt);
         var (caption, stem) = fields.Render(capturedAt, mode, Path.GetFileNameWithoutExtension(role), shift);
+        var traceFields = product != null ? fields.TraceFields() : null;
+        if (product != null) stem = product.ImageStem(mode, fields.Passed);
         var file = ProductionArchive.SaveImage(options, capturedAt, mode, fields.Passed, role, stem, path =>
         {
             if (is3D)
                 CloudArchiveImages.Write(ctx, slot, parameters.Int("Raw IM", 0), rendered, quality, path, caption, ctx.CancellationToken);
             else
                 ProductionImages2D.Write(ctx, slot, rendered, quality, path, caption, ctx.CancellationToken);
-        }, ctx.CancellationToken);
+        }, ctx.CancellationToken, out long writtenBytes);
 
         SetOutputs(ctx, file, rendered);
+        product?.RecordStation(mode, fields.Passed, file, traceFields);
+        ctx.DeviceRuntime?.RunHealth?.RecordArchive(directory, writtenBytes, options.DirectDirectory);
         ctx.Log("生产存图完成：" + file, false);
-        var warning = ProductionArchive.TakeMaintenanceWarning(directory, options.DirectDirectory);
-        if (!string.IsNullOrEmpty(warning))
+        var warning = ProductionArchive.ReadWarnings(directory, options.DirectDirectory, out bool log);
+        if (warning != null)
         {
             ctx.Vars.Set("Warning", true);
             ctx.Vars.Set("Message", warning);
-            ctx.Log(warning, false);
+            if (log) ctx.Log(warning, false);
         }
         return true;
     }
