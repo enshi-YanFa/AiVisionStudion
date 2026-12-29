@@ -164,6 +164,7 @@ internal static class Program
     private static void CheckEngine()
     {
         CheckWorkerLifetime(false);
+        CheckPipeline(2);
         CheckPipeline(6);
         CheckPipeline(24);
         Run(1);

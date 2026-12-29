@@ -54,6 +54,7 @@ public partial class MainViewModel
         var rows = devices.Select(d => d.Copy()).ToList();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>();
+        var boardOwners = new HashSet<(string Protocol, int Number)>();
         var optOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {
@@ -61,6 +62,8 @@ public partial class MainViewModel
             if (!names.Add(row.Name.Trim()) || !ids.Add(row.Id))
                 throw new ArgumentException("设备名或标识重复：" + row.Name);
             row.Name = row.Name.Trim();
+            if (row.Enabled && DigitalIo.IsBoard(row.Protocol) && !boardOwners.Add((row.Protocol, row.IoBoardIndex)))
+                throw new ArgumentException($"本地板卡重复配置：{row.Protocol} 设备号 {row.IoBoardIndex}");
             if (row.Enabled && row.Protocol == DeviceProfile.OptProtocol)
             {
                 row.SerialNumber = row.SerialNumber?.Trim() ?? "";
@@ -94,7 +97,7 @@ public partial class MainViewModel
         BeforeEdit();
         Put(ManagementPrograms(), "es_devices", json);
         AfterEdit();
-        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or SsznParameterOp.DriverName)
+        if (SelectedOperation?.Driver is "ES Device Acquire" or "ES Device Exchange" or "Read I/O" or "Write I/O" or "Wait I/O" or SsznParameterOp.DriverName)
             LoadParams();
         Status = stopped ? "设备配置已应用，已停止变更或移除的监听。需要使用新配置时请连接 / 启动。"
             : "设备配置已应用，保存工程后持久化";
@@ -132,8 +135,9 @@ public partial class MainViewModel
                 }
                 if (testConnection)
                 {
+                    snapshot.InspectTriggerOnConnect = true;
                     bool opened = await DeviceRuntime.ConnectAreaCameraAsync(snapshot, cancellation.Token);
-                    Status = opened ? $"{snapshot.Name} 已连接" : "连接已停止";
+                    Status = opened ? $"{snapshot.Name} 已连接{snapshot.TriggerProbe.Notice(snapshot)}" : "连接已停止";
                     return;
                 }
                 if (snapshot.Protocol == "海康 MVS") DeviceRuntime.BeginCameraBatch();
@@ -210,6 +214,13 @@ public partial class MainViewModel
     /// <summary>将已保存的设备配置引用插入当前流程，配置本身不复制到算子。</summary>
     public void AddDeviceOperation(DeviceProfile device)
     {
+        if (!device.IsAreaCamera && (device.Category == "I/O" || DigitalIo.IsBoard(device.Protocol) || device.Protocol == "虚拟 I/O") && DigitalIo.Supports(device))
+        {
+            if (DigitalIo.Count(device, false) == 0) throw new ArgumentException("此设备没有 DI，请在工具箱添加写入 IO 算子");
+            InsertDeviceOperation(device, "Read I/O", device.Name + "读取IO",
+                new YamlMappingNode { { "Target", device.Id }, { "Line", "All" } });
+            return;
+        }
         var capture = device.CanAcquire;
         var action = device.Protocol switch
         {

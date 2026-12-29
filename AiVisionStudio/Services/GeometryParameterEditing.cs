@@ -76,6 +76,34 @@ public partial class MainViewModel
     }
     private bool _geometryParameterReload;
 
+    // Store one gesture as a single undo step, without replacing unrelated bindings.
+    public void SetFrameRegion(OpenCvSharp.Rect? rectangle)
+    {
+        if (!CanEdit || HasParameterErrors || SelectedOperation?.Driver != Algorithm.Impl.ImageFrameMeanOp.DriverName)
+            throw new InvalidOperationException("请先停止运行并修正无效参数");
+        var patch = new Dictionary<string,string> { ["FrameROI"]=rectangle.HasValue ? "true" : "false" };
+        if (rectangle is { } r)
+        {
+            if (r.X<0 || r.Y<0 || r.Width<=0 || r.Height<=0) throw new ArgumentException("帧平均 ROI 无效");
+            patch["FrameX"]=r.X.ToString(CultureInfo.InvariantCulture);
+            patch["FrameY"]=r.Y.ToString(CultureInfo.InvariantCulture);
+            patch["FrameWidth"]=r.Width.ToString(CultureInfo.InvariantCulture);
+            patch["FrameHeight"]=r.Height.ToString(CultureInfo.InvariantCulture);
+        }
+        if (AllParameterNodes.Any(n=>n.IsBound && patch.ContainsKey(n.Name)))
+            throw new InvalidOperationException("ROI 参数已绑定，不能通过绘制覆盖");
+        var root=ProjectFile.Clone(SelectedOperation.ParametersRaw as YamlNode) as YamlMappingNode ?? new();
+        var values=GetChild(root,"value") as YamlMappingNode ?? new();
+        foreach(var (key,value) in patch) values.Children[key]=new YamlScalarNode(value);
+        root.Children["value"]=values;
+        BeforeEdit();
+        SelectedOperation.ParametersRaw=root;
+        SelectedOperation.RuntimeSummary="";
+        AfterEdit();
+        LoadParamsForGeometry();
+        Status=rectangle.HasValue ? "帧平均 ROI 已更新" : "已恢复全图";
+    }
+
     /// <summary>Adds one completed drawing. No parameters change while a gesture is pending.</summary>
     public ParameterNode AppendRoiGeometry(string kind,YamlMappingNode patch)
     {

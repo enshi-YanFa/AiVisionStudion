@@ -27,7 +27,9 @@ public sealed partial class DeviceConfigWindow : Window
     public IReadOnlyList<CatalogGroup> CatalogGroups { get; }
     public IReadOnlyList<string> TriggerModes { get; } = ["连续", "软触发", "硬触发"];
     public IReadOnlyList<string> TriggerSources { get; } = ["Line0", "Line1", "Line2", "Line3", "EncoderModuleOut"];
-    public IReadOnlyList<string> TriggerSelectors { get; } = ["FrameStart", "FrameBurstStart", "LineStart"];
+    public IReadOnlyDictionary<string, string> TriggerSelectors => DeviceProfile.TriggerSelectorLabels;
+    public IReadOnlyDictionary<string, string> ContinuousSelectors { get; } = new Dictionary<string, string>
+        { ["FrameStart"] = "单帧触发", ["FrameBurstStart"] = "多帧触发" };
     public IReadOnlyList<string> TriggerActivations { get; } = ["RisingEdge", "FallingEdge"];
     public IReadOnlyList<string> ParityModes { get; } = ["n", "e", "o", "m", "s"];
 
@@ -40,7 +42,7 @@ public sealed partial class DeviceConfigWindow : Window
     private bool _updatingCameraChoices;
     private CancellationTokenSource _cancel;
     private bool _busy;
-    internal bool IsBusy => _busy;
+    internal bool IsBusy => _busy || _ioWindow?.IsWriting == true;
     private bool _closeAfter;
     private bool _closed;
     private enum OperationScope { Device, EditorOnly, CameraParameters }
@@ -55,6 +57,8 @@ public sealed partial class DeviceConfigWindow : Window
             Devices.Add(device.Copy());
 
         InitializeComponent();
+        _TriggerSelectors.ItemContainerGenerator.StatusChanged += (_, _) => RefreshTriggerChoices();
+        _TriggerSelectors.DropDownOpened += (_, _) => RefreshTriggerChoices();
         WindowScreenBehavior.Attach(this);
         DataContext = this;
         _listenerTimer.Tick += (_, _) => RefreshListenerStatus();
@@ -88,7 +92,7 @@ public sealed partial class DeviceConfigWindow : Window
         return
         [
             Group("通信", "串口", "TCP 客户端", "TCP 服务器", "UDP"),
-            Group("I/O", "虚拟 I/O"),
+            Group("I/O", "Modbus TCP", DigitalIo.Bdaq, DigitalIo.Pci7230, DigitalIo.Pci7250, DigitalIo.Gpio, "虚拟 I/O"),
             Group("Modbus", "Modbus RTU 主站", "Modbus RTU 从站", "Modbus TCP", "Modbus TCP 服务器"),
             Group("PLC", PlcSdkBridge.ProtocolTypes.Keys.ToArray()),
             Group("相机", "海康 MVS", DeviceProfile.OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "SDK 适配器")
@@ -177,12 +181,54 @@ public sealed partial class DeviceConfigWindow : Window
         _modbusResponse.Clear();
         _modbusRequest.Text = "03 00 00 00 01";
         _editor.DataContext = _list.SelectedItem;
+        if (_list.SelectedItem is DeviceProfile { IsLineScan: true })
+            _status.Text = "此旧配方仍按已保存的线扫参数运行，普通触发选项不覆盖该设置。";
         _details.Visibility = _list.SelectedItem == null ? Visibility.Collapsed : Visibility.Visible;
         _empty.Visibility = _list.SelectedItem == null ? Visibility.Visible : Visibility.Collapsed;
         RefreshSections();
     }
 
-    /// <summary>等待协议绑定更新后显示适用字段。</summary>
+    private void OnQueryIoLines(object sender, RoutedEventArgs e) => Start(async (p, token) =>
+    {
+        if (!p.Enabled || !p.IsAreaCamera) throw new ArgumentException("请先选择启用的相机");
+        var details = await new CameraIoDriver(_vm.DeviceRuntime, p).DescribeAsync(token);
+        token.ThrowIfCancellationRequested();
+        _status.Text = "已读取线路，未修改线路方向和输出源";
+        MessageBox.Show(this, details, p.Name + " · 相机线路", MessageBoxButton.OK, MessageBoxImage.Information);
+    }, "查询相机线路");
+
+
+    private void OnSetIoRoutes(object sender, RoutedEventArgs e) => Start(async (profile, token) =>
+    {
+        if (!profile.Enabled || !profile.IsAreaCamera || DigitalIo.Count(profile, true) == 0)
+            throw new ArgumentException("请先填写启用相机的输出映射");
+        if (MessageBox.Show(this, $"将把 {profile.Name} 的输出线路切换到 {profile.IoCameraOutputs}。可能改变现场电平或替换闪光灯信号。请确认负载已隔离、路线正确。继续？",
+            "设置相机输出源", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await new CameraIoDriver(_vm.DeviceRuntime, profile).ConfigureAsync(token);
+        _status.Text = "相机输出源已设置并回读。相机断电重启后可能需重新设置。";
+    }, "设置相机输出源");
+
+    private void OnIoMonitor(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        Ready();
+        var profile = (_list.SelectedItem as DeviceProfile)?.Copy() ?? throw new ArgumentException("请选择设备");
+        profile.Validate();
+        if (DigitalIo.Count(profile, false) + DigitalIo.Count(profile, true) == 0)
+            throw new ArgumentException("请先配置相机 DI 或 DO 线路");
+        if (_ioWindow?.IsVisible == true)
+        {
+            if (_ioWindow.DeviceId == profile.Id && _ioWindow.IsCurrent) { _ioWindow.Activate(); return; }
+            _ioWindow.Close();
+        }
+        var snapshot = System.Text.Json.JsonSerializer.Serialize(profile);
+        bool Current() => ReferenceEquals(_root, _vm.SelectedProgram?.Root) &&
+            Devices.Any(d => d.Id == profile.Id && System.Text.Json.JsonSerializer.Serialize(d) == snapshot);
+        _ioWindow = new IoMonitorWindow(_vm, profile, DirectoryPath(), Current) { Owner = this };
+        _ioWindow.Closed += (_, _) => _ioWindow = null;
+        _ioWindow.Show();
+    });
+    private IoMonitorWindow _ioWindow;
+
     private void OnProtocolChanged(object sender, SelectionChangedEventArgs e)
     {
         // 绑定回写早于下一 Dispatcher 轮；此时再显示对应协议的参数区。
@@ -231,7 +277,15 @@ public sealed partial class DeviceConfigWindow : Window
             : "等待对端写入本机保持寄存器。该值应定期变化，重复写入同一个值不会刷新心跳。";
         Show(HeartbeatUdpHint, protocol == "UDP");
         Show(HeartbeatUdpPortRow, protocol == "UDP" && device.NativeDriver != "Udp");
-        Show(RegistersSection, plc || protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站" or "虚拟 I/O");
+        Show(RegistersSection, plc || protocol is "Modbus TCP" or "Modbus TCP 服务器" or "Modbus RTU 主站" or "Modbus RTU 从站" );
+        Show(IoSection, device != null && DigitalIo.Supports(device));
+        Show(IoRange, DigitalIo.IsModbus(protocol) || protocol is DigitalIo.Bdaq or DigitalIo.Gpio);
+        Show(IoCoils, DigitalIo.IsModbus(protocol));
+        Show(IoBoard, DigitalIo.IsBoard(protocol));
+        Show(IoGpio, protocol == DigitalIo.Gpio);
+        Show(IoCamera, device?.IsAreaCamera == true);
+        Show(IoPolarity, device?.IsAreaCamera == true || DigitalIo.IsBoard(protocol));
+        Show(IoLoop, protocol == "虚拟 I/O");
         Show(SerialSection, protocol is "串口" or "Modbus RTU 主站" or "Modbus RTU 从站");
         Show(PlcSdkSection, plc);
         Show(AdapterSection, protocol == "SDK 适配器");
@@ -253,11 +307,53 @@ public sealed partial class DeviceConfigWindow : Window
         }
     }
 
+    private void OnAreaTriggerModeChanged(object sender, SelectionChangedEventArgs e) => RefreshTriggerChoices();
+
+    private bool _syncingSelector;
+
+    private void OnTriggerSelectorChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncingSelector && sender is ComboBox { DataContext: DeviceProfile device, SelectedValue: string key })
+            device.TriggerSelector = key;
+    }
+
+    private void RefreshTriggerChoices()
+    {
+        if (_TriggerActivations == null || _list.SelectedItem is not DeviceProfile { IsAreaCamera: true } p) return;
+        var mode = _areaTriggerMode.SelectedItem as string ?? p.TriggerMode;
+        _TriggerSources.IsEnabled = _TriggerActivations.IsEnabled = mode == "硬触发";
+        var continuous = mode == "连续";
+        // 切换列表时不能把临时空选项写回配方，尤其是之前选了行触发的设备。
+        if (_syncingSelector) return;
+        _syncingSelector = true;
+        try
+        {
+            var choices = continuous ? ContinuousSelectors : TriggerSelectors;
+            if (!ReferenceEquals(_TriggerSelectors.ItemsSource, choices))
+                _TriggerSelectors.ItemsSource = choices;
+            var selected = continuous && p.TriggerSelector is not ("FrameStart" or "FrameBurstStart")
+                ? "FrameStart" : p.TriggerSelector;
+            if (!Equals(_TriggerSelectors.SelectedValue, selected))
+                _TriggerSelectors.SelectedValue = selected;
+        }
+        finally { _syncingSelector = false; }
+        foreach (var item in TriggerSelectors)
+        {
+            if (_TriggerSelectors.ItemContainerGenerator.ContainerFromItem(item) is not ComboBoxItem option) continue;
+            var reason = continuous ? null : p.TriggerProbe.Reason(p, item.Key);
+            option.IsEnabled = reason == null;
+            option.ToolTip = reason;
+            ToolTipService.SetShowOnDisabled(option, true);
+            option.Opacity = reason == null ? 1 : 0.45;
+        }
+    }
+
     private void RefreshListenerStatus()
     {
         var device = _list.SelectedItem as DeviceProfile;
         bool server = device?.Protocol is "TCP 服务器" or "Modbus TCP 服务器";
         bool camera = device?.IsAreaCamera == true;
+        if (camera) RefreshTriggerChoices();
         bool modbusClient = device?.Protocol == "Modbus TCP";
         bool standby = device?.Protocol == "深视3D" && SsznNativeSession.IsStandby(_vm.DeviceRuntime, device);
         bool showStatus = server || camera || modbusClient || standby;
@@ -289,9 +385,16 @@ public sealed partial class DeviceConfigWindow : Window
         }
         if (!showStatus) return;
         ListenerStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+        if (camera && _vm.DeviceRuntime.IsConnected(device) && device.TriggerProbe.NeedsConfiguration(device))
+        {
+            ListenerStatusText.Text = "相机已连接" + device.TriggerProbe.Notice(device);
+            ListenerStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+            return;
+        }
         if (device.Protocol == DeviceProfile.OptProtocol)
         {
             var (state, detail) = _vm.DeviceRuntime.OptStatus(device);
+            if (_vm.DeviceRuntime.IsConnected(device)) state += device.TriggerProbe.Notice(device);
             ListenerStatusText.Text = string.IsNullOrWhiteSpace(detail) ? state : state + "\n" + detail.Trim();
             if (state is "已离线" or "连接失败" or "重连中" or "采集异常")
                 ListenerStatusText.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
@@ -305,7 +408,7 @@ public sealed partial class DeviceConfigWindow : Window
         }
         if (camera)
         {
-            ListenerStatusText.Text = _vm.DeviceRuntime.IsConnected(device) ? "相机已连接" : "相机未连接";
+            ListenerStatusText.Text = _vm.DeviceRuntime.IsConnected(device) ? "相机已连接" + device.TriggerProbe.Notice(device) : "相机未连接";
             return;
         }
         if (modbusClient)
@@ -374,6 +477,7 @@ public sealed partial class DeviceConfigWindow : Window
         if (_list.SelectedItem == null) return;
         StartCore(async (profile, _) =>
         {
+            if (_ioWindow?.DeviceId == profile.Id) _ioWindow.Close();
             await _vm.DisconnectDeviceAsync(profile);
             _status.Text = "设备已断开";
         }, "断开设备", capture: false, scope: OperationScope.EditorOnly);
@@ -383,6 +487,11 @@ public sealed partial class DeviceConfigWindow : Window
     private void OnAcquire(object sender, RoutedEventArgs e) =>
         Start(async (profile, token) =>
         {
+            if (profile.TriggerProbe.NeedsConfiguration(profile))
+            {
+                _status.Text = "触发配置未就绪，请选择相机支持的触发方式后重新点击“连接 / 启动”。";
+                return;
+            }
             await _vm.AcquireDeviceAsync(profile, token, ShowCameraWarning);
             if (!token.IsCancellationRequested)
                 _status.Text = _vm.Status;
@@ -571,6 +680,8 @@ public sealed partial class DeviceConfigWindow : Window
     {
         if (_busy)
             throw new InvalidOperationException("请等待当前操作完成");
+        if (_ioWindow?.IsWriting == true)
+            throw new InvalidOperationException("请等待 I/O 调试输出完成");
         if (!_vm.CanEdit)
             throw new InvalidOperationException("请先停止工程运行");
         if (!ReferenceEquals(_root, _vm.SelectedProgram?.Root))
@@ -648,8 +759,10 @@ public sealed partial class DeviceConfigWindow : Window
                 profile.Validate();
             cancellation = _cancel = new CancellationTokenSource();
             SetBusy(true);
-            _status.Text = capture && profile.IsAreaCamera && profile.TriggerMode == "硬触发"
-                ? $"等待硬触发（{profile.TriggerSource} / {profile.TriggerActivation} / {profile.TriggerSelector}）；点击停止结束等待"
+            _status.Text = capture && profile.IsLineScan && profile.TriggerMode == "硬触发"
+                ? "等待线扫触发和整帧图像，点击停止结束等待"
+                : capture && profile.IsAreaCamera && profile.TriggerMode == "硬触发"
+                ? $"等待硬触发（{profile.TriggerSource} / {profile.TriggerActivation} / {TriggerSelectors.GetValueOrDefault(profile.TriggerSelector ?? "", profile.TriggerSelector)}）；点击停止结束等待"
                 : capture && profile.Protocol == "深视3D" && profile.TriggerMode == "硬触发"
                 ? "等待深视控制器批次触发（外部 I/O）及扫描完成，点击停止结束等待"
                 : $"正在{operation}…";
@@ -700,6 +813,12 @@ public sealed partial class DeviceConfigWindow : Window
     /// <summary>忙碌时先请求停止，待 SDK 释放资源后再关闭窗口。</summary>
     private void OnWindowClosing(object sender, CancelEventArgs e)
     {
+        if (_ioWindow?.IsWriting == true)
+        {
+            e.Cancel = true;
+            _ioWindow.Close();
+            return;
+        }
         if (!_busy)
             return;
 

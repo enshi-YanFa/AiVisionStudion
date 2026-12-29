@@ -1,0 +1,51 @@
+project_version: 2
+layout:
+  - {IM: 0, title: IO 联调, zIndex: 1, left: 0, top: 0, width: 100, height: 100}
+devices:
+  order: [46bb40fc-1666-4356-a1bf-78bf501f4500]
+  define:
+    46bb40fc-1666-4356-a1bf-78bf501f4500:
+      driver: IOEmulator
+      version: 1
+      enabled: true
+      name: 虚拟工位
+      parameters:
+        value: {}
+programs:
+  default: main
+  recipe: []
+  variables: []
+  define:
+    main:
+      resultView: 0
+      operations:
+        order:
+          - 46bb40fc-1666-4356-a1bf-78bf501f4501
+          - 46bb40fc-1666-4356-a1bf-78bf501f4502
+          - 46bb40fc-1666-4356-a1bf-78bf501f4503
+        define:
+          46bb40fc-1666-4356-a1bf-78bf501f4501:
+            driver: Wait I/O
+            name: 等待 DI0 工件到位
+            version: 1
+            enabled: true
+            comment: 先打开设备配置里的 I/O 监控，启动流程后点击 DI00 脉冲。等待超时为 0 时可手动停止。
+            parameters:
+              value: {Target: 虚拟工位, Line: 0, Wait for: Rise, Timeout: 0, 消抖时间(ms): 20}
+          46bb40fc-1666-4356-a1bf-78bf501f4502:
+            driver: Read I/O
+            name: 读取全部输入
+            version: 1
+            enabled: true
+            parameters:
+              value: {Target: 虚拟工位, Line: All}
+          46bb40fc-1666-4356-a1bf-78bf501f4503:
+            driver: Write I/O
+            name: DO1 完成脉冲 500 ms
+            version: 1
+            enabled: true
+            parameters:
+              value:
+                Target: 虚拟工位
+                脉冲时长(ms): 500
+                Value: {DO 1: High}

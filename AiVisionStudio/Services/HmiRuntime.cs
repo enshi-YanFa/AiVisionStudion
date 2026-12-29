@@ -588,6 +588,16 @@ public sealed class HmiRuntimeBridge : IHmiRuntimeContext, IDisposable
     {
         if (_disposed) return null;
         if (string.IsNullOrWhiteSpace(reference)) return null;
+        if (reference.StartsWith("$io.di/", StringComparison.Ordinal) || reference.StartsWith("$io.do/", StringComparison.Ordinal))
+        {
+            bool output = reference[5] == 'o';
+            string name = reference[7..];
+            var p = _vm.ReadDevices().FirstOrDefault(d => d.Enabled && (d.Name == name || d.Id == name));
+            if (p == null || !DigitalIo.Supports(p)) return null;
+            var session = _vm.DeviceRuntime;
+            if (p.Protocol == "虚拟 I/O") return output ? session.ReadVirtualOutputs(p) : session.ReadVirtualInputs(p);
+            return session.IoStates.TryGetValue((p.Id, output), out var sample) && Environment.TickCount64 - sample.Time <= 5000 ? sample.Bits : null;
+        }
         if (reference == "$runState") return !IsRunning ? "已停止" :
             _vm.HmiFrameToken.IsCancellationRequested || _vm.HmiCycleToken.IsCancellationRequested ? "停止中" : "运行中";
         if (reference == "$recipe") return LoadRecipe() is JsonObject recipe ? JsonValueToObject(recipe["recipe"]) : null;

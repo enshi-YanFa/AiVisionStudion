@@ -6,11 +6,29 @@
             <local:ParameterNumberConverter x:Key="ParameterNumberDisplay" />
         </ResourceDictionary>
     </UserControl.Resources>
+    <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Text="{Binding SectionTitle}" Foreground="{StaticResource Accent}" FontSize="12" Margin="0,8,0,2">
+        <TextBlock.Style>
+            <Style TargetType="TextBlock">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding SectionTitle}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </TextBlock.Style>
+    </TextBlock>
     <Grid x:Name="Root" Visibility="{Binding IsVisible, Converter={StaticResource ToolBooleanVisibility}}" IsEnabled="{Binding IsEnabled}">
         <Grid x:Name="Leaf" MinHeight="39">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition x:Name="LabelColumn" Width="49*" /><ColumnDefinition Width="51*" /><ColumnDefinition Width="23" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <TextBlock x:Name="LeafLabel" Text="{Binding DisplayName}" VerticalAlignment="Center" Margin="0,10,7,10" TextTrimming="CharacterEllipsis" ToolTip="{Binding LabelHint}" />
+            <DockPanel x:Name="LabelArea" Margin="0,0,5,0" Background="Transparent" MouseRightButtonUp="OnCaptureMenu"
+                       ToolTipService.ShowOnDisabled="True" ToolTip="{Binding LabelHint}">
+                <Button x:Name="CaptureActions" DockPanel.Dock="Right" Style="{StaticResource ToolIconButton}" Width="24"
+                        Visibility="{Binding CaptureOverride, Converter={StaticResource ToolBooleanVisibility}}"
+                        ToolTip="当前算子已单独设置，点击恢复或复制" Click="OnCaptureMenu" AutomationProperties.Name="已修改参数的操作">
+                    <Ellipse Width="7" Height="7" Fill="{StaticResource Accent}" />
+                </Button>
+                <TextBlock x:Name="LeafLabel" Text="{Binding DisplayName}" VerticalAlignment="Center" Margin="0,10,2,10" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
             <Grid Grid.Column="1" Margin="0,5,0,5" VerticalAlignment="Center">
                 <TextBox x:Name="TextValue" Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditValue}">
                     <TextBox.Style>
@@ -83,9 +101,9 @@
             <TextBox x:Name="MultilineValue" Grid.Row="1" Grid.ColumnSpan="4" Visibility="Collapsed" Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      Style="{StaticResource ToolTextBox}" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas" FontSize="12"
                      MinHeight="180" MaxHeight="350" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" IsEnabled="{Binding CanEditValue}" Margin="0,0,0,5" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding ModelClassHint}" ToolTip="{Binding ModelClassHint}"
+            <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding FieldHint}" ToolTip="{Binding FieldHint}"
                        Foreground="{StaticResource TextDim}" TextWrapping="Wrap" MaxHeight="70" FontSize="12" Margin="0,0,0,6"
-                       Visibility="{Binding HasModelClassHint, Converter={StaticResource ToolBooleanVisibility}}" />
+                       Visibility="{Binding HasFieldHint, Converter={StaticResource ToolBooleanVisibility}}" />
             <TextBlock Grid.Row="2" Grid.ColumnSpan="4" Text="{Binding Error}" Foreground="{StaticResource Fail}" TextWrapping="Wrap" FontSize="11" Margin="0,0,0,5" Visibility="{Binding HasError, Converter={StaticResource ToolBooleanVisibility}}" />
         </Grid>
         <Grid x:Name="Group" Visibility="Collapsed">
@@ -150,6 +168,7 @@
             <local:StructuredParameterEditor x:Name="MatrixValue" />
         </StackPanel>
     </Grid>
+    </DockPanel>
     <UserControl.Style>
         <Style TargetType="UserControl"><Style.Triggers><DataTrigger Binding="{Binding IsVisible}" Value="False"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style>
     </UserControl.Style>

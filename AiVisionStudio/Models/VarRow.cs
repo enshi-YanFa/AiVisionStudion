@@ -10,6 +10,7 @@ namespace AiVisionStudio.Models;
 public class VarRow
 {
     public string Name { get; set; } = "";
+    public string DisplayName { get => field ?? Name; internal set; }
     public string Type { get; set; } = "";
     public string Value { get; set; } = "";
     public bool IsFail => Value != null && (Value.Contains("NG") || Value.Contains("False"));

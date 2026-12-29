@@ -312,7 +312,7 @@ public sealed class HmiInspector : UserControl
         }
         if (kind == "StudioIO")
         {
-            var panel = Section("IO 设置", true); Number(panel, "灯大小", "option.round.size", 30, 1, 500); Color(panel, "默认灯颜色", "option.round.defaultColor"); Color(panel, "选中灯颜色", "option.round.selectColor"); Color(panel, "文字颜色", "option.text.color"); Number(panel, "字号", "option.text.fontSize", 20, 1, 200);
+            var panel = Section("IO 设置", true); String(panel, "设备名（留空使用原绑定）", "option.ioDevice"); Number(panel, "灯大小", "option.round.size", 30, 1, 500); Color(panel, "默认灯颜色", "option.round.defaultColor"); Color(panel, "选中灯颜色", "option.round.selectColor"); Color(panel, "文字颜色", "option.text.color"); Number(panel, "字号", "option.text.fontSize", 20, 1, 200);
             if (e.GetNode("option.IO") is JsonArray groups) for (int i = 0; i < groups.Count; i++) { var path = $"option.IO[{i}]"; String(panel, "分组名称 " + (i + 1), path + ".label.dataset"); Color(panel, "标题颜色", path + ".label.color"); Number(panel, "标题字号", path + ".label.fontSize", 20, 1, 200); Color(panel, "标题背景", path + ".label.backGroundColor"); Color(panel, "内容背景", path + ".main.backGroundColor"); }
         }
     }

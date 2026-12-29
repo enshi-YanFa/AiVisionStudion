@@ -14,7 +14,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     internal bool IsAreaCamera => Protocol is "海康 MVS" or OptProtocol;
     internal bool CanAcquire => IsAreaCamera || Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "深视3D" or "SDK 适配器";
     public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信"];
-    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", .. PlcSdkBridge.ProtocolTypes.Keys];
+    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", DigitalIo.Bdaq, DigitalIo.Pci7230, DigitalIo.Pci7250, DigitalIo.Gpio, "串口", "SDK 适配器", .. PlcSdkBridge.ProtocolTypes.Keys];
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     private string _name = "设备1", _category = "相机", _protocol = "图像文件";
     public string Name
@@ -62,10 +62,16 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public string SerialNumber { get; set; } = "";
     public int OptPacketSize { get; set; }
     public long OptPacketDelay { get; set; } = -1;
+    public LineScanSettings LineScan { get; set; } = new();
+    internal bool IsLineScan => IsAreaCamera && LineScan?.Enabled == true;
     private string _triggerMode = "连续";
+    // 工程始终保存普通采集模式；线扫运行状态由帧、行两个开关推导。
+    [JsonPropertyName("TriggerMode")]
+    public string SavedTriggerMode { get => _triggerMode; set => TriggerMode = value; }
+    [JsonIgnore]
     public string TriggerMode
     {
-        get => _triggerMode;
+        get => IsLineScan ? LineScan.Mode : _triggerMode;
         set
         {
             if (_triggerMode == value) return;
@@ -111,6 +117,15 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public double SsznEncoderMmPerPulse { get; set; }
 
 
+    internal static IReadOnlyDictionary<string, string> TriggerSelectorLabels { get; } = new Dictionary<string, string>
+    {
+        ["FrameStart"] = "单帧触发",
+        ["FrameBurstStart"] = "多帧触发",
+        ["LineStart"] = "行触发"
+    };
+    // 仅设备配置窗口的手动连接允许保留未就绪的连接，采集及启动检查必须严格校验。
+    internal bool InspectTriggerOnConnect { get; set; }
+    [JsonIgnore] internal TriggerProbe TriggerProbe { get; } = new();
     public string TriggerSelector { get; set; } = "FrameStart";
 
     // FrameStart：整帧触发
@@ -141,6 +156,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     internal long CaptureStarted { get; set; }
     internal TimeSpan CaptureRemaining => TimeSpan.FromMilliseconds(CaptureBudgetMs) - System.Diagnostics.Stopwatch.GetElapsedTime(CaptureStarted);
     public double? Gain { get; set; }
+    internal CameraAdjustments Adjustments { get; set; } = new();
     public int UnitId { get; set; } = 1;
     public int Register
     {
@@ -176,14 +192,31 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public string TypeName { get; set; } = "";
     public string OptionsJson { get; set; } = "{}";
     public string NativeDriver { get; set; } = "";
+    public int IoInputBase { get; set; }
+    public int IoOutputBase { get; set; }
+    public int IoInputs { get; set; } = 16;
+    public int IoOutputs { get; set; } = 16;
+    public bool IoReadCoils { get; set; }
+    public int IoPollMs { get; set; } = 20;
+    public bool IoLoopback { get; set; }
+    public string IoInputNames { get; set; } = "";
+    public string IoOutputNames { get; set; } = "";
+    public int IoBoardIndex { get; set; }
+    public string IoDriverPath { get; set; } = "";
+    public string IoGpioType { get; set; } = "";
+    public string IoInvertInputs { get; set; } = "";
+    public string IoInvertOutputs { get; set; } = "";
+    public string IoCameraInputs { get; set; } = "";
+    public string IoCameraOutputs { get; set; } = "";
     public string NativeParametersJson { get; set; } = "{}";
     public event PropertyChangedEventHandler PropertyChanged;
     private void Changed([CallerMemberName] string property = null) => PropertyChanged?.Invoke(this, new(property));
-    /// <summary>配置字段均为值类型或不可变字符串；拍摄快照保留原值，并与界面的变更订阅分离。</summary>
+    /// <summary>复制可编辑的线扫设置；拍摄快照保留原值，并与界面的变更订阅分离。</summary>
     public DeviceProfile Copy()
     {
         var snapshot = (DeviceProfile)MemberwiseClone();
         snapshot.PropertyChanged = null;
+        snapshot.LineScan = LineScan == null ? new() : LineScan with { };
         return snapshot;
     }
     /// <summary>执行公共约束和当前协议约束；具体 GenICam 枚举由相机 SDK 校验。</summary>
@@ -204,6 +237,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             (InspectionDeadlineMs <= 0 || ReplyDeadlineMs < InspectionDeadlineMs || ReplyDeadlineMs > 3600000))
             throw new ArgumentException("检测和回传时限须同时为 0，或满足 0 < 检测时限 ≤ 回传时限 ≤ 3600000 ms");
 
+        if (DigitalIo.Supports(this)) DigitalIo.Validate(this);
         ValidateCamera();
         ValidateSszn();
         ValidateTransport();
@@ -302,10 +336,11 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             throw new ArgumentException("奥普特 GigE 包长须在 -1 到 65535 之间，包间隔不得小于 -1。");
         if (Gain is double gain && !double.IsFinite(gain))
             throw new ArgumentException("相机增益须为有限值");
+        if (IsLineScan) { LineScan.Validate(); return; }
         if (TriggerMode is not ("连续" or "软触发" or "硬触发"))
             throw new ArgumentException("相机触发模式须为连续、软触发或硬触发");
-        if (string.IsNullOrWhiteSpace(TriggerSelector))
-            throw new ArgumentException("请选择触发选择器（面阵通常使用 FrameStart 或 FrameBurstStart）");
+        if (TriggerMode != "连续" && string.IsNullOrWhiteSpace(TriggerSelector))
+            throw new ArgumentException("请选择单帧触发、多帧触发或行触发");
         if (TriggerMode == "硬触发" && (string.IsNullOrWhiteSpace(TriggerSource) || string.IsNullOrWhiteSpace(TriggerActivation)))
             throw new ArgumentException("硬触发须指定输入源和有效边沿");
     }

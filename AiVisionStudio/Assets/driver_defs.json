@@ -28496,6 +28496,286 @@
       },
       {
         "field": "basic",
+        "name": "Fusion",
+        "display_name": "融合模式",
+        "type": "enum",
+        "default": "普通平均",
+        "items": [
+          "普通平均",
+          "去极值平均",
+          "中值融合",
+          "加权平均",
+          "多曝光融合"
+        ],
+        "translate": false
+      },
+      {
+        "field": "basic",
+        "name": "Weights",
+        "display_name": "各帧权重（逗号分隔）",
+        "type": "string",
+        "default": "1,1",
+        "depends": {
+          "Fusion": "加权平均"
+        }
+      },
+      {
+        "field": "basic",
+        "name": "FrameROI",
+        "display_name": "使用帧平均 ROI",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "FrameUse",
+        "display_name": "ROI 用途",
+        "type": "enum",
+        "items": [
+          "仅帧平均",
+          "仅图像配准",
+          "帧平均＋图像配准"
+        ],
+        "default": "帧平均＋图像配准",
+        "depends": {
+          "FrameROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "FrameX",
+        "display_name": "ROI 左上角 X",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 100000,
+        "depends": {
+          "FrameROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "FrameY",
+        "display_name": "ROI 左上角 Y",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 100000,
+        "depends": {
+          "FrameROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "FrameWidth",
+        "display_name": "ROI 宽度",
+        "type": "int",
+        "default": 256,
+        "min": 1,
+        "max": 100000,
+        "depends": {
+          "FrameROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "FrameHeight",
+        "display_name": "ROI 高度",
+        "type": "int",
+        "default": 256,
+        "min": 1,
+        "max": 100000,
+        "depends": {
+          "FrameROI": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "Align",
+        "display_name": "自动对齐（首帧基准）",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "AlignFailure",
+        "display_name": "配准失败处理",
+        "type": "enum",
+        "items": [
+          "跟随剔除异常帧",
+          "剔除失败帧",
+          "直接报错"
+        ],
+        "default": "跟随剔除异常帧",
+        "depends": {
+          "Align": true
+        }
+      },
+      {
+        "name": "AlignmentMode",
+        "display_name": "配准方式",
+        "field": "basic",
+        "type": "enum",
+        "items": [
+          "原始全图配准",
+          "金字塔快速配准"
+        ],
+        "translate": false,
+        "default": "原始全图配准",
+        "depends": {
+          "Align": true
+        }
+      },
+      {
+        "name": "AlignScale",
+        "display_name": "配准缩小倍数",
+        "field": "basic",
+        "type": "enum",
+        "items": [
+          "2",
+          "4",
+          "8"
+        ],
+        "translate": false,
+        "default": "4",
+        "depends": {
+          "Align": true,
+          "AlignmentMode": "金字塔快速配准"
+        }
+      },
+      {
+        "field": "basic",
+        "name": "SubPixel",
+        "display_name": "亚像素对齐",
+        "type": "bool",
+        "default": true,
+        "depends": {
+          "Align": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "MaxShift",
+        "display_name": "最大位移 (px)",
+        "type": "float",
+        "default": 3.0,
+        "depends": {
+          "Align": true
+        },
+        "min": 0.1,
+        "max": 100
+      },
+      {
+        "field": "basic",
+        "name": "MinResponse",
+        "display_name": "最低配准响应",
+        "type": "float",
+        "default": 0.2,
+        "depends": {
+          "Align": true
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "field": "basic",
+        "name": "Reject",
+        "display_name": "剔除异常帧",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "MaxDelta",
+        "display_name": "平均亮度最大偏差 (0~255)",
+        "type": "int",
+        "default": 30,
+        "depends": {
+          "Reject": true
+        },
+        "min": 0,
+        "max": 255
+      },
+      {
+        "field": "basic",
+        "name": "MinValid",
+        "display_name": "最少有效帧数",
+        "type": "int",
+        "default": 2,
+        "depends": {
+          "Reject": true
+        },
+        "min": 2,
+        "max": 31
+      },
+      {
+        "field": "basic",
+        "name": "Quality",
+        "display_name": "图像质量统计",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "Denoise",
+        "display_name": "自适应降噪",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "DenoiseStrength",
+        "display_name": "降噪强度 (%)",
+        "type": "int",
+        "default": 50,
+        "depends": {
+          "Denoise": true
+        },
+        "min": 0,
+        "max": 100
+      },
+      {
+        "field": "basic",
+        "name": "LocalContrast",
+        "display_name": "局部对比度增强 (CLAHE)",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "field": "basic",
+        "name": "ClipLimit",
+        "display_name": "对比度限制",
+        "type": "float",
+        "default": 2.0,
+        "depends": {
+          "LocalContrast": true
+        },
+        "min": 0.1,
+        "max": 40
+      },
+      {
+        "field": "basic",
+        "name": "Grid",
+        "display_name": "每边分块数",
+        "type": "int",
+        "default": 8,
+        "depends": {
+          "LocalContrast": true
+        },
+        "min": 2,
+        "max": 32
+      },
+      {
+        "field": "basic",
+        "name": "Workers",
+        "display_name": "并行数 (0 自动)",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 32
+      },
+      {
+        "field": "basic",
         "name": "SuppressHighlights",
         "display_name": "反光抑制",
         "type": "bool",
@@ -28541,6 +28821,47 @@
       },
       {
         "field": "basic",
+        "name": "LightingMode",
+        "display_name": "校正方式",
+        "type": "enum",
+        "default": "动态背景",
+        "items": [
+          "动态背景",
+          "标准平场"
+        ],
+        "translate": false,
+        "depends": {
+          "CorrectLighting": true
+        }
+      },
+      {
+        "field": "basic",
+        "name": "WhiteSlot",
+        "display_name": "白场图像槽 IM",
+        "type": "int",
+        "default": 30,
+        "depends": {
+          "CorrectLighting": true,
+          "LightingMode": "标准平场"
+        },
+        "min": 0,
+        "max": 31
+      },
+      {
+        "field": "basic",
+        "name": "DarkSlot",
+        "display_name": "暗场图像槽 IM",
+        "type": "int",
+        "default": 31,
+        "depends": {
+          "CorrectLighting": true,
+          "LightingMode": "标准平场"
+        },
+        "min": 0,
+        "max": 31
+      },
+      {
+        "field": "basic",
         "name": "Sigma",
         "display_name": "背景高斯标准差 (px)",
         "type": "int",
@@ -28548,7 +28869,8 @@
         "min": 4,
         "max": 1024,
         "depends": {
-          "CorrectLighting": true
+          "CorrectLighting": true,
+          "LightingMode": "动态背景"
         }
       },
       {
@@ -28761,6 +29083,116 @@
         "name": "HighlightPercent",
         "type": "float",
         "display_name": "输入高亮像素 (%)"
+      },
+      {
+        "name": "ValidCount",
+        "type": "int",
+        "display_name": "有效帧数"
+      },
+      {
+        "name": "RejectedCount",
+        "type": "int",
+        "display_name": "剔除帧数"
+      },
+      {
+        "name": "OffsetX",
+        "type": "float",
+        "display_name": "末次有效配准 X 偏移(px)"
+      },
+      {
+        "name": "OffsetY",
+        "type": "float",
+        "display_name": "末次有效配准 Y 偏移(px)"
+      },
+      {
+        "name": "AlignResponse",
+        "type": "float",
+        "display_name": "末次有效配准响应值"
+      },
+      {
+        "name": "MaxOffset",
+        "type": "float",
+        "display_name": "最大测得偏移(px)"
+      },
+      {
+        "name": "DarkPercent",
+        "type": "float",
+        "display_name": "黑场比例(%)"
+      },
+      {
+        "name": "NoiseEstimate",
+        "type": "float",
+        "display_name": "噪声估计(8位等效)"
+      },
+      {
+        "name": "Sharpness",
+        "type": "float",
+        "display_name": "清晰度(拉普拉斯方差)"
+      },
+      {
+        "name": "ElapsedMs",
+        "type": "float",
+        "display_name": "耗时(ms)"
+      },
+      {
+        "name": "CheckMs",
+        "type": "float",
+        "display_name": "图像检查耗时 (ms)"
+      },
+      {
+        "name": "RejectMs",
+        "type": "float",
+        "display_name": "异常帧判断耗时 (ms)"
+      },
+      {
+        "name": "AlignMs",
+        "type": "float",
+        "display_name": "自动对齐耗时 (ms)"
+      },
+      {
+        "name": "FusionMs",
+        "type": "float",
+        "display_name": "多帧融合耗时 (ms)"
+      },
+      {
+        "name": "QualityMs",
+        "type": "float",
+        "display_name": "质量统计耗时 (ms)"
+      },
+      {
+        "name": "DenoiseMs",
+        "type": "float",
+        "display_name": "自适应降噪耗时 (ms)"
+      },
+      {
+        "name": "HighlightsMs",
+        "type": "float",
+        "display_name": "反光抑制耗时 (ms)"
+      },
+      {
+        "name": "LightingMs",
+        "type": "float",
+        "display_name": "光照校正耗时 (ms)"
+      },
+      {
+        "name": "ContrastMs",
+        "type": "float",
+        "display_name": "局部对比度耗时 (ms)"
+      },
+      {
+        "name": "DefectsMs",
+        "type": "float",
+        "display_name": "缺陷增强耗时 (ms)"
+      },
+      {
+        "name": "OutputMs",
+        "type": "float",
+        "display_name": "图像输出耗时 (ms)"
+      },
+      {
+        "name": "AlignFallbacks",
+        "type": "int",
+        "display_name": "回退全图配准帧数"
       }
     ],
     "parameter_values": {
@@ -28768,11 +29200,37 @@
       "IM In": 0,
       "IM In2": 1,
       "IM Out": 2,
+      "Fusion": "普通平均",
+      "Weights": "1,1",
+      "FrameROI": false,
+      "FrameUse": "帧平均＋图像配准",
+      "FrameX": 0,
+      "FrameY": 0,
+      "FrameWidth": 256,
+      "FrameHeight": 256,
+      "AlignFailure": "跟随剔除异常帧",
+      "Align": false,
+      "SubPixel": true,
+      "MaxShift": 3.0,
+      "MinResponse": 0.2,
+      "Reject": false,
+      "MaxDelta": 30,
+      "MinValid": 2,
+      "Quality": false,
+      "Denoise": false,
+      "DenoiseStrength": 50,
+      "LocalContrast": false,
+      "ClipLimit": 2.0,
+      "Grid": 8,
+      "Workers": 0,
       "SuppressHighlights": false,
       "CorrectLighting": false,
       "EnhanceDefects": false,
       "Threshold": 220,
       "Compression": 50,
+      "LightingMode": "动态背景",
+      "WhiteSlot": 30,
+      "DarkSlot": 31,
       "Sigma": 120,
       "Target": 128,
       "Strength": 65,
@@ -28787,7 +29245,9 @@
       "X": 0,
       "Y": 0,
       "Width": 256,
-      "Height": 256
+      "Height": 256,
+      "AlignmentMode": "原始全图配准",
+      "AlignScale": "4"
     },
     "parameter_bind": {},
     "source": {
@@ -204736,6 +205196,7 @@
     "window": "basic",
     "driver": "Wait I/O",
     "params": [
+      {"field": "basic", "type": "int", "min": 0, "max": 3600000, "name": "消抖时间(ms)", "default": 0},
       {
         "field": "basic",
         "type": "enum",
@@ -204773,6 +205234,7 @@
     ],
     "outputs": [],
     "parameter_values": {
+      "消抖时间(ms)": 0,
       "Target": "",
       "Line": 0,
       "Wait for": "Low",
@@ -205069,6 +205531,7 @@
     "window": "basic",
     "driver": "Write I/O",
     "params": [
+      {"field": "basic", "type": "int", "min": 0, "max": 3600000, "name": "脉冲时长(ms)", "default": 0},
       {
         "field": "basic",
         "type": "enum",
@@ -205238,6 +205701,7 @@
     ],
     "outputs": [],
     "parameter_values": {
+      "脉冲时长(ms)": 0,
       "Target": "",
       "Value": {
         "DO 0": "NoChange",
@@ -205824,11 +206288,18 @@
       },
       { "field": "basic", "name": "TriggerMode", "display_name": "触发模式", "type": "enum", "items": ["连续", "软触发", "硬触发"], "translate": false },
       { "field": "basic", "name": "TriggerSource", "display_name": "硬触发输入源", "type": "enum", "items": ["Line0", "Line1", "Line2", "Line3", "EncoderModuleOut"], "translate": false },
-      { "field": "basic", "name": "TriggerSelector", "display_name": "触发选择器", "type": "enum", "items": ["FrameStart", "FrameBurstStart", "LineStart"], "translate": false },
-      { "field": "basic", "name": "TriggerActivation", "display_name": "硬触发有效边沿", "type": "enum", "items": ["RisingEdge", "FallingEdge"], "translate": false },
-      { "field": "basic", "name": "ExposureUs", "display_name": "曝光 (μs，0 保持)", "type": "float", "min": 0 },
-      {"field":"basic","name":"BurstCount","display_name":"采集数量（每通道）","type":"int","min":1,"max":32,"default":1},
-      {"field":"basic","name":"BurstIntervalMs","display_name":"帧间等待 (ms)","type":"int","min":0,"max":60000,"default":0}
+      { "field": "basic", "name": "TriggerSelector", "display_name": "触发方式", "type": "enum", "items": ["FrameStart", "FrameBurstStart", "LineStart"], "translate": false },
+      { "field": "basic", "name": "TriggerActivation", "display_name": "触发有效边沿", "type": "enum", "items": ["RisingEdge", "FallingEdge"], "translate": false },
+      { "field": "basic", "name": "ExposureUs", "display_name": "曝光时间 (μs)", "type": "float", "min": 0 },
+      {"field":"basic","name":"BurstCount","display_name":"采集数量","type":"int","min":1,"max":32,"default":1},
+      {"field":"basic","name":"BurstIntervalMs","display_name":"帧间等待 (ms)","type":"int","min":0,"max":60000,"default":0},
+      {"field":"advance","name":"TimeoutMs","display_name":"采集超时 (ms)","type":"int","min":100,"max":60000},
+      {"field":"advance","name":"ExposureAuto","display_name":"自动曝光","type":"enum","items":["保持","关闭","连续"],"translate":false},
+      {"field":"advance","name":"GainAuto","display_name":"自动增益","type":"enum","items":["保持","关闭","连续"],"translate":false},
+      {"field":"advance","name":"Gain","display_name":"增益","type":"string"},
+      {"field":"advance","name":"BlackLevel","display_name":"黑电平","type":"string"},
+      {"field":"advance","name":"TriggerDelay","display_name":"触发延迟 (μs)","type":"string"},
+      {"field":"advance","name":"FrameRate","display_name":"帧率限制 (FPS)","type":"string"}
     ],
     "outputs": [
       {"name":"BurstCount","display_name":"实际采集数量（每通道）","type":"int"},

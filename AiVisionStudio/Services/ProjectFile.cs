@@ -167,6 +167,20 @@ public static partial class ProjectFile
         if (string.IsNullOrWhiteSpace(op.Name)) op.Name = op.Driver;
         if (op.Driver == "Capture" && op.ParametersRaw is YamlMappingNode parameters)
             UpgradeCaptureChannels(parameters);
+        if (op.Driver == "ES Device Acquire" && op.ParametersRaw is YamlMappingNode acquire)
+        {
+            var values = Get(acquire, "value") as YamlMappingNode ?? acquire;
+            var bindings = Get(acquire, "bind") as YamlMappingNode;
+            // 旧版继承模式下保存的相机值未生效，迁移时避免重新启用它们。
+            if (Scalar(values, "CameraSettings") == "继承设备")
+                foreach (var field in new[] { "TriggerMode", "TriggerSource", "TriggerSelector", "TriggerActivation", "ExposureUs" })
+                {
+                    values.Children.Remove(field);
+                    bindings?.Children.Remove(field);
+                }
+            values.Children.Remove("CameraSettings");
+            bindings?.Children.Remove("CameraSettings");
+        }
         if (op.Driver == "Parallel Call" && op.ParametersRaw is YamlMappingNode parallel)
         {
             // Retire manual limits together with any bindings to old project variables.

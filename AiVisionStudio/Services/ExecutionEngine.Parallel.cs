@@ -43,6 +43,11 @@ public partial class ExecutionEngine
 
     private WorkerScope _workerScope;
 
+    // Thread-local by design: a task queued by a branch must not inherit its
+    // dedicated worker status, especially when starting multiple cameras.
+    [ThreadStatic] private static bool _onBranchWorker;
+    internal static bool OnBranchWorker => _onBranchWorker;
+
     internal void ReleaseIdleWorkers()
     {
         lock (_lifecycleGate)
@@ -82,6 +87,7 @@ public partial class ExecutionEngine
 
         private void Loop()
         {
+            _onBranchWorker = true; // This thread belongs exclusively to this branch until it exits.
             while (true)
             {
                 Task task;

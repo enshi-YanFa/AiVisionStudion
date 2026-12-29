@@ -18,7 +18,8 @@ public sealed class DeviceFrame : IDisposable
     public string FailureMessage { get; init; }
     internal bool ConnectionFailed { get; init; }
     public double? CaptureElapsedMs { get; internal set; }
-    internal uint FrameNumber { get; set; }
+    internal ulong FrameNumber { get; set; }
+    internal uint TriggerIndex { get; set; }
     internal long TimestampFrequency { get; set; }
     internal ulong DeviceTimestamp { get; set; }
     internal uint LostPackets { get; set; }

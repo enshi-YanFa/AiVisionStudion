@@ -22,11 +22,13 @@ public sealed class DeviceAcquireOp : IOperator
         if (device.IsAreaCamera)
         {
             device = device.Copy();
+            if (device.IsLineScan) return device;
             device.TriggerMode = p.Str("TriggerMode", device.TriggerMode);
             device.TriggerSource = p.Str("TriggerSource", device.TriggerSource);
             device.TriggerSelector = p.Str("TriggerSelector", device.TriggerSelector);
             device.TriggerActivation = p.Str("TriggerActivation", device.TriggerActivation);
             device.ExposureUs = p.Dbl("ExposureUs", device.ExposureUs);
+            CameraAdjustments.Read(device, p);
         }
         return device;
     }
@@ -48,7 +50,8 @@ public sealed class DeviceAcquireOp : IOperator
         // another worker and blocking this one behind it. Multi-channel Capture
         // and the editor keep the asynchronous path.
         using var frame = DeviceService.AcquireAsync(device, ctx.ProjectDir, ctx.CancellationToken, ctx.DeviceRuntime,
-            requestedAt, onCaptureWorker: Thread.CurrentThread.IsThreadPoolThread).GetAwaiter().GetResult();
+            requestedAt, onCaptureWorker: Thread.CurrentThread.IsThreadPoolThread ||
+                NativeCaptureOp.CanRunOnBranch(device, 1)).GetAwaiter().GetResult();
         if (frame.IsCanceled || ctx.CancellationToken.IsCancellationRequested)
             return false;
         if (frame.FailureMessage is { } failure)

@@ -18,6 +18,32 @@ internal sealed record AreaCameraInfo(string Serial, string Model, string Addres
 /// <summary>每台奥普特面阵相机独占一个句柄。串行操作同一设备，不阻塞其他相机等待触发。</summary>
 internal sealed partial class OptCameraSession : IDisposable
 {
+    internal T UseLines<T>(DeviceProfile p, Func<CameraLines,T> action, CancellationToken token)
+    {
+#if OPT_SCICAM
+        var start = Stopwatch.StartNew();
+        while (!Monitor.TryEnter(_gate, 20))
+        {
+            token.ThrowIfCancellationRequested();
+            if (start.ElapsedMilliseconds >= p.TimeoutMs) throw new TimeoutException("奥普特相机正在采集，I/O 访问超时");
+        }
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (Connection == null || !DeviceRuntime.SameAreaCamera(Connection, p)) throw new IOException("奥普特相机未连接");
+            return action(new CameraLines(ReadTriggerNode, SetEnum, name =>
+            {
+                bool bit = false;
+                Check(_camera.GetBoolValueEx(Camera, name, ref bit), "读取 " + name);
+                return bit;
+            }, (name, bit) => Check(_camera.SetBoolValueEx(Camera, name, bit), "写入 " + name)));
+        }
+        finally { Monitor.Exit(_gate); }
+#else
+        throw new InvalidOperationException("此构建未包含奥普特 SDK");
+#endif
+    }
+
     internal OptCameraStatus Status { get; init; } = new();
     internal Action<string> Warning { get; init; }
     internal string CleanupError { get; private set; }
@@ -120,7 +146,7 @@ internal sealed partial class OptCameraSession : IDisposable
     private void Open(DeviceProfile profile, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_camera != null && DeviceRuntime.SameAreaCamera(_configured, profile))
+        if (_camera != null && (_configured ?? _connection) is { } opened && DeviceRuntime.SameAreaCamera(opened, profile))
         {
             if (!IsOnline()) throw new DeviceDisconnectedException("奥普特相机已掉线");
             return;
@@ -189,25 +215,78 @@ internal sealed partial class OptCameraSession : IDisposable
         throw new IOException($"奥普特相机没有可写的 {names[0]} 节点");
     }
 
-    private void Configure(DeviceProfile profile)
+    private ScanValue ReadScanValue(string key)
+    {
+        var mode = SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_Unknown;
+        var code = _camera.GetNodeAccessModeEx(Camera, key, ref mode);
+        if (code == SciCam.SCI_ERR_CAMERA_NODE_NAME_INVALID) return null;
+        Check(code, $"读取 {key} 权限");
+        if (mode == SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_NI) return null;
+        bool writable = mode == SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_RW;
+        if (key == "AcquisitionBurstFrameCount" && !writable &&
+            mode != SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_RO) return null;
+        if (key == "AcquisitionLineRateEnable")
+        {
+            bool enabled = false;
+            Check(_camera.GetBoolValueEx(Camera, key, ref enabled), $"读取 {key}");
+            return new(enabled ? 1 : 0, writable, v => Check(_camera.SetBoolValueEx(Camera, key, v != 0), $"写入 {key}"));
+        }
+        var rate = new SciCam.SCI_NODE_VAL_FLOAT();
+        if (key.StartsWith("AcquisitionLineRate") && _camera.GetFloatValueEx(Camera, key, ref rate) == SciCam.SCI_CAMERA_OK)
+            return new(rate.dVal, writable, v => Check(_camera.SetFloatValueEx(Camera, key, v), $"写入 {key}={v}"));
+        var value = new SciCam.SCI_NODE_VAL_INT();
+        Check(_camera.GetIntValueEx(Camera, key, ref value), $"读取 {key}");
+        return new(value.nVal, writable, v =>
+        {
+            if (v != Math.Truncate(v)) throw new ArgumentException($"{key} 必须为整数");
+            Check(_camera.SetIntValueEx(Camera, key, checked((long)v)), $"写入 {key}={v}");
+        });
+    }
+
+    private TriggerNode ReadTriggerNode(string name)
+    {
+        var access = SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_Unknown;
+        var code = _camera.GetNodeAccessModeEx(Camera, name, ref access);
+        if (code == SciCam.SCI_ERR_CAMERA_NODE_NAME_INVALID) return null;
+        Check(code, $"读取 {name} 权限");
+        if (access == SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_NI) return null;
+        bool writable = access == SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_RW;
+        if (!writable && access != SciCam.SciCamNodeAccessMode.SciCam_NodeAccessMode_RO)
+            throw new IOException($"奥普特 {name} 当前不可读（{access}），无法验证设置");
+        var node = new SciCam.SCI_NODE_VAL_ENUM();
+        Check(_camera.GetEnumValueEx(Camera, name, ref node), $"读取 {name}");
+        var entries = (node.items ?? []).Take(checked((int)node.itemCount))
+            .Where(item => !string.IsNullOrWhiteSpace(item.desc)).ToArray();
+        var current = entries.FirstOrDefault(item => item.val == node.nVal).desc;
+        if (string.IsNullOrWhiteSpace(current))
+            throw new IOException($"奥普特 {name} 无法识别当前枚举值 {node.nVal}");
+        return new(current.Trim(), writable, entries.Select(item => item.desc.Trim()).ToArray());
+    }
+
+    private void Configure(DeviceProfile profile, bool inspectOnlyOnMismatch)
     {
         if (!_lease.Stop()) throw new IOException(_lease.LastError);
         if (_configured == null || _configured.OptPacketSize != profile.OptPacketSize ||
             _configured.OptPacketDelay != profile.OptPacketDelay) ConfigureNetwork(profile);
         if (Writable("AcquisitionMode")) SetEnum("AcquisitionMode", "Continuous");
-        // 部分机型只有 FrameStart，没有可写的 TriggerSelector。
-        if (profile.TriggerSelector != "FrameStart" || Writable("TriggerSelector"))
-            SetEnum("TriggerSelector", profile.TriggerSelector);
-        SetEnum("TriggerMode", profile.TriggerMode == "连续" ? "Off" : "On");
-        if (profile.TriggerMode != "连续")
-            SetEnum("TriggerSource", profile.TriggerMode == "软触发" ? "Software" : profile.TriggerSource);
-        if (profile.TriggerMode == "硬触发") SetEnum("TriggerActivation", profile.TriggerActivation);
-        if (profile.ExposureUs > 0)
+        if (!CameraTriggerManager.Apply(profile, ReadTriggerNode, SetEnum, number: ReadScanValue,
+            inspectOnlyOnMismatch: inspectOnlyOnMismatch))
+        {
+            _configured = null;
+            return;
+        }
+        CameraAdjustments.Probe(profile, Writable, ReadTriggerNode);
+        profile.Adjustments.Apply(SetEnum, (name, value) => SetNumber(value, name), enabled =>
+        {
+            if (Writable("AcquisitionFrameRateEnable") || !enabled)
+                Check(_camera.SetBoolValueEx(Camera, "AcquisitionFrameRateEnable", enabled), "设置帧率限制");
+        });
+        if (profile.ExposureUs > 0 && profile.Adjustments.ExposureAuto != "Continuous")
         {
             if (Writable("ExposureAuto")) SetEnum("ExposureAuto", "Off");
             SetNumber(profile.ExposureUs, "ExposureTime", "ExposureTimeAbs", "ExposureTimeRaw");
         }
-        if (profile.Gain is { } gain)
+        if (profile.Gain is { } gain && profile.Adjustments.GainAuto != "Continuous")
         {
             if (Writable("GainAuto")) SetEnum("GainAuto", "Off");
             SetNumber(gain, "Gain", "GainRaw");
@@ -227,7 +306,7 @@ internal sealed partial class OptCameraSession : IDisposable
             try
             {
                 if (_camera != null && !IsOnline()) Close();
-                EnsureConfigured(profile, token);
+                EnsureConfigured(profile, token, profile.InspectTriggerOnConnect);
                 _connection = profile;
                 Status.State = _lease.Streaming ? "取流中" : "已连接";
                 return true;
@@ -237,12 +316,12 @@ internal sealed partial class OptCameraSession : IDisposable
         }
     }
 
-    private void EnsureConfigured(DeviceProfile profile, CancellationToken token)
+    private void EnsureConfigured(DeviceProfile profile, CancellationToken token, bool inspectOnlyOnMismatch = false)
     {
         token.ThrowIfCancellationRequested();
         Open(profile, token);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_configured == null || !DeviceRuntime.SameAreaConfiguration(_configured, profile)) Configure(profile);
+        if (_configured == null || !DeviceRuntime.SameAreaConfiguration(_configured, profile)) Configure(profile, inspectOnlyOnMismatch);
         if (Status.Link.Offline) throw new DeviceDisconnectedException("奥普特相机配置期间掉线");
         token.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -255,11 +334,7 @@ internal sealed partial class OptCameraSession : IDisposable
             try
             {
                 EnsureConfigured(profile, token);
-                if (_lease.Streaming) return;
-                Check(_camera.StartGrabbing(), "开始取流");
-                _lease.StopGrabbing = _camera.StopGrabbing;
-                RegisterEvents(true);
-                Status.State = "取流中";
+                StartConfiguredStream();
             }
             catch (Exception error)
             {
@@ -271,6 +346,15 @@ internal sealed partial class OptCameraSession : IDisposable
         }
     }
 
+    private void StartConfiguredStream()
+    {
+        if (_lease.Streaming) return;
+        Check(_camera.StartGrabbing(), "开始取流");
+        _lease.StopGrabbing = _camera.StopGrabbing;
+        RegisterEvents(true);
+        Status.State = "取流中";
+    }
+
     internal DeviceFrame Capture(DeviceProfile profile, CancellationToken token)
     {
         while (!Monitor.TryEnter(_gate, 50))
@@ -280,6 +364,8 @@ internal sealed partial class OptCameraSession : IDisposable
             if (token.IsCancellationRequested || _disposed) return DeviceFrame.Canceled();
             try
             {
+                if (profile.HikBurstCount > 1)
+                    return CaptureBurst(profile, token);
                 Prepare(profile, token);
                 Status.State = profile.TriggerMode == "硬触发" ? "等待硬触发" : "采集中";
                 if (Status.Link.Offline) throw new DeviceDisconnectedException("奥普特相机已掉线");
@@ -290,33 +376,7 @@ internal sealed partial class OptCameraSession : IDisposable
                     token.ThrowIfCancellationRequested();
                     Check(_camera.SetCommandValueEx(Camera, "TriggerSoftware"), "发送软触发");
                 }
-                while (!token.IsCancellationRequested && !_disposed)
-                {
-                    var payload = IntPtr.Zero;
-                    uint result = _camera.Grab(ref payload);
-                    if (result == SciCam.SCI_ERR_CAMERA_GRAB_TIMEOUT)
-                    {
-                        if (!IsOnline()) throw new DeviceDisconnectedException("奥普特相机已断开");
-                        if (profile.TriggerMode != "硬触发" && Stopwatch.GetElapsedTime(started).TotalMilliseconds >= profile.TimeoutMs)
-                            throw new TimeoutException($"奥普特等待图像超时（{profile.TimeoutMs} ms），请检查触发、曝光和传输设置。");
-                        continue;
-                    }
-                    Check(result, "取图");
-                    long ready = Stopwatch.GetTimestamp();
-                    var image = _lease.CopyPayload(payload, ReadImage, _camera.FreePayload);
-                    if (Status.Link.Offline)
-                    {
-                        image.Dispose();
-                        throw new DeviceDisconnectedException("奥普特相机掉线，本帧已丢弃");
-                    }
-                    Status.State = "取流中";
-                    if (!token.IsCancellationRequested && !_disposed)
-                        return new DeviceFrame { Image = image, Timing = new(started, ready, Stopwatch.GetTimestamp()) };
-                    image.Dispose();
-                    break;
-                }
-                StopStream();
-                return DeviceFrame.Canceled();
+                return ReadOne(profile, profile.TriggerMode == "硬触发", started, token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { StopStream(); return DeviceFrame.Canceled(); }
             catch (Exception error)
@@ -337,9 +397,77 @@ internal sealed partial class OptCameraSession : IDisposable
         finally { Monitor.Exit(_gate); }
     }
 
-    private Mat ReadImage(IntPtr payload)
+    private DeviceFrame CaptureBurst(DeviceProfile profile, CancellationToken token)
     {
-        var frame = new SciCam.SCI_CAM_PAYLOAD_ATTRIBUTE();
+        EnsureConfigured(profile, token);
+        void Stop()
+        {
+            if (!_lease.Stop()) throw new IOException(_lease.LastError);
+            Status.State = "已连接";
+        }
+        Stop();
+        const string countNode = "AcquisitionBurstFrameCount";
+        long Count()
+        {
+            var data = new SciCam.SCI_NODE_VAL_INT();
+            Check(_camera.GetIntValueEx(Camera, countNode, ref data), "读取多帧数量，请确认机型支持 " + countNode);
+            return data.nVal;
+        }
+        bool hardware = profile.TriggerMode == "硬触发";
+        int received = 0;
+        return HikBurst.Capture(profile.HikBurstCount, Count,
+            n => Check(_camera.SetIntValueEx(Camera, countNode, n), $"设置 {countNode}={n}"),
+            () =>
+            {
+                token.ThrowIfCancellationRequested();
+                StartConfiguredStream();
+                Status.State = hardware ? "等待硬触发" : "多帧采集中";
+            },
+            hardware ? null : () =>
+            {
+                Check(_camera.ClearPayloadBuffer(), "清除上次触发缓存");
+                token.ThrowIfCancellationRequested();
+                Check(_camera.SetCommandValueEx(Camera, "TriggerSoftware"), "发送多帧软触发");
+            },
+            () => ReadOne(profile, hardware && received++ == 0, Stopwatch.GetTimestamp(), token), Stop, token);
+    }
+
+    private DeviceFrame ReadOne(DeviceProfile profile, bool waitForSignal, long started, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested && !_disposed)
+        {
+            var payload = IntPtr.Zero;
+            uint result = _camera.Grab(ref payload);
+            if (result == SciCam.SCI_ERR_CAMERA_GRAB_TIMEOUT)
+            {
+                if (!IsOnline()) throw new DeviceDisconnectedException("奥普特相机已断开");
+                if (!waitForSignal && Stopwatch.GetElapsedTime(started).TotalMilliseconds >= profile.TimeoutMs)
+                    throw new TimeoutException($"奥普特等待图像超时（{profile.TimeoutMs} ms），请检查触发、曝光和传输设置。");
+                continue;
+            }
+            Check(result, "取图");
+            long ready = Stopwatch.GetTimestamp();
+            SciCam.SCI_CAM_PAYLOAD_ATTRIBUTE info = default;
+            var image = _lease.CopyPayload(payload, ptr => ReadImage(ptr, out info), _camera.FreePayload);
+            if (Status.Link.Offline)
+            {
+                image.Dispose();
+                throw new DeviceDisconnectedException("奥普特相机掉线，本帧已丢弃");
+            }
+            Status.State = "取流中";
+            if (!token.IsCancellationRequested && !_disposed)
+                return new DeviceFrame { Image = image, FrameNumber = info.frameID, DeviceTimestamp = info.timeStamp,
+                    Timing = new(started, ready, Stopwatch.GetTimestamp()) };
+            image.Dispose();
+            break;
+        }
+        StopStream();
+        return DeviceFrame.Canceled();
+    }
+
+    private Mat ReadImage(IntPtr payload, out SciCam.SCI_CAM_PAYLOAD_ATTRIBUTE frame)
+    {
+        frame = new SciCam.SCI_CAM_PAYLOAD_ATTRIBUTE();
         Check(SciCam.PayloadGetAttribute(payload, ref frame), "读取帧信息");
         RecordFrame(payload, frame);
         if (!frame.isComplete || frame.payloadMode != SciCam.SciCamPayloadMode.SciCam_PayloadMode_2D)

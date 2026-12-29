@@ -159,9 +159,11 @@ public partial class MainViewModel
             Kind = kind,
             DisplayName = string.IsNullOrEmpty(spec?.DisplayName) ? DriverCatalog.Translate(name, SelectedOperation.Driver) : spec.DisplayName,
             Specification = spec,
-            ToolTip = ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
-                name == "BurstIntervalMs" && driver is ("Capture" or "ES Device Acquire")
-                    ? "海康 FrameBurstStart 一次触发整组，帧间等待请设为 0。FrameStart 每帧触发一次，可设置等待时间。"
+            ResetCaptureField = driver == "ES Device Acquire" && spec?.Field is "basic" or "advance" ? ResetCaptureParameter : null,
+            ToolTip = driver == "ES Device Acquire" ? CaptureHelp(name) :
+                ssznEditor && name == "Value" ? CurrentSsznParameter()?.Description :
+                name == "BurstIntervalMs" && driver == "Capture"
+                    ? "多帧触发一次采集整组，帧间等待请设为 0。单帧触发每帧触发一次，可设置等待时间。"
                     : null,
             IsGroup = value is YamlMappingNode or YamlSequenceNode,
             IsArray = value is YamlSequenceNode,
@@ -171,7 +173,24 @@ public partial class MainViewModel
         };
         node.SetValueWithoutCommit(value is YamlScalarNode scalar ? scalar.Value ?? "" : "");
         var translateOptions = !(spec?.Raw is { } optionMetadata && optionMetadata.TryGetProperty("translate", out var translate) && translate.ValueKind == JsonValueKind.False);
-        if (deviceSelector)
+        if (driver == "ES Device Acquire" && name == "TriggerSelector")
+        {
+            foreach (var option in spec?.Items ?? [])
+                node.Options.Add(new OptionItem { Value = option, Label = DeviceProfile.TriggerSelectorLabels.GetValueOrDefault(option, option) });
+        }
+        else if (driver == "ES Device Acquire" && name == "TriggerMode")
+        {
+            foreach (var option in spec.Items)
+                node.Options.Add(new OptionItem { Value = option, Label = option switch
+                    { "连续" => "连续采集", "软触发" => "软件触发", "硬触发" => "硬件触发", _ => option } });
+        }
+        else if (driver == "ES Device Acquire" && name == "TriggerActivation")
+        {
+            foreach (var option in spec.Items)
+                node.Options.Add(new OptionItem { Value = option, Label = option switch
+                    { "RisingEdge" => "上升沿", "FallingEdge" => "下降沿", _ => option } });
+        }
+        else if (deviceSelector)
             AddStudioDeviceChoices(node);
         else if (!(ssznEditor && AddSsznChoices(node)))
             foreach (var option in spec?.Items ?? [])
@@ -192,8 +211,8 @@ public partial class MainViewModel
             foreach (var device in ReadDevices().Where(d => d.Enabled))
                 node.Options.Add(new OptionItem { Value = SelectedOperation.Driver == "ES Device Acquire" && node.Value != device.Name ? device.Id : device.Name, Label = device.Name + " · " + device.Protocol });
         if (kind == "enum" && name == "Target" && SelectedOperation.Driver is "Read I/O" or "Write I/O" or "Wait I/O")
-            foreach (var device in ReadDevices().Where(d => d.Enabled && d.Category == "I/O"))
-                node.Options.Add(new OptionItem { Value = device.Name, Label = device.Name + " · " + device.Protocol });
+            foreach (var device in ReadDevices().Where(d => d.Enabled && DigitalIo.Supports(d) && DigitalIo.Count(d, SelectedOperation.Driver == "Write I/O") > 0))
+                node.Options.Add(new OptionItem { Value = node.Value == device.Name ? device.Name : device.Id, Label = device.Name + " · " + device.Protocol });
         if (kind == "enum" && name == "Sensor" && SelectedOperation.Driver == "Capture")
             foreach (var device in ReadDevices().Where(d => d.Enabled && d.Category == "相机"))
                 node.Options.Add(new OptionItem { Value = device.Name, Label = device.Name + " · " + device.Protocol });
@@ -277,6 +296,8 @@ public partial class MainViewModel
         var draftKey = (node.OperationId, NodePathKey(node));
         try
         {
+            if (SelectedOperation.Driver == "ES Device Acquire" && node.Name is "Gain" or "BlackLevel" or "FrameRate" or "TriggerDelay")
+                CameraAdjustments.Number(node.Name, value);
             if (node.IsNumeric || node.Kind == "im" || (node.Kind == "archive_coordinate" && !string.IsNullOrWhiteSpace(value)))
             {
                 if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
@@ -321,6 +342,7 @@ public partial class MainViewModel
         {
             node.Error = ex.Message;
             _nodeDrafts[draftKey] = (value, ex.Message);
+            if (SelectedOperation.Driver == "ES Device Acquire") SynchronizeParameterTree();
             IsDirty = true;
             Status = $"{node.DisplayName}：{ex.Message}";
         }
@@ -486,6 +508,8 @@ public partial class MainViewModel
         IEnumerable<ParamItem> items = parallelItem == null ? Params : [parallelItem];
         var values = new YamlMappingNode(items.Select(p => new KeyValuePair<YamlNode, YamlNode>(new YamlScalarNode(p.Name), ReadItem(p))));
         var defaults = DriverCatalog.Get(SelectedOperation.Driver)?.ParameterBind is { } template ? JsonToYaml(template) : null;
+        var acquisitionMode = SelectedOperation.Driver == "ES Device Acquire"
+            ? GetChild(values, "TriggerMode")?.ToString() : null;
         var areaSensors = SelectedOperation.Driver == "Capture"
             ? ReadDevices().Where(d => d.IsAreaCamera).SelectMany(d => new[] { d.Name, d.Id }).ToHashSet()
             : null;
@@ -519,6 +543,8 @@ public partial class MainViewModel
             node.IsEnabled = CanEdit && !(node.Parent?.IsBound ?? false) && (node.Parent?.IsEnabled ?? true);
             node.BindingLabel = node.IsBound ? DescribeBinding(binding) : "绑定参数";
         }
+        if (SelectedOperation.Driver == "ES Device Acquire")
+            RefreshCaptureFields(acquisitionMode, GetChild(SelectedOperation.ParametersRaw as YamlMappingNode, "value") as YamlMappingNode);
         if (SelectedOperation.Driver == "HALCON DL Inference")
             RefreshModelClassHint();
         if (SelectedOperation.Driver == "Production Archive")
@@ -577,7 +603,7 @@ public partial class MainViewModel
             if (file?.Exists != true)
             {
                 _classHintTarget = null;
-                target.ModelClassHint = file == null ? "" : "模型文件不存在";
+                target.FieldHint = file == null ? "" : "模型文件不存在";
                 return;
             }
             var key = (file.FullName, file.Length, file.LastWriteTimeUtc);
@@ -588,13 +614,13 @@ public partial class MainViewModel
                 _classHintRead = Task.Run(() => ReadClassHint(file.FullName));
             }
             _classHintTarget = target;
-            target.ModelClassHint = "正在读取模型信息…";
+            target.FieldHint = "正在读取模型信息…";
             _ = PublishClassHintAsync(target, _classHintRead);
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or InvalidOperationException or UnauthorizedAccessException)
         {
             _classHintTarget = null;
-            target.ModelClassHint = "无法读取模型信息　" + ex.Message;
+            target.FieldHint = "无法读取模型信息　" + ex.Message;
         }
     }
 
@@ -622,7 +648,7 @@ public partial class MainViewModel
         await OnUiAsync(() =>
         {
             if (target == _classHintTarget && read == _classHintRead)
-                target.ModelClassHint = hint;
+                target.FieldHint = hint;
         });
     }
 
@@ -927,6 +953,8 @@ public partial class MainViewModel
             {
                 RefreshGlobalVars();
                 RefreshSelectedOutputs();
+                if (target.Driver == "ES Device Acquire" && SelectedOperation == target)
+                    SynchronizeParameterTree();
                 if (IsScriptTool(target.Driver))
                     lock (scriptGate)
                     {
@@ -960,18 +988,24 @@ public partial class MainViewModel
 
     private void RefreshSelectedOutputs()
     {
+        void AddOutput(VarRow row)
+        {
+            if (SelectedOperation.Driver == "ES Device Acquire")
+                row.DisplayName = CaptureOutputLabel(row.Name);
+            SelectedOutputs.Add(row);
+        }
         SelectedOutputs.Clear();
         if (UseNativeKernel && SelectedOperation != null && _nativeRawOutputs.TryGetValue(SelectedOperation.Uuid, out var raw)
             && raw.TryGetProperty("outputs", out var fields))
         {
             foreach (var field in fields.EnumerateArray())
-                SelectedOutputs.Add(VarRow.FromNative(field));
+                AddOutput(VarRow.FromNative(field));
             OnPropertyChanged(nameof(SelectedResult));
             return;
         }
         if (SelectedOperation != null && _engine.Context.OpOutputs.TryGetValue(SelectedOperation.Uuid, out var output))
             foreach (var pair in output.All)
-                SelectedOutputs.Add(VarRow.FromOwned(pair.Key, pair.Value,
+                AddOutput(VarRow.FromOwned(pair.Key, pair.Value,
                     signedHeight: SelectedOperation.Driver == "Seal Face Height" && pair.Key == "height_mm"));
         OnPropertyChanged(nameof(SelectedResult));
     }

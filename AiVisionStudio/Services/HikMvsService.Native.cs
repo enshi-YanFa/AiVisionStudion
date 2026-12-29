@@ -113,7 +113,12 @@ public static partial class HikMvsService
         private bool _disarmWhenIdle;
         internal bool IsCameraConnected => _connectedSlot?.IsConnected(this) == true;
 
-        internal bool HasConnectedCamera(DeviceProfile profile)
+        internal bool HasConnectedCamera(DeviceProfile profile) => FindCamera(profile)?.IsConnected(this) == true;
+
+        internal T UseLines<T>(DeviceProfile profile, Func<CameraLines,T> action, CancellationToken token)
+            => (FindCamera(profile) ?? throw new IOException("海康相机未连接")).UseLines(this, profile, action, token);
+
+        private CameraSlot FindCamera(DeviceProfile profile)
         {
             var key = profile.SerialNumber;
             if (string.IsNullOrWhiteSpace(key))
@@ -122,10 +127,10 @@ public static partial class HikMvsService
                 // display must never discover devices or open a second SDK session.
                 IDeviceInfo info;
                 lock (_devicesGate) info = _devices?.ElementAtOrDefault(profile.CameraIndex);
-                if (info == null) return false;
+                if (info == null) return null;
                 key = string.IsNullOrWhiteSpace(info.SerialNumber) ? $"{info.ModelName}:{profile.CameraIndex}" : info.SerialNumber;
             }
-            return Cameras.TryGetValue(key, out var slot) && slot.IsConnected(this);
+            return Cameras.GetValueOrDefault(key);
         }
 
         internal void EndExplicitCycle()
@@ -137,13 +142,13 @@ public static partial class HikMvsService
                 if (_closing) return;
                 if (_active != 0) { _disarmWhenIdle = true; return; }
             }
-            DisarmExplicitHardware();
+            EndExplicitStream();
         }
 
-        private void DisarmExplicitHardware()
+        private void EndExplicitStream()
         {
             var slot = _connectedSlot;
-            slot?.DisarmHardware(this);
+            slot?.EndStream(this);
             if (slot != null && !slot.IsOwnedBy(this)) ConnectionFailed?.Invoke(this);
         }
 
@@ -215,7 +220,7 @@ public static partial class HikMvsService
                 }
                 if (close) CloseBatch();
                 else if (ExplicitConnection && (!succeeded || _connectedSlot?.IsOwnedBy(this) != true)) ConnectionFailed?.Invoke(this);
-                else if (disarm) DisarmExplicitHardware();
+                else if (disarm) EndExplicitStream();
             }
         }
 
@@ -310,6 +315,26 @@ public static partial class HikMvsService
         private volatile bool _opened;
         private bool _grabbing, _reuseStream, _manualHardwareCanRestart, _clearOnRestart, _reopenBeforeFrame;
         private DeviceProfile _settings;
+        private ulong _lastTimestamp, _triggerFloor;
+        private bool? _canLatch;
+        private TriggerNode _verifiedBurstSelector;
+        private HikBurstSetting _softBurst = new();
+
+        internal T UseLines<T>(CaptureBatch batch, DeviceProfile profile, Func<CameraLines,T> action, CancellationToken token)
+        {
+            if (!_gate.Wait(profile.TimeoutMs, token)) throw new TimeoutException("海康相机正在采集，I/O 访问超时");
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (_owner != batch || !_opened || !_device.IsConnected) throw new IOException("海康相机已断开");
+                var api = _device.Parameters;
+                return action(new CameraLines(name => ReadTriggerNode(_device, name),
+                    (name, value) => SetEnum(_device, name, value),
+                    name => { Check(api.GetBoolValue(name, out var bit), "读取 " + name); return bit; },
+                    (name, bit) => Check(api.SetBoolValue(name, bit), "写入 " + name)));
+            }
+            finally { _gate.Release(); }
+        }
 
         internal bool IsOwnedBy(CaptureBatch batch) => _owner == batch;
         internal bool IsConnected(CaptureBatch batch)
@@ -321,14 +346,21 @@ public static partial class HikMvsService
             finally { _gate.Release(); }
         }
 
-        internal void DisarmHardware(CaptureBatch batch)
+        internal void EndStream(CaptureBatch batch)
         {
             while (_owner == batch)
             {
                 if (!_gate.Wait(HikFrameWait.PollIntervalMs)) continue;
                 try
                 {
-                    if (_owner != batch || batch.ReuseFreeRunDevice || !_grabbing || _settings?.TriggerMode != "硬触发") return;
+                    if (_owner != batch || batch.ReuseFreeRunDevice || !_grabbing) return;
+                    if (_settings?.TriggerMode == "软触发")
+                    {
+                        try { EndSoftStream(); }
+                        catch { Close(); throw; }
+                        return;
+                    }
+                    if (_settings?.TriggerMode != "硬触发") return;
                     if (!(_manualHardwareCanRestart && StopAndClearBetweenShots()) && !StopForFreshOpen()) Close();
                 }
                 finally { _gate.Release(); }
@@ -338,11 +370,14 @@ public static partial class HikMvsService
 
         public DeviceFrame Capture(CaptureBatch batch, IDeviceInfo info, DeviceProfile profile, CancellationToken token, IProgress<string> progress, CameraRequest request)
         {
+            long requestedAt = Stopwatch.GetTimestamp();
             if (!HikFrameWait.EnterCamera(_gate, token)) return DeviceFrame.Canceled();
+            long acquiredAt = Stopwatch.GetTimestamp();
             var keepDevice = false;
             try
             {
                 var hardware = profile.TriggerMode == "硬触发";
+                var software = profile.TriggerMode == "软触发" && !profile.IsLineScan;
                 if (request == CameraRequest.Connect && _owner == batch && _opened && !_device.IsConnected) Close();
                 if (request != CameraRequest.Connect && _reopenBeforeFrame) Close();
                 if (request != CameraRequest.Connect && _clearOnRestart && _owner == batch && SameTriggerSettings(profile))
@@ -352,6 +387,19 @@ public static partial class HikMvsService
                     if (token.IsCancellationRequested) return DeviceFrame.Canceled();
                     if (!ClearRestartedStream()) Close();
                     // A failed purge falls through to the regular cold-open path exactly once.
+                }
+                if (_owner == batch && _opened && software && SameTriggerInputs(profile) &&
+                    !SameTriggerSettings(profile) && _device.IsConnected)
+                {
+                    bool sameSelector = _settings.TriggerSelector == profile.TriggerSelector;
+                    if (sameSelector || CanShareBurstSelector(profile))
+                    {
+                        // 仅修改成像参数时保留已回读的帧数，避免先恢复再写回同一个值。
+                        if (sameSelector) StopBurstStream();
+                        else _reuseStream = true;
+                        if (!SameCameraSettings(profile)) ApplyImagingSettings(_device, profile, _settings);
+                        _settings = profile.Copy();
+                    }
                 }
                 if (_owner != batch || !SameTriggerSettings(profile))
                 {
@@ -389,34 +437,67 @@ public static partial class HikMvsService
                     }
                     _opened = true;
                     if (token.IsCancellationRequested) return DeviceFrame.Canceled();
-                    var warning = ConfigureCamera(_device, profile);
-                    if (warning != null)
-                        return new DeviceFrame { FailureMessage = warning };
+                    if (!ConfigureCamera(_device, profile, request == CameraRequest.Connect && profile.InspectTriggerOnConnect))
+                    {
+                        // 保留设备句柄，但不填充 _settings。任何采集请求必须重新配置并验证。
+                        if (token.IsCancellationRequested) return DeviceFrame.Canceled();
+                        keepDevice = true;
+                        return new DeviceFrame();
+                    }
                     if (token.IsCancellationRequested) return DeviceFrame.Canceled();
                     _reuseStream = hardware || (profile.TriggerMode == "软触发" && SingleFrameTrigger(_device, profile.TriggerSelector));
                     _manualHardwareCanRestart = hardware && (batch.ManualRun || batch.ExplicitConnection) && SingleFrameTrigger(_device, profile.TriggerSelector);
-                    _settings = profile;
+                    _settings = profile.Copy();
                 }
                 if (token.IsCancellationRequested) return DeviceFrame.Canceled();
                 if (request == CameraRequest.Connect)
                 {
+                    if (_softBurst.Active != null) EndSoftStream();
                     keepDevice = true;
                     return new DeviceFrame();
                 }
-                if (request == CameraRequest.Capture && profile.HikBurstCount > 1)
+                if (software && profile.TriggerSelector == "FrameBurstStart" &&
+                    (profile.HikBurstCount > 1 || !_reuseStream || _softBurst.Active != null))
+                {
+                    _softBurst.Select(profile.HikBurstCount, StopBurstStream, ReadBurstCount, SetBurstCount);
+                    StartStream();
+                    token.ThrowIfCancellationRequested();
+                    if (request == CameraRequest.PrepareStream)
+                    {
+                        keepDevice = true;
+                        return new DeviceFrame();
+                    }
+                    long triggerAt = Stopwatch.GetTimestamp();
+                    FireSoftware(profile, token);
+                    int position = 0;
+                    var frames = HikBurst.ReadGroup(profile.HikBurstCount,
+                        () => ReadFrame(profile, false, Stopwatch.GetTimestamp(), token, ++position), token);
+                    try
+                    {
+                        if (profile.ReadHikClock &&
+                            _device.Parameters.GetIntValue("GevTimestampTickFrequency", out var clock) == MvError.MV_OK)
+                            frames.TimestampFrequency = clock.CurValue;
+                        token.ThrowIfCancellationRequested();
+                        TraceSlowCapture(profile, frames, requestedAt, acquiredAt, triggerAt);
+                        keepDevice = true;
+                        return frames;
+                    }
+                    catch { frames.Dispose(); throw; }
+                }
+                if (request == CameraRequest.Capture && (profile.HikBurstCount > 1 ||
+                    (profile.TriggerMode == "软触发" && profile.TriggerSelector == "FrameBurstStart" && !_reuseStream)))
                 {
                     // Prepared single-frame streams can lock the burst count node.
                     StopBurstStream();
-                    long waitStartedAt = 0;
+                    int received = 0;
                     var frames = HikBurst.Capture(profile.HikBurstCount, ReadBurstCount, SetBurstCount, StartStream,
+                        hardware ? null : () => FireSoftware(profile, token),
                         () =>
                         {
-                            if (profile.CaptureStarted != 0 && profile.CaptureRemaining <= TimeSpan.Zero)
-                                throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
-                            waitStartedAt = Stopwatch.GetTimestamp();
-                            Check(_device.Parameters.SetCommandValue("TriggerSoftware"), "发送连拍软触发");
+                            received++;
+                            return ReadFrame(profile, hardware && received == 1, Stopwatch.GetTimestamp(), token, received);
                         },
-                        () => ReadFrame(profile, false, waitStartedAt, token), StopBurstStream, token);
+                        StopBurstStream, token);
                     if (profile.ReadHikClock && !frames.IsCanceled &&
                         _device.Parameters.GetIntValue("GevTimestampTickFrequency", out var clock) == MvError.MV_OK)
                         frames.TimestampFrequency = clock.CurValue;
@@ -434,12 +515,13 @@ public static partial class HikMvsService
                     throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
                 long waitStarted = Stopwatch.GetTimestamp();
                 if (profile.TriggerMode == "软触发")
-                    Check(_device.Parameters.SetCommandValue("TriggerSoftware"), "发送软件触发");
+                    FireSoftware(profile, token);
 
                 progress?.Report(hardware
                     ? $"等待硬触发：{profile.TriggerSelector} / {profile.TriggerSource} / {profile.TriggerActivation}；点击停止退出"
                     : "正在等待图像");
-                var result = ReadFrame(profile, hardware, waitStarted, token);
+                var result = ReadFrame(profile, hardware, software ? Stopwatch.GetTimestamp() : waitStarted, token);
+                if (software && !result.IsCanceled) TraceSlowCapture(profile, result, requestedAt, acquiredAt, waitStarted);
                 if (!result.IsCanceled && !token.IsCancellationRequested)
                 {
                     if (hardware && (batch.ManualRun || (batch.ExplicitConnection && !batch.ReuseFreeRunDevice)))
@@ -458,11 +540,31 @@ public static partial class HikMvsService
                 }
                 return result;
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return DeviceFrame.Canceled();
+            }
             finally
             {
                 try { if (!keepDevice) Close(); }
                 finally { _gate.Release(); }
             }
+        }
+
+        private static void TraceSlowCapture(DeviceProfile profile, DeviceFrame first, long requested, long acquired, long trigger)
+        {
+            // 只记录慢采集，不给正常帧分配日志字符串，也不更改用户设置的超时。
+            var elapsed = Stopwatch.GetElapsedTime(requested).TotalMilliseconds;
+            if (elapsed < 500 || first.Timing is not { } t) return;
+            static double Ms(long a, long b) => Stopwatch.GetElapsedTime(a, b).TotalMilliseconds;
+            double wait = Ms(t.WaitStarted, t.BufferReady), copy = Ms(t.BufferReady, t.CopyFinished);
+            foreach (var frame in first.AdditionalFrames)
+                if (frame.Timing is { } next)
+                {
+                    wait += Ms(next.WaitStarted, next.BufferReady);
+                    copy += Ms(next.BufferReady, next.CopyFinished);
+                }
+            Trace.TraceInformation($"海康 {profile.Name} ×{profile.HikBurstCount} 总计 {elapsed:F1} ms，锁等待 {Ms(requested, acquired):F1}，准备 {Ms(acquired, trigger):F1}，触发 {Ms(trigger, t.WaitStarted):F1}，取帧 {wait:F1}，复制 {copy:F1}");
         }
 
         private long ReadBurstCount()
@@ -483,7 +585,13 @@ public static partial class HikMvsService
             _grabbing = false;
         }
 
-        private DeviceFrame ReadFrame(DeviceProfile profile, bool hardware, long waitStarted, CancellationToken token)
+        private void EndSoftStream()
+        {
+            StopBurstStream();
+            _softBurst.Restore(StopBurstStream, ReadBurstCount, SetBurstCount);
+        }
+
+        private DeviceFrame ReadFrame(DeviceProfile profile, bool hardware, long waitStarted, CancellationToken token, int position = 1)
         {
             var waitMs = profile.TimeoutMs;
             if (profile.CaptureStarted != 0)
@@ -498,11 +606,16 @@ public static partial class HikMvsService
                 frame =>
                 {
                     long bufferReady = Stopwatch.GetTimestamp();
+                    if (frame?.Image == null) throw new InvalidDataException("海康返回了空图像");
                     var number = frame.FrameNum;
                     var timestamp = frame.DevTimeStamp;
                     var lost = frame.LostPacket;
+                    HikFrameWait.ValidateFrame(lost, timestamp, _lastTimestamp, _triggerFloor, position);
+                    var triggerIndex = frame.TriggerIndex;
                     var copied = CopyImage(_device, frame.Image);
+                    _lastTimestamp = timestamp;
                     copied.FrameNumber = number;
+                    copied.TriggerIndex = triggerIndex;
                     copied.DeviceTimestamp = timestamp;
                     copied.LostPackets = lost;
                     copied.Timing = new AcquisitionTiming(waitStarted, bufferReady, Stopwatch.GetTimestamp());
@@ -516,6 +629,35 @@ public static partial class HikMvsService
             if (_grabbing) return;
             Check(_device.StreamGrabber.StartGrabbing(), "开始采集");
             _grabbing = true;
+            if (_settings.TriggerMode != "软触发" || _settings.IsLineScan)
+            {
+                _lastTimestamp = _triggerFloor = 0;
+                return;
+            }
+            // 只在新的软件触发流上清理，不能清掉已到达的外部触发帧。
+            Check(_device.StreamGrabber.ClearImageBuffer(), "清理软触发历史缓存");
+        }
+
+        private void FireSoftware(DeviceProfile profile, CancellationToken token)
+        {
+            var api = _device.Parameters;
+            _triggerFloor = 0;
+            if (_device is IGigEDevice && _canLatch != false && !profile.IsLineScan)
+            {
+                // 部分机型不提供锁存节点，仍检查同一连接内的时间戳递增。
+                if (api.SetCommandValue("GevTimestampControlLatch") == MvError.MV_OK &&
+                    api.GetIntValue("GevTimestampValue", out var clock) == MvError.MV_OK && clock.CurValue > 0)
+                {
+                    _triggerFloor = (ulong)clock.CurValue;
+                    _canLatch = true;
+                }
+                else if (_canLatch == true) throw new IOException("海康无法回读触发前设备时钟，已跳过触发");
+                else _canLatch = false;
+            }
+            token.ThrowIfCancellationRequested();
+            if (profile.CaptureStarted != 0 && profile.CaptureRemaining <= TimeSpan.Zero)
+                throw new TimeoutException($"{profile.Name} 取图预算已耗尽，已跳过本次触发");
+            Check(api.SetCommandValue("TriggerSoftware"), "发送软件触发");
         }
 
         private bool ClearRestartedStream()
@@ -567,10 +709,39 @@ public static partial class HikMvsService
             }
         }
 
-        private bool SameTriggerSettings(DeviceProfile profile) => _settings != null
-            && _settings.TriggerMode == profile.TriggerMode && _settings.TriggerSelector == profile.TriggerSelector
-            && _settings.TriggerSource == profile.TriggerSource && _settings.TriggerActivation == profile.TriggerActivation
-            && _settings.ExposureUs == profile.ExposureUs && _settings.Gain == profile.Gain;
+        private bool CanShareBurstSelector(DeviceProfile profile)
+        {
+            if (_settings.TriggerSelector is not ("FrameStart" or "FrameBurstStart") ||
+                profile.TriggerSelector is not ("FrameStart" or "FrameBurstStart")) return false;
+            // 开启触发后某些相机会隐藏 FrameStart。只有已成功配置过单帧的同一连接
+            // 才能确认两个选项等价。首次从连拍进入单帧仍由触发管理器完整验证。
+            if (_verifiedBurstSelector == null && _settings.TriggerSelector != "FrameStart") return false;
+            EndSoftStream();
+            if (_verifiedBurstSelector == null)
+            {
+                // 仅在同一独占连接、相同触发配置下缓存物理选择器，关闭连接时清空。
+                var selector = ReadTriggerNode(_device, "TriggerSelector");
+                if (selector?.Current != "FrameBurstStart" || selector.Values.Length != 1 ||
+                    selector.Values[0] != "FrameBurstStart" || ReadBurstCount() != 1 ||
+                    ReadTriggerNode(_device, "TriggerMode")?.Current != "On" ||
+                    ReadTriggerNode(_device, "TriggerSource")?.Current != "Software") return false;
+                _verifiedBurstSelector = selector;
+            }
+            else if (profile.TriggerSelector == "FrameStart" && ReadBurstCount() != 1)
+                return false;
+            profile.TriggerProbe.Publish(profile, _verifiedBurstSelector, profile.TriggerSelector == "FrameStart");
+            return true;
+        }
+
+        private bool SameTriggerSettings(DeviceProfile profile) => SameCameraSettings(profile)
+            && _settings.TriggerSelector == profile.TriggerSelector;
+
+        private bool SameTriggerInputs(DeviceProfile profile) => _settings != null
+            && _settings.LineScan == profile.LineScan && _settings.TriggerMode == profile.TriggerMode
+            && _settings.TriggerSource == profile.TriggerSource && _settings.TriggerActivation == profile.TriggerActivation;
+
+        private bool SameCameraSettings(DeviceProfile profile) => SameTriggerInputs(profile)
+            && _settings.ExposureUs == profile.ExposureUs && _settings.Gain == profile.Gain && _settings.Adjustments == profile.Adjustments;
 
         private static bool SingleFrameTrigger(IDevice device, string selector)
         {
@@ -602,9 +773,15 @@ public static partial class HikMvsService
 
         private void Close()
         {
+            try { _softBurst.Restore(StopBurstStream, ReadBurstCount, SetBurstCount); }
+            catch (Exception ex) { Trace.TraceWarning("海康关闭时恢复帧数失败：" + ex.Message); }
+            _softBurst = new();
             ReleaseDevice(_device, _opened, _grabbing);
             _device = null;
             _settings = null;
+            _lastTimestamp = _triggerFloor = 0;
+            _canLatch = null;
+            _verifiedBurstSelector = null;
             _opened = _grabbing = _reuseStream = _manualHardwareCanRestart = _clearOnRestart = _reopenBeforeFrame = false;
             _owner = null;
         }
@@ -639,52 +816,48 @@ public static partial class HikMvsService
     }
 
     /// <summary>在开始取流前设置真实 GenICam 节点；不以默认值代替相机不支持的选择。</summary>
-    private static string ConfigureCamera(IDevice device, DeviceProfile profile)
+    private static bool ConfigureCamera(IDevice device, DeviceProfile profile, bool inspectOnlyOnMismatch)
     {
         if (device is IGigEDevice gige &&
             gige.GetOptimalPacketSize(out var packetSize) == MvError.MV_OK && packetSize > 0)
             Check(device.Parameters.SetIntValue("GevSCPSPacketSize", packetSize), "设置 GigE 包大小");
 
-        var settings = HikTriggerConfiguration.Build(profile);
-        foreach (var setting in settings)
-        {
-            if (setting.Key == "TriggerMode" && setting.Value == "On" && profile.TriggerMode == "硬触发")
-                ConfigureInputLine(device, profile.TriggerSource);
-            var code = device.Parameters.SetEnumValueByString(setting.Key, setting.Value);
-            if (code == MvError.MV_OK)
-                continue;
+        if (!CameraTriggerManager.Apply(profile, name => ReadTriggerNode(device, name),
+            (name, value) => Check(device.Parameters.SetEnumValueByString(name, value), $"设置 {name}={value}"),
+            configureLine: true, number: key => ReadScanValue(device, key), inspectOnlyOnMismatch: inspectOnlyOnMismatch)) return false;
 
-            if (device.Parameters.GetEnumValue(setting.Key, out var current) == MvError.MV_OK)
+        bool Writable(string name) => device.Parameters.GetNodeAccessMode(name, out var mode) == MvError.MV_OK
+            && mode == XmlAccessMode.RW;
+        CameraAdjustments.Probe(profile, Writable, name => ReadTriggerNode(device, name));
+        ApplyImagingSettings(device, profile, null);
+        return true;
+    }
+
+    private static void ApplyImagingSettings(IDevice device, DeviceProfile profile, DeviceProfile previous)
+    {
+        var changes = profile.Adjustments.ChangesSince(previous?.Adjustments);
+        changes.Apply((name, value) => SetEnum(device, name, value),
+            (name, value) => Check(device.Parameters.SetFloatValue(name, (float)value), $"设置 {name}"),
+            enabled =>
             {
-                var choices = current.SupportEnumEntries.Select(entry => entry.Symbolic).ToArray();
-                if (choices.Length > 0 && !choices.Contains(setting.Value))
-                {
-                    var field = setting.Key switch
-                    {
-                        "TriggerSelector" => "触发选择器",
-                        "TriggerSource" => "触发输入源",
-                        "TriggerActivation" => "硬触发有效边沿",
-                        _ => "触发模式"
-                    };
-                    return $"当前相机的「{field}」不支持 {setting.Value}。\n可用值：{string.Join("、", choices)}。\n请修改触发配置后重试。";
-                }
-            }
-            Check(code, $"设置 {setting.Key}={setting.Value}");
-        }
-
-        if (profile.ExposureUs > 0)
+                if (previous?.Adjustments.FrameRate is double oldRate && (oldRate > 0) == enabled) return;
+                if (!enabled || (device.Parameters.GetNodeAccessMode("AcquisitionFrameRateEnable", out var access) == MvError.MV_OK &&
+                    access == XmlAccessMode.RW))
+                    Check(device.Parameters.SetBoolValue("AcquisitionFrameRateEnable", enabled), "设置帧率限制");
+            });
+        if (profile.ExposureUs > 0 && profile.Adjustments.ExposureAuto != "Continuous" &&
+            (previous?.ExposureUs != profile.ExposureUs || previous?.Adjustments.ExposureAuto == "Continuous"))
         {
             DisableAutoIfActive(device, "ExposureAuto");
             Check(device.Parameters.SetFloatValue("ExposureTime", (float)profile.ExposureUs), "设置曝光时间");
         }
-        if (profile.Gain is { } gain)
+        if (profile.Gain is { } gain && profile.Adjustments.GainAuto != "Continuous" &&
+            (previous?.Gain != gain || previous?.Adjustments.GainAuto == "Continuous"))
         {
             DisableAutoIfActive(device, "GainAuto");
             Check(device.Parameters.SetFloatValue("Gain", (float)gain), "设置增益");
         }
-        return null;
     }
-
     private static void DisableAutoIfActive(IDevice device, string node)
     {
         if (device.Parameters.GetEnumValue(node, out var current) == MvError.MV_OK
@@ -692,23 +865,43 @@ public static partial class HikMvsService
             SetEnum(device, node, "Off");
     }
 
-    /// <summary>相机提供可配置 LineMode 时将外触发线路设为输入；固定输入线不重复写只读节点。</summary>
-    private static void ConfigureInputLine(IDevice device, string source)
+    private static ScanValue ReadScanValue(IDevice device, string key)
     {
-        if (!source.StartsWith("Line", StringComparison.Ordinal) ||
-            device.Parameters.GetEnumValue("LineSelector", out var selectors) != MvError.MV_OK ||
-            !selectors.SupportEnumEntries.Any(entry => entry.Symbolic == source))
-            return;
+        var api = device.Parameters;
+        var result = api.GetNodeAccessMode(key, out var mode);
+        if (result == MvError.MV_E_GC_NODE_NOT_FOUND) return null;
+        Check(result, $"读取 {key} 权限");
+        if (mode == XmlAccessMode.NI) return null;
+        bool writable = mode == XmlAccessMode.RW;
+        if (key == "AcquisitionBurstFrameCount" && !writable && mode != XmlAccessMode.RO) return null;
+        if (key == "AcquisitionLineRateEnable")
+        {
+            Check(api.GetBoolValue(key, out var enabled), $"读取 {key}");
+            return new(enabled ? 1 : 0, writable, v => Check(api.SetBoolValue(key, v != 0), $"写入 {key}"));
+        }
+        if (key.StartsWith("AcquisitionLineRate") && api.GetFloatValue(key, out var rate) == MvError.MV_OK)
+            return new(rate.CurValue, writable, v => Check(api.SetFloatValue(key, (float)v), $"写入 {key}={v}"));
+        Check(api.GetIntValue(key, out var value), $"读取 {key}");
+        return new(value.CurValue, writable, v =>
+        {
+            if (v != Math.Truncate(v)) throw new ArgumentException($"{key} 必须为整数");
+            Check(api.SetIntValue(key, checked((long)v)), $"写入 {key}={v}");
+        });
+    }
 
-        SetEnum(device, "LineSelector", source);
-        if (device.Parameters.GetEnumValue("LineMode", out var mode) != MvError.MV_OK)
-            return;
-        if (mode.CurEnumEntry.Symbolic == "Input")
-            return;
-        if (!mode.SupportEnumEntries.Any(entry => entry.Symbolic == "Input"))
-            throw new IOException($"海康触发源 {source} 当前为 {mode.CurEnumEntry.Symbolic}，此线路不支持输入；请按相机接线选择输入线。");
-
-        SetEnum(device, "LineMode", "Input");
+    private static TriggerNode ReadTriggerNode(IDevice device, string name)
+    {
+        var code = device.Parameters.GetNodeAccessMode(name, out var access);
+        if (code == MvError.MV_E_GC_NODE_NOT_FOUND) return null;
+        Check(code, $"读取 {name} 权限");
+        if (access == XmlAccessMode.NI) return null;
+        if (access is not (XmlAccessMode.RO or XmlAccessMode.RW))
+            throw new IOException($"海康 {name} 当前不可读（{access}），无法验证设置");
+        Check(device.Parameters.GetEnumValue(name, out var node), $"读取 {name}");
+        var current = node?.CurEnumEntry?.Symbolic;
+        if (string.IsNullOrEmpty(current)) throw new IOException($"海康 {name} 未返回当前值");
+        return new(current, access == XmlAccessMode.RW, (node.SupportEnumEntries ?? [])
+            .Select(entry => entry?.Symbolic).Where(v => !string.IsNullOrEmpty(v)).ToArray());
     }
 
     /// <summary>设置失败时附带该相机实际支持的枚举项，便于修正机型相关配置。</summary>
@@ -803,6 +996,8 @@ public static partial class HikMvsService
     {
         internal bool ExplicitConnection { get; init; }
         internal Action<CaptureBatch> ConnectionFailed { get; init; }
+        internal T UseLines<T>(DeviceProfile profile, Func<CameraLines,T> action, CancellationToken token)
+            => throw new InvalidOperationException("此构建未包含海康 MVS SDK");
         internal bool IsCameraConnected => false;
         internal bool HasConnectedCamera(DeviceProfile profile) => false;
         internal void EndExplicitCycle() { }

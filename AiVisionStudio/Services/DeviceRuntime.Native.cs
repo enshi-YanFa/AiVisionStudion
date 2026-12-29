@@ -28,11 +28,15 @@ public sealed partial class DeviceRuntime
     public void SetVirtualInputs(DeviceProfile p,IReadOnlyDictionary<int,bool> values)
     {if(values.Keys.Any(k=>k<0||k>=16))throw new ArgumentOutOfRangeException(nameof(values));var io=Io(p);lock(io)foreach(var value in values)io.Inputs[value.Key]=value.Value;}
     public void SetVirtualOutputs(DeviceProfile p,IReadOnlyDictionary<int,bool> values)
-    {if(values.Keys.Any(k=>k<0||k>=16))throw new ArgumentOutOfRangeException(nameof(values));var io=Io(p);lock(io)foreach(var value in values)io.Outputs[value.Key]=value.Value;}
+    {if(values.Keys.Any(k=>k<0||k>=16))throw new ArgumentOutOfRangeException(nameof(values));var io=Io(p);lock(io)foreach(var value in values)
+        {
+            io.Outputs[value.Key]=value.Value;
+            if(p.IoLoopback)io.Inputs[value.Key]=value.Value;
+        }}
     private void StopNative(string id)
-    {lock(_nativeGate){if(_nativeSessions.TryRemove(id,out var raw))raw.Dispose();_nativeIo.TryRemove(id,out _);}}
+    {CloseBoard(id);IoStates.TryRemove((id,true),out _);IoStates.TryRemove((id,false),out _);lock(_nativeGate){if(_nativeSessions.TryRemove(id,out var raw))raw.Dispose();_nativeIo.TryRemove(id,out _);}}
     private void DisposeNative()
-    {lock(_nativeGate){foreach(var raw in _nativeSessions.Values)raw.Dispose();_nativeSessions.Clear();_nativeIo.Clear();}}
+    {ReconcileBoards(null);IoStates.Clear();lock(_nativeGate){foreach(var raw in _nativeSessions.Values)raw.Dispose();_nativeSessions.Clear();_nativeIo.Clear();}}
     private static bool SameSerialSettings(DeviceProfile first, DeviceProfile second)
         => string.Equals(first.ComPort, second.ComPort, StringComparison.OrdinalIgnoreCase) &&
             first.BaudRate == second.BaudRate && first.DataBits == second.DataBits &&
@@ -40,8 +44,10 @@ public sealed partial class DeviceRuntime
 
     private void ReconcileNative(IReadOnlyDictionary<string, DeviceProfile> devices)
     {
+        ReconcileBoards(devices);
         lock (_nativeGate)
         {
+            IoStates.Clear();
             foreach (var entry in _nativeSessions)
                 if (!devices.TryGetValue(entry.Key, out var profile) || !profile.Enabled || !entry.Value.Matches(profile))
                     if (_nativeSessions.TryRemove(entry.Key, out var removed)) removed.Dispose();
