@@ -135,7 +135,7 @@
                 <DataTemplate>
                   <DockPanel Margin="0,1">
                     <Button DockPanel.Dock="Right" Content="＋" Padding="4,0" Margin="8,0,0,0" ToolTip="新增此协议设备" Click="OnAddProtocolDevice" />
-                    <TextBlock Text="{Binding Protocol}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Protocol}" />
+                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" />
                   </DockPanel>
                 </DataTemplate>
               </HierarchicalDataTemplate.ItemTemplate>

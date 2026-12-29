@@ -17,8 +17,9 @@ using AiVisionStudio.Views;
 /// </summary>
 public sealed partial class DeviceConfigWindow : Window
 {
-    public sealed record CatalogEntry(string Category, string Protocol)
+    public sealed record CatalogEntry(string Category, string Protocol, string Label = null)
     {
+        public string DisplayName => Label ?? Protocol;
         public bool IsExpanded => false;
         public int Depth => 1;
     }
@@ -96,7 +97,11 @@ public sealed partial class DeviceConfigWindow : Window
         return
         [
             Group("通信", "串口", "TCP 客户端", "TCP 服务器", "UDP"),
-            Group("I/O", "虚拟 I/O"),
+            new CatalogGroup("I/O", false,
+            [
+                new CatalogEntry("I/O", "虚拟 I/O"),
+                new CatalogEntry("Modbus", "Modbus TCP", "Modbus TCP I/O 模块")
+            ]),
             Group("Modbus", "Modbus RTU 主站", "Modbus RTU 从站", "Modbus TCP", "Modbus TCP 服务器"),
             Group("PLC", PlcSdkBridge.ProtocolTypes.Keys.ToArray()),
             Group("相机", "海康 MVS", DeviceProfile.OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "SDK 适配器")
@@ -131,7 +136,7 @@ public sealed partial class DeviceConfigWindow : Window
     private void OnAddProtocolDevice(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: CatalogEntry entry })
-            Guard(() => AddDevice(entry.Category, entry.Protocol, entry.Protocol));
+            Guard(() => AddDevice(entry.Category, entry.Protocol, entry.DisplayName));
     }
 
     private void OnDeviceMenuOpening(object sender, ContextMenuEventArgs e)

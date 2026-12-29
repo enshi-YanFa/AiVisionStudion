@@ -577,6 +577,17 @@
         ]
       },
       {
+        "label": "Inference",
+        "cn": "深度学习",
+        "children": [
+          {
+            "driver": "3D Point Cloud Inference",
+            "cn": "3D点云推理",
+            "children": []
+          }
+        ]
+      },
+      {
         "label": "Filter",
         "cn": "滤波",
         "children": [
