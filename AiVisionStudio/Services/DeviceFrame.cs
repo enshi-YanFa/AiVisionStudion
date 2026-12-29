@@ -25,6 +25,10 @@ public sealed class DeviceFrame : IDisposable
     internal long TimestampFrequency { get; set; }
     internal uint LostPackets { get; set; }
     internal AcquisitionTiming? Timing { get; set; }
+    internal string SsznDetails { get; set; }
+
+    internal string WithCaptureDetails(string message)
+        => SsznDetails == null ? message : message + " · " + SsznDetails;
 
     internal void LabelQueuedImage(OpContext context, DeviceProfile device, int slot)
     {

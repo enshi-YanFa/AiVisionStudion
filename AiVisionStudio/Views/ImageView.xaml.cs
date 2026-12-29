@@ -173,6 +173,10 @@ public partial class ImageView : UserControl
     }
 
     public void ShowMat(OpenCvSharp.Mat mat)
+        => ShowMat(mat, fromHmiSnapshot: false);
+
+    // 运行看板已经从算法池深拷贝。单独持有 OpenCV 引用，在桥接层换帧后仍可缩放和取色。
+    internal void ShowMat(OpenCvSharp.Mat mat, bool fromHmiSnapshot)
     {
         if (mat == null || mat.Empty())
         {
@@ -182,8 +186,11 @@ public partial class ImageView : UserControl
         try
         {
             var sameSize = _bitmap?.PixelWidth == mat.Width && _bitmap?.PixelHeight == mat.Height;
+            var next = fromHmiSnapshot
+                ? new OpenCvSharp.Mat(mat, new OpenCvSharp.Rect(0, 0, mat.Width, mat.Height))
+                : mat.Clone();
             _rawImage?.Dispose();
-            _rawImage = mat.Clone();
+            _rawImage = next;
             RenderImage();
             ApplyMaskPreviewToDisplay();
             var w = mat.Width;
@@ -211,7 +218,8 @@ public partial class ImageView : UserControl
     public void ShowCloud(PointCloud cloud, IEnumerable<Text3D> texts = null, IEnumerable<Box3> boxes = null)
         => ShowCloud(cloud, texts, boxes, null);
 
-    internal void ShowCloud(PointCloud cloud, IEnumerable<Text3D> texts, IEnumerable<Box3> boxes, PointCloud frameSource)
+    internal void ShowCloud(PointCloud cloud, IEnumerable<Text3D> texts, IEnumerable<Box3> boxes, PointCloud frameSource,
+        bool fromHmiSnapshot = false)
     {
         if (cloud == null || cloud.Count == 0)
         {
@@ -234,7 +242,8 @@ public partial class ImageView : UserControl
         }
         Profile.Visibility = Visibility.Collapsed;
         Native2D.Visibility = Visibility.Collapsed;
-        Cloud3D.ShowSnapshot(cloud, texts, boxes, frameSource);
+        if (fromHmiSnapshot) Cloud3D.Show(cloud, texts, boxes);
+        else Cloud3D.ShowSnapshot(cloud, texts, boxes, frameSource);
         Placeholder.Visibility = Visibility.Collapsed;
         InfoBar.Visibility = Visibility.Collapsed;
         string gestures = Cloud3D.IsFixedTopView ? FixedTopGestures : "左键旋转 / 右键平移 / 滚轮缩放";
@@ -364,11 +373,25 @@ public partial class ImageView : UserControl
             throw new InvalidOperationException("当前视图没有图像");
         return source;
     }
-    internal static BitmapSource CompositeResultOverlays(BitmapSource source, IReadOnlyList<NativeOverlay3D> overlays, ProductionImageCaption caption = null)
+    internal static NativeOverlay2D LayoutResultOverlay(IReadOnlyList<NativeOverlay3D> overlays, Size original, Size output)
+    {
+        var overlay = new NativeOverlay2D
+        {
+            ImageTransform = new MatrixTransform(output.Width / original.Width, 0, 0, output.Height / original.Height, 0, 0)
+        };
+        overlay.SetOverlays(overlays, original.Width, original.Height);
+        overlay.Measure(output);
+        overlay.Arrange(new Rect(output));
+        return overlay;
+    }
+
+    internal static BitmapSource CompositeResultOverlays(BitmapSource source, IReadOnlyList<NativeOverlay3D> overlays,
+        ProductionImageCaption caption = null, Size? originalSize = null)
     {
         var width = source.PixelWidth;
         var height = source.PixelHeight;
         var size = new Size(width, height);
+        var original = originalSize ?? size;
         var bounds = new Rect(size);
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -376,13 +399,13 @@ public partial class ImageView : UserControl
             dc.DrawImage(source, bounds);
             if (overlays.Count > 0)
             {
-                var overlay = new NativeOverlay2D { ImageTransform = new MatrixTransform(Matrix.Identity) };
-                overlay.SetOverlays(overlays, width, height);
-                overlay.Measure(size);
-                overlay.Arrange(bounds);
-                dc.DrawRectangle(new VisualBrush(overlay), null, bounds);
+                var overlay = LayoutResultOverlay(overlays, original, size);
+                if (original == size) dc.DrawRectangle(new VisualBrush(overlay), null, bounds);
+                else dc.DrawDrawing(VisualTreeHelper.GetDrawing(overlay));
             }
-            caption?.Draw(dc, size);
+            if (original != size) dc.PushTransform(new ScaleTransform(size.Width / original.Width, size.Height / original.Height));
+            caption?.Draw(dc, original);
+            if (original != size) dc.Pop();
         }
         var result = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         result.Render(visual);

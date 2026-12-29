@@ -27,6 +27,7 @@ internal static class Program
         public volatile byte[] Code, Replacement;
         public volatile bool DropAck;
         public volatile bool ChangeAfterFirstBlock;
+        public Action BeforeReply;
         public volatile string[] ExpectedFields;
         public DeviceProfile Device => new()
         {
@@ -87,6 +88,7 @@ internal static class Program
                             else Check(length == 8 && Encoding.ASCII.GetString(request, 6, 16).TrimEnd('\0') == "OK,NG,0.321",
                                 "unexpected legacy write");
                             Writes++;
+                            BeforeReply?.Invoke();
                             if (DropAck) { DropAck = false; break; }
                             response = request[..5];
                         }
@@ -102,9 +104,9 @@ internal static class Program
         public void Dispose()
         {
             _shutdown.Cancel();
-            _listener.Stop();
-            _server.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-            _shutdown.Dispose();
+            // AcceptTcpClientAsync observes the token. Do not close its socket mid-accept.
+            try { _server.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); }
+            finally { _listener.Stop(); _shutdown.Dispose(); }
         }
     }
 
@@ -274,7 +276,8 @@ internal static class Program
                 }
                 Execute(first);
                 Check(c.OpOutputs[first.Uuid].Get("Product Code") == null && Files("*.jpg").Length == attempt * 2 &&
-                    Files("*.json").Length == attempt && plc.Writes == attempt + 1 && plc.Reads == 2 * attempt, "held trigger or overwrite");
+                    Files("*.json").Length == attempt && Files("*.part").Length == 0 &&
+                    plc.Writes == attempt + 1 && plc.Reads == 2 * attempt, "held trigger, incomplete stage or overwrite");
             }
             Console.WriteLine("PASS legacy, held trigger, 2D + 3D archive, code lock, leading zeros, duplicate code");
             Rearm();
@@ -309,7 +312,10 @@ internal static class Program
             var lost = Trace();
             Execute(lost, false);
             Check(Record(lost).GetProperty("receipt").GetString()=="未确认" && plc.Writes == before+1, "false confirmation");
+            Check(c.Inspection.PendingAlarm != null && Files("*.txn").Length == 1, "missing durable review");
+            c.Inspection.Acknowledge(c);
             Rearm();
+            Check(Files("*.txn").Length == 0 && plc.Writes == before+1, "ack did not reconcile or retransmitted");
             int reserve = StudioSettings.Current.ArchiveReserveGiB;
             int filesBefore = Files("*.json").Length;
             try
@@ -348,6 +354,8 @@ internal static class Program
             engine.Run([incomplete, longWrite], null);
             Check(engine.LastFailCount > 0 && plc.Writes == before + 2 &&
                 Record(incomplete).GetProperty("receipt").GetString() == "部分确认", "incomplete multi-block result");
+            Check(c.Inspection.PendingAlarm != null, "partial write must wait for review");
+            c.Inspection.Acknowledge(c);
             Console.WriteLine("PASS full address check before first block and partial acknowledgement");
             int start = plc.Writes;
             int initialRecords = Files("*.json").Length;
@@ -368,6 +376,44 @@ internal static class Program
                 batch.All(x => x.GetProperty("receipt").GetString() == "已确认") &&
                 Files("*.tmp").Length == 0, "missing, repeated, or stale records");
             Console.WriteLine("PASS 100 consecutive codes, 100 acknowledged writes, 100 distinct records");
+
+            // Block only the final export, after the simulated controller has the request.
+            Rearm();
+            string target = null;
+            var journal = ProductTraceJournal.Folder(Path.Combine(root, "生产追溯"));
+            plc.Code = Encoding.ASCII.GetBytes("REPAIR");
+            plc.BeforeReply = () =>
+            {
+                using var intent = JsonDocument.Parse(File.ReadAllBytes(Files("*.txn").Single()));
+                var entry = intent.RootElement;
+                Check(entry.GetProperty("Review").GetBoolean(), "PLC sent before uncertain intent");
+                target = Path.Combine(root, "生产追溯", entry.GetProperty("Day").GetString()!,
+                    entry.GetProperty("FileName").GetString()!);
+                Directory.CreateDirectory(target);
+            };
+            int sent = plc.Writes;
+            Execute(Trace(), false);
+            plc.BeforeReply = null;
+            Check(c.Inspection.PendingAlarm != null && Files("*.txn").Length == 1 &&
+                plc.Writes == sent + 1 && Directory.Exists(target), "missing recovery state");
+            Directory.Delete(target);
+            File.WriteAllText(target, "foreign");
+            c.Inspection.Acknowledge(c);
+            Execute(Trace(), false);
+            Check(plc.Writes == sent + 1 && File.ReadAllText(target) == "foreign", "conflict overwritten");
+            File.Delete(target);
+            c.Inspection.Acknowledge(c);
+            Execute(Trace());
+            using (var recovered = JsonDocument.Parse(File.ReadAllBytes(target)))
+                Check(recovered.RootElement.GetProperty("receipt").GetString() == "已确认" &&
+                    plc.Writes == sent + 1 && Files("*.txn").Length == 0, "repair did not preserve the ACK");
+            Rearm();
+            Directory.Delete(journal);
+            File.WriteAllText(journal, "simulate unwritable journal");
+            Execute(Trace(), false);
+            Check(c.Inspection.PendingAlarm != null && plc.Writes == sent + 1 &&
+                Files("*.lock").Length == 0 && Files("*.part").Length == 0, "unsafe send or resource leak");
+            Console.WriteLine("PASS durable preflight, log conflict, repair without PLC retransmission");
         }
         finally { engine.Reset(); }
     }

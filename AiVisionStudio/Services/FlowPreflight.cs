@@ -13,7 +13,7 @@ internal sealed class FlowConfigurationError(Operation operation, string message
 public partial class ExecutionEngine
 {
     internal static void CheckFlow(ProgramModel entry, IEnumerable<ProgramModel> programs, IEnumerable<string> recipes,
-        Operation through = null, List<Operation> enabledEntry = null)
+        Operation through = null, List<Operation> enabledEntry = null, Action<ParamBag> checkArchive = null)
     {
         var byName = programs.ToDictionary(p => p.Name, StringComparer.Ordinal);
         var recipeNames = recipes.ToHashSet(StringComparer.Ordinal);
@@ -47,10 +47,10 @@ public partial class ExecutionEngine
                 }
                 // 记录入口程序实际启用的行，整块禁用时也跳过其中未单独禁用的子项。
                 if (program == entry) enabledEntry?.Add(op);
-                if (op.Driver is not (ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture" or "Call" or "Jump" or "Parallel Call" or "SwitchRecipe")) continue;
+                if (op.Driver is not (ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture" or "Call" or "Jump" or "Parallel Call" or "SwitchRecipe" or "Production Archive")) continue;
                 try { CheckNode(op, frame, i); }
                 catch (FlowConfigurationError) { throw; }
-                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException or OverflowException)
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException or OverflowException or System.IO.IOException or NotSupportedException)
                 { throw new FlowConfigurationError(op, ex.Message); }
             }
             path.RemoveAt(path.Count - 1);
@@ -59,6 +59,11 @@ public partial class ExecutionEngine
         void CheckNode(Operation op, Frame frame, int index)
         {
             var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
+            if (op.Driver == "Production Archive")
+            {
+                checkArchive?.Invoke(p);
+                return;
+            }
             bool Bound(string key) => p.Bindings.ContainsKey(key) || p.Globals.ContainsKey(key);
             if (op.Driver is ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture")
             {
@@ -141,7 +146,15 @@ public partial class MainViewModel
         if (SelectedProgram == null) return false;
         try
         {
-            ExecutionEngine.CheckFlow(SelectedProgram, Programs, ReadRecipes().Select(r => r.Name), through, enabledEntry);
+            var plan = UseNativeKernel ? null : new ProductionArchivePlan();
+            var scope = new OpContext
+            {
+                ProjectDir = string.IsNullOrEmpty(ProjectPath) ? AppContext.BaseDirectory : System.IO.Path.GetDirectoryName(ProjectPath)!,
+                WriteRoot = WriteRoot
+            };
+            ExecutionEngine.CheckFlow(SelectedProgram, Programs, ReadRecipes().Select(r => r.Name), through, enabledEntry,
+                p => plan?.CheckStatic(scope, p));
+            DeviceRuntime.ArchivePlan = plan;
             return true;
         }
         catch (FlowConfigurationError error)

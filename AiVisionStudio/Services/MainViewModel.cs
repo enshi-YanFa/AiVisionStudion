@@ -266,7 +266,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                     if (!cancellation.IsCancellationRequested)
                         DeviceRuntime.FrameQueues?.Fail("相机独立循环意外结束。");
                 }
-                else FinishRun(timer.Elapsed);
+                else FinishRun(timer.Elapsed, step);
                 DeviceRuntime.RunHealth?.EndFrame(ExecutionFailureCount > 0 || Status.StartsWith("运行失败", StringComparison.Ordinal)
                     ? Status : null, interrupted);
                 keepManualCamera = manualRun && _engine.IsCompleted && ExecutionFailureCount == 0;
@@ -328,13 +328,15 @@ public partial class MainViewModel : INotifyPropertyChanged
 
     private void PrepareRun(bool configurationReady = false, bool manualRun = false)
     {
+        if (IsSingleInspectionCycle) WaitingPresentation = null;
+        else ClearInspectionPresentation();
         PrepareTrace();
         if (!configurationReady) ConfigureRun(manualRun);
         if (!_engine.IsPaused)
         {
             if (StudioRunDisplaySuspended) _studioRunPanelsPending = true;
             // An idle PLC poll must not blank the last accepted inspection.
-            else if (_hikPreviewSource == null && Operations.FirstOrDefault()?.Driver != MultiShotSession.Trigger)
+            else if (!IsSingleInspectionCycle && _hikPreviewSource == null && Operations.FirstOrDefault()?.Driver != MultiShotSession.Trigger)
                 RefreshPageResults(clear: true);
             _engine.Context.DrawTexts.Clear();
             _engine.Context.Texts.Clear();
@@ -344,9 +346,10 @@ public partial class MainViewModel : INotifyPropertyChanged
     }
 
     /// <summary>把完成后的耗时、输出与图像事件交给界面，避免发布运行中的中间快照。</summary>
-    private void FinishRun(TimeSpan elapsed)
+    private void FinishRun(TimeSpan elapsed, bool step = false)
     {
         FlushLogs();
+        if (PublishInspectionWait()) return;
         RunTimeMilliseconds = UseNativeKernel && _nativeResult?.Milliseconds > 0 ? _nativeResult.Milliseconds : elapsed.TotalMilliseconds;
         if (_hikPreviewSource != null) RecordHikPreviewFrame();
         _studioRunPanelsPending = true;
@@ -385,7 +388,32 @@ public partial class MainViewModel : INotifyPropertyChanged
             Status = $"整件 {display.Decision}  ·  步骤成功 {_engine.LastOkCount}  ·  执行错误 {_engine.LastFailCount}";
         if (!UseNativeKernel && _engine.IsCompleted && _engine.Context.Inspection is { } cycle)
             Status = cycle.Accepted && cycle.Multi == null ? "检测完成，等待触发回零" : cycle.Message;
+        if (!UseNativeKernel && !IsCycling && _engine.Context.Inspection == null && (step || ExecutionFailureCount > 0))
+            ExplainManualRun(step);
         ImageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // 仅解释调试时的错误。单步不能隐式触发设备，也不能复用磁盘上的点云来填空。
+    private void ExplainManualRun(bool step)
+    {
+        var failed = Operations.FirstOrDefault(o => o.State == OpState.Fail);
+        if (failed?.Driver is "SavePointCloud" or "Production Archive" ||
+            failed?.Driver == "Value Setting" && ParamBag.FromYaml(failed.ParametersRaw as YamlNode)
+                .Bindings.Values.Any(b => b.Var == "Saved File"))
+        {
+            Status = $"运行失败：{failed.Name}：{failed.ErrorMessage}";
+            return;
+        }
+        if (!step) return;
+        var grid = Operations.FirstOrDefault(o => o.Driver == "3D XY Height Grid" && o.State is OpState.Ok or OpState.Fail);
+        if (grid == null || failed != null && failed != grid) return;
+        var capture = Operations.TakeWhile(o => o != grid).LastOrDefault(o => o.Enabled);
+        if (capture is not { Driver: "ES Device Acquire", State: OpState.None } ||
+            LiteralImageSlot(grid, "IM In") is not int slot || LiteralImageSlot(capture, "IM Out") != slot) return;
+        if (Clouds.Get(slot) == null)
+            Status = $"IM{slot} 输入点云为空。单步跳过了“{capture.Name}”，请先停止，再从该采集步骤运行。直连无需先另存点云。";
+        else if (grid.State == OpState.Ok)
+            Status = $"单步使用 IM{slot} 已有点云，未执行“{capture.Name}”。{Status}";
     }
 
     // Runtime consumers read the engine pools. These collections are projections for the studio window.
@@ -430,12 +458,13 @@ public partial class MainViewModel : INotifyPropertyChanged
         }
         return null;
 
-        // 仅用确定的固定槽位归因；绑定槽位的失败沿用该算子的实际错误。
-        static int? LiteralImageSlot(Operation op, string field)
-        {
-            var bag = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
-            return bag.Bindings.ContainsKey(field) || bag.Globals.ContainsKey(field) ? null : bag.Int(field);
-        }
+    }
+
+    // 仅用确定的固定槽位归因；绑定槽位的失败沿用该算子的实际错误。
+    private static int? LiteralImageSlot(Operation op, string field)
+    {
+        var bag = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
+        return bag.Bindings.ContainsKey(field) || bag.Globals.ContainsKey(field) ? null : bag.Int(field);
     }
 
     /// <summary>同步运行入口，供批处理和验证工具使用；支持可选的整次运行截止时间。</summary>
@@ -497,7 +526,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                 ExecuteNativeAsync(true, Log, cancel.Token).GetAwaiter().GetResult();
             else
                 _engine.Step(Operations, Log, idx, cancel.Token);
-            FinishRun(timer.Elapsed);
+            FinishRun(timer.Elapsed, step: true);
         }
         finally { EndInteractiveRun(); }
     }
@@ -533,15 +562,16 @@ public partial class MainViewModel : INotifyPropertyChanged
 
     /// <summary>DrawText3D 写入的多行文本（显示在影像区左上）。</summary>
     /// <summary>3D 场景文字（DrawText3D 原始参数）。</summary>
-    public IReadOnlyList<Text3D> TextOverlays => _engine.Context.Texts;
+    public IReadOnlyList<Text3D> TextOverlays => WaitingPresentation?.Texts ?? _engine.Context.Texts;
 
     /// <summary>3D 包围盒。</summary>
-    public IReadOnlyList<Box3> BoxOverlays => _engine.Context.Boxes;
+    public IReadOnlyList<Box3> BoxOverlays => WaitingPresentation?.Boxes ?? _engine.Context.Boxes;
 
     public string DrawText
     {
         get
         {
+            if (WaitingPresentation != null) return WaitingPresentation.DrawText;
             if (_engine.Context.DrawTexts.Count == 0)
                 return "";
             return string.Join(Environment.NewLine, _engine.Context.DrawTexts);
@@ -677,6 +707,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             return;
         _disposed = true;
         _native?.Dispose();
+        ClearInspectionPresentation();
         _engine.Reset();
         ClearImageSourceLabels();
     }
@@ -794,6 +825,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                 return;
             if (DeviceRuntime.HikCameras?.ManualRun == true) DeviceRuntime.EndCameraBatch();
             SelectedOperation = null;
+            ClearInspectionPresentation();
             _selectedProgram = value;
             OnPropertyChanged();
             Operations.Clear();
@@ -1065,6 +1097,12 @@ public partial class MainViewModel : INotifyPropertyChanged
         InvalidateNativeExecution();
         _engine.InvalidateExecution();
         _engine.ConfigurePrograms(Programs);
+        if (_lastInspection != null)
+        {
+            bool refresh = WaitingPresentation != null;
+            ClearInspectionPresentation();
+            if (refresh) ImageChanged?.Invoke(this, EventArgs.Empty);
+        }
         RefreshPageResults(clear: true);
         IsDirty = _invalidParameters.Count > 0 || _nodeDrafts.Count > 0 || ProjectFile.Serialize(Programs) != _savedDocument;
         RefreshFlowSummaries();

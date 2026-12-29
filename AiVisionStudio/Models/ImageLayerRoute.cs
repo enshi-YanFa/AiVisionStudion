@@ -42,13 +42,14 @@ internal readonly record struct ImageLayerRoute(int? Input, int? Output, int? Se
         if (tool.HasOverlayOutput && output == -1) output = input;
         return new(input, output);
     }
-
+    
     private static string Label(int? index) => index is >= 0 ? $"IM{index}" : "绑定";
     internal string Caption => this == default ? "" : Input == null ? $"→ {Label(Output)}" :
         Output == null ? Label(Input) : Second != null ? $"{Label(Input)} → 3 层" : $"{Label(Input)} → {Label(Output)}";
     internal string Hint => Second != null ? $"点击选择输出图层  {Label(Output)} / {Label(Second)} / {Label(Third)}" :
         Output == null ? $"查看输入图层 {Label(Input)}" :
         Output == Bound ? "执行后显示绑定的输出图层" : $"点击查看输出图层 {Label(Output)}";
+    
 }
 
 public partial class Operation

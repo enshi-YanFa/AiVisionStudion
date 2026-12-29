@@ -12,13 +12,13 @@ internal sealed class RunHealth(string program, bool triggered)
 {
     internal const int Capacity = 256;
     private readonly object _gate = new();
-    private readonly double[] _recent = new double[Capacity];
+    private readonly Timings _completed = new(), _archive2D = new(), _archive3D = new(), _waitIntervals = new();
+    private long _lastPoll, _idlePolls;
     private readonly long _started = Stopwatch.GetTimestamp();
-    private long _stopped, _active, _runs, _errors, _images, _bytes;
-    private double _last, _maximum;
+    private long _stopped, _active, _errors, _images, _bytes;
     private string _lastError, _directory;
     private bool _multipleDirectories;
-    private bool _direct;
+    private bool _direct, _tracedArchive;
     private ProductionArchive.CapacityUsage _capacity;
     private Timer _sampler;
     private int _sampling;
@@ -30,18 +30,60 @@ internal sealed class RunHealth(string program, bool triggered)
         get
         {
             long? available;
-            lock (_gate) available = _multipleDirectories ? null : _available;
+            ProductionArchive.CapacityUsage capacity;
+            bool traced;
+            lock (_gate)
+            {
+                if (_multipleDirectories) return "";
+                available = _available;
+                capacity = _capacity;
+                traced = _tracedArchive;
+            }
+            string rotation = traced && capacity?.Rotated == true ? "存图已轮转，同码复检请核对历史图片" : "";
+            if (available is not long bytes) return rotation;
             var settings = StudioSettings.Current;
             int threshold = Math.Max(settings.ArchiveWarningGiB, settings.ArchiveReserveGiB);
-            return threshold > 0 && available is long bytes && bytes <= ((long)threshold << 30)
-                ? $"存图盘仅余 {bytes / 1073741824d:F1} GiB" : "";
+            if (threshold > 0 && bytes <= ((long)threshold << 30))
+                return $"存图盘仅余 {bytes / 1073741824d:F1} GiB";
+            return DiskBeforeQuota(capacity, bytes, (long)settings.ArchiveReserveGiB << 30)
+                ? "存图盘可用空间不足以达到轮转上限" : rotation;
         }
+    }
+
+    internal static bool DiskBeforeQuota(ProductionArchive.CapacityUsage capacity, long available, long reserve)
+        => capacity is { Indexing: false } && Math.Max(0, available - reserve) < capacity.Limit - capacity.Bytes;
+
+    internal readonly record struct Timing(long Samples, double LastMs, double P95Ms, double MaxMs);
+
+    // 仅在 _gate 内访问。长时间运行只保留定长数组，不记录单件路径和编码。
+    private sealed class Timings
+    {
+        private readonly double[] _values = new double[Capacity];
+        private long _count;
+        private double _last, _maximum;
+
+        public void Add(double ms)
+        {
+            _values[_count++ % Capacity] = _last = ms;
+            _maximum = Math.Max(_maximum, ms);
+        }
+
+        public Timing Read() => new(_count, _last, Percentile95(_values, _count), _maximum);
+    }
+
+    private static double Percentile95(double[] values, long count)
+    {
+        if (count == 0) return 0;
+        var times = values.AsSpan(0, (int)Math.Min(count, Capacity)).ToArray();
+        Array.Sort(times);
+        return times[(int)Math.Ceiling(times.Length * .95) - 1];
     }
 
     internal sealed record Reading(string Program, bool Triggered, TimeSpan Duration, bool Running,
         TimeSpan? Active, long Runs, long Errors, string LastError, double LastMs, double MaxMs, double P95Ms,
         long Images, long Bytes, string Directory, bool MultipleDirectories, long? Available,
-        ProcessResources Initial, ProcessResources Current, ProcessResources Peak, ProductionArchive.CapacityUsage Capacity);
+        ProcessResources Initial, ProcessResources Current, ProcessResources Peak, ProductionArchive.CapacityUsage Capacity,
+        long IdlePolls, Timing WaitIntervals, Timing Archive2D, Timing Archive3D);
 
     internal void StartSampling()
     {
@@ -78,7 +120,8 @@ internal sealed class RunHealth(string program, bool triggered)
                 _peak = _peak == null ? current : new ProcessResources(
                     Math.Max(_peak.PrivateBytes, current.PrivateBytes), Math.Max(_peak.WorkingSet, current.WorkingSet),
                     Math.Max(_peak.Handles, current.Handles), Math.Max(_peak.Threads, current.Threads),
-                    current.GpuBytes is long gpu ? Math.Max(_peak.GpuBytes ?? 0, gpu) : _peak.GpuBytes);
+                    current.GpuBytes is long gpu ? Math.Max(_peak.GpuBytes ?? 0, gpu) : _peak.GpuBytes,
+                    Math.Max(_peak.ManagedBytes, current.ManagedBytes));
             }
         }
         catch (Exception ex) { Trace.TraceWarning("运行监控采样失败：" + ex.Message); }
@@ -87,7 +130,23 @@ internal sealed class RunHealth(string program, bool triggered)
 
     internal void StartFrame()
     {
-        lock (_gate) _active = Stopwatch.GetTimestamp();
+        lock (_gate)
+        {
+            _lastPoll = 0;
+            _active = Stopwatch.GetTimestamp();
+        }
+    }
+
+    internal void RecordIdlePoll()
+    {
+        lock (_gate)
+        {
+            if (_stopped != 0) return;
+            long now = Stopwatch.GetTimestamp();
+            if (_lastPoll != 0) _waitIntervals.Add(Stopwatch.GetElapsedTime(_lastPoll, now).TotalMilliseconds);
+            _lastPoll = now;
+            _idlePolls++;
+        }
     }
 
     internal void EndFrame(string error, bool interrupted)
@@ -96,29 +155,32 @@ internal sealed class RunHealth(string program, bool triggered)
         {
             long start = _active;
             _active = 0;
-            if (interrupted) return;
+            if (interrupted) { _lastPoll = 0; return; }
             if (!string.IsNullOrEmpty(error))
             {
+                _lastPoll = 0;
                 _errors++;
                 _lastError = $"{DateTime.Now:HH:mm:ss}  " + (error.Length > 1000 ? error[..1000] + "…" : error);
                 return;
             }
             if (start == 0) return; // Idle polls and held triggers do not represent completed inspections.
-            _last = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            _maximum = Math.Max(_maximum, _last);
-            _recent[_runs++ % Capacity] = _last;
+            _completed.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
     }
 
-    internal void RecordArchive(string directory, long bytes, bool direct = false)
+    internal void RecordArchive(string directory, long bytes, bool direct = false, bool traced = false,
+        string mode = null, double elapsedMs = 0)
     {
         var capacity = ProductionArchive.ReadCapacity(directory, direct);
         lock (_gate)
         {
             if (_directory == null) _direct = direct;
+            _tracedArchive |= traced;
             _directory ??= directory;
             _multipleDirectories |= _direct != direct || !string.Equals(_directory, directory, StringComparison.OrdinalIgnoreCase);
             _capacity = capacity;
+            if (mode == "2D") _archive2D.Add(elapsedMs);
+            if (mode == "3D") _archive3D.Add(elapsedMs);
             _images++;
             _bytes += bytes;
         }
@@ -139,13 +201,12 @@ internal sealed class RunHealth(string program, bool triggered)
     {
         lock (_gate)
         {
-            var times = _recent.AsSpan(0, (int)Math.Min(_runs, Capacity)).ToArray();
-            Array.Sort(times);
-            double p95 = times.Length == 0 ? 0 : times[(int)Math.Ceiling(times.Length * .95) - 1];
+            var completed = _completed.Read();
             return new(program, triggered, Stopwatch.GetElapsedTime(_started, _stopped == 0 ? Stopwatch.GetTimestamp() : _stopped),
-                _stopped == 0, _active == 0 ? null : Stopwatch.GetElapsedTime(_active), _runs, _errors, _lastError,
-                _last, _maximum, p95, _images, _bytes, _directory, _multipleDirectories,
-                _multipleDirectories ? null : _available, _initial, _current, _peak, _multipleDirectories ? null : _capacity);
+                _stopped == 0, _active == 0 ? null : Stopwatch.GetElapsedTime(_active), completed.Samples, _errors, _lastError,
+                completed.LastMs, completed.MaxMs, completed.P95Ms, _images, _bytes, _directory, _multipleDirectories,
+                _multipleDirectories ? null : _available, _initial, _current, _peak, _multipleDirectories ? null : _capacity,
+                _idlePolls, _waitIntervals.Read(), _archive2D.Read(), _archive3D.Read());
         }
     }
 }

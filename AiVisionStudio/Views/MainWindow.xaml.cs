@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private BindingBase _runSelectionBinding;
     private bool _resumeStudioDisplay;
     private bool _closeWhenStopped;
+    private bool _closingNow, _closeQueued;
     private bool _startupCompleted;
     private bool _isClosed;
     /// <summary>
@@ -71,8 +72,8 @@ public partial class MainWindow : Window
                 if (_resumeStudioDisplay) RestoreStudioDisplay();
                 else if (_vm.CanEdit && StudioSettings.Current.FastMode) RefreshImageViews();
             }
-            if (e.PropertyName is nameof(MainViewModel.IsRunning) or nameof(MainViewModel.IsCycling) or nameof(MainViewModel.IsConnectingDevices) && _vm.CanEdit && _closeWhenStopped)
-                Dispatcher.BeginInvoke(new Action(() => { if (!_isClosed) Close(); }));
+            if (e.PropertyName is nameof(MainViewModel.IsRunning) or nameof(MainViewModel.IsCycling) or nameof(MainViewModel.IsConnectingDevices))
+                QueueCloseAfterStop();
         };
         _vm.ImageChanged += (_, _) =>
         {
@@ -146,7 +147,8 @@ public partial class MainWindow : Window
 
         _vm.ImageChanged += (_, e) =>
         {
-            if (_vm.StudioRunDisplaySuspended || (_resumeStudioDisplay && e is ImageUpdateEventArgs { IsIntermediate: true })) return;
+            if (_vm.StudioRunDisplaySuspended || (e is InspectionIdleEventArgs && !_resumeStudioDisplay) ||
+                (_resumeStudioDisplay && e is ImageUpdateEventArgs { IsIntermediate: true })) return;
             if (_resumeStudioDisplay && !(StudioSettings.Current.FastMode && (_vm.IsRunning || _vm.IsCycling)))
             {
                 // FinishRun publishes a safe boundary even while IsRunning is still true.
@@ -485,6 +487,32 @@ public partial class MainWindow : Window
         if (_vm.StopCommand.CanExecute(null)) _vm.StopCommand.Execute(null);
     }
 #endif
+
+    private bool ReadyToCloseAfterStop => _closeWhenStopped && !_closingNow && !_isClosed && _vm.CanEdit;
+
+    private void QueueCloseAfterStop()
+    {
+        if (_closeQueued || !ReadyToCloseAfterStop) return;
+        _closeQueued = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _closeQueued = false;
+            // 保存确认会嵌套处理消息。手动关闭或取消后，旧请求不能再调用 Close。
+            if (ReadyToCloseAfterStop) Close();
+        }));
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        _closingNow = true;
+        try { base.OnClosing(e); }
+        finally
+        {
+            _closingNow = false;
+            // 停止也可能在 Closing 事件内完成。等退出本次关闭后再继续。
+            if (e.Cancel) QueueCloseAfterStop();
+        }
+    }
 
     private void OnWindowClosing(object sender, CancelEventArgs e)
     {

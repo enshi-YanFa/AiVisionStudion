@@ -5,7 +5,8 @@ using System.Runtime.InteropServices;
 namespace AiVisionStudio.Services;
 
 // Called on demand by the monitoring worker, never on the camera or UI thread.
-internal sealed record ProcessResources(long PrivateBytes, long WorkingSet, int Handles, int Threads, long? GpuBytes)
+internal sealed record ProcessResources(long PrivateBytes, long WorkingSet, int Handles, int Threads, long? GpuBytes,
+    long ManagedBytes)
 {
     internal static ProcessResources Read()
     {
@@ -13,7 +14,7 @@ internal sealed record ProcessResources(long PrivateBytes, long WorkingSet, int 
         {
             using var process = Process.GetCurrentProcess();
             return new(process.PrivateMemorySize64, process.WorkingSet64, process.HandleCount,
-                process.Threads.Count, ReadDedicatedMemory());
+                process.Threads.Count, ReadDedicatedMemory(), GC.GetTotalMemory(forceFullCollection: false));
         }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException or UnauthorizedAccessException)
         {

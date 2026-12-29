@@ -449,6 +449,7 @@ public partial class ParamsWindow : Window
 
     private void OnImageChanged(object sender, EventArgs e)
     {
+        if (e is InspectionIdleEventArgs) return;
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
         if (_writingPair || PreviewPane.Visibility != Visibility.Visible) return;
         if (e is ImageUpdateEventArgs update && update.Slot != PreviewIndex()) return;

@@ -19,7 +19,7 @@ public static partial class ProductionArchive
     };
 
     // Length is the sum of the owned payloads for an old, manifest-backed batch.
-    private sealed record ArchiveEntry(string Path, DateTime Stamp, long Length, bool Legacy = false);
+    private sealed record ArchiveEntry(string Path, DateTime Stamp, long Length, bool Legacy = false, string VerifiedName = null);
 
     private sealed class Maintenance
     {
@@ -37,6 +37,7 @@ public static partial class ProductionArchive
         public long ModeRevision;
         public string Warning;
         public string CapacityWarning;
+        public bool CapacityRotated;
         public string SpaceWarning;
         public long NextSpaceLog;
     }
@@ -196,7 +197,7 @@ public static partial class ProductionArchive
             index = state.Capacity;
             rescan = force || index == null || now >= state.NextScan;
         }
-        if (rescan) index = Inventory(root, policy, state, token, preparing: false);
+        if (rescan) index = Inventory(root, policy, state, token, preparing: false, periodic: !force);
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -214,11 +215,11 @@ public static partial class ProductionArchive
     }
 
     private static IEnumerable<ArchiveEntry> Scan(string root, bool direct, (int Calendar, int Legacy)? cutoffs, Maintenance state, CancellationToken token,
-        bool shared = false, bool inventoryOnly = false)
+        bool shared = false, bool inventoryOnly = false, MarkerInventory markers = null)
     {
         if (direct)
         {
-            foreach (var file in Files(root, "*.jpg"))
+            foreach (var file in ArchiveFiles(root, "*.jpg", inventoryOnly))
             {
                 token.ThrowIfCancellationRequested();
                 var name = file.Name;
@@ -259,7 +260,7 @@ public static partial class ProductionArchive
                         {
                             string resultName = Path.GetFileName(result);
                             if (resultName is not ("OK" or "NG" or "未判定")) continue;
-                            foreach (var entry in ScanLeaf(root, result, day, shiftName, resultName, inspect, false, state, token, shared, inventoryOnly))
+                            foreach (var entry in ScanLeaf(root, result, day, shiftName, resultName, inspect, false, state, token, shared, inventoryOnly, markers))
                                 yield return entry;
                             // During continuous rotation, check a leaf once per reconciliation,
                             // not on every single deletion in a folder with thousands of files.
@@ -292,10 +293,12 @@ public static partial class ProductionArchive
     }
 
     private static IEnumerable<ArchiveEntry> ScanLeaf(string root, string leaf, DateOnly day, string shift, string status,
-        bool inspectPayloads, bool legacyLayout, Maintenance state, CancellationToken token, bool shared, bool inventoryOnly)
+        bool inspectPayloads, bool legacyLayout, Maintenance state, CancellationToken token, bool shared, bool inventoryOnly,
+        MarkerInventory markers = null)
     {
         string pattern = inspectPayloads ? "*.jpg" : PendingPrefix + "*.jpg";
-        foreach (var file in Files(leaf, pattern))
+        var cache = markers?.BeginLeaf(leaf);
+        foreach (var file in ArchiveFiles(leaf, pattern, inventoryOnly))
         {
             token.ThrowIfCancellationRequested();
             string name = file.Name;
@@ -311,11 +314,22 @@ public static partial class ProductionArchive
                 if (shared && !legacyLayout && StandardStamp(name, status, out var standard) &&
                     DateOnly.FromDateTime(standard) == day)
                     yield return new ArchiveEntry(path, standard, file.Length);
+                else if (cache != null)
+                {
+                    if (cache.Match(file, out var hit))
+                        yield return new ArchiveEntry(path, hit.Stamp, file.Length, VerifiedName: hit.Name);
+                    else if (TryImageStamp(path, day, shift, status, false, out var captured, true, true))
+                    {
+                        cache.Record(file, captured);
+                        yield return new ArchiveEntry(path, captured, file.Length, VerifiedName: name);
+                    }
+                }
                 else if (TryImageStamp(path, day, shift, status, legacyLayout, out var time, shared, shared))
                     yield return new ArchiveEntry(path, time, file.Length);
             }
         }
 
+        cache?.Seal();
         if (!legacyLayout || !inspectPayloads) yield break;
         foreach (var path in Directories(leaf))
         {
@@ -330,6 +344,10 @@ public static partial class ProductionArchive
 
     private static IEnumerable<FileInfo> Files(string parent, string pattern)
         => Enumerate(parent, () => new DirectoryInfo(parent).EnumerateFiles(pattern, SafeEnumeration));
+
+    private static IEnumerable<FileInfo> ArchiveFiles(string parent, string pattern, bool inventoryOnly)
+        => inventoryOnly ? Files(parent, pattern) :
+            Files(parent, pattern).Concat(Files(parent, PendingPrefix + "*.part"));
 
     // A consumed leaf can disappear while its parent enumeration is still in progress.
     private static IEnumerable<T> Enumerate<T>(string parent, Func<IEnumerable<T>> list)
@@ -370,6 +388,7 @@ public static partial class ProductionArchive
             throw new IOException("归档图像不是完整的 JPEG 文件");
         file.Seek(-2, SeekOrigin.End);
         file.Write(ImageMarker(status, capturedAt.ToString(StampFormat, CultureInfo.InvariantCulture)));
+        if (Path.GetExtension(path) == ".part") file.Flush(flushToDisk: true);
     }
 
     private static readonly byte[] DirectMarker = ImageMarker(DirectTag, new string('0', 18));
@@ -384,13 +403,16 @@ public static partial class ProductionArchive
         Span<byte> tail = stackalloc byte[marker.Length];
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // MAS 文件名不含时间，盘点和删除复核只需读一次 JPEG 尾标。避免每张图分配 4 KiB 缓冲。
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
             if (file.Length < tail.Length) return null;
             file.Seek(-tail.Length, SeekOrigin.End);
             file.ReadExactly(tail);
             if (!tail[..^20].SequenceEqual(marker.AsSpan()[..^20]) || !tail[^2..].SequenceEqual(marker.AsSpan()[^2..]))
                 return null;
-            return DateTime.TryParseExact(Encoding.ASCII.GetString(tail[^20..^2]), StampFormat,
+            Span<char> timestamp = stackalloc char[18];
+            Encoding.ASCII.GetChars(tail[^20..^2], timestamp);
+            return DateTime.TryParseExact(timestamp, StampFormat,
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp);
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 2 or 3 ||
@@ -436,7 +458,8 @@ public static partial class ProductionArchive
     private static void PruneOrphanStage(string root, string path, Maintenance state)
     {
         var stem = Path.GetFileNameWithoutExtension(path);
-        if (Path.GetExtension(path) != ".jpg" || !Guid.TryParseExact(stem[PendingPrefix.Length..], "N", out _)) return;
+        if (Path.GetExtension(path) is not (".jpg" or ".part") ||
+            !Guid.TryParseExact(stem[PendingPrefix.Length..], "N", out _)) return;
         var file = new FileInfo(path);
         if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0 ||
             DateTime.UtcNow - file.LastWriteTimeUtc < TimeSpan.FromDays(1)) return;

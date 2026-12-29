@@ -6,13 +6,13 @@ namespace AiVisionStudio.Algorithm.Impl;
 internal static class ProductionImages2D
 {
     /// <summary>归档图统一绘制判定，渲染图额外合成当前结果窗口的矢量标注。</summary>
-    public static void Write(OpContext ctx, int slot, bool rendered, int jpegQuality, string path, ProductionImageCaption caption, CancellationToken token)
+    public static void Write(OpContext ctx, int slot, bool rendered, int jpegQuality, string path, ProductionImageCaption caption, CancellationToken token, int divisor)
     {
         token.ThrowIfCancellationRequested();
         var image = ctx.Images.Get(slot) ?? throw new InvalidOperationException($"{(rendered ? "结果图" : "原图")} IM{slot} 为空");
         var overlays = rendered ? ctx.NativeOverlays.Where(o => o.ViewIndex == slot || o.ViewIndex < 0).ToArray() : [];
         if (overlays.Length == 0 && caption.Blocks.Count == 0) caption = null;
-        ResultImageWriter2D.Write(image, overlays, path, jpegQuality, token, caption);
+        ResultImageWriter2D.Write(image, overlays, path, jpegQuality, token, caption, archiveJpeg: true, divisor: divisor);
         token.ThrowIfCancellationRequested();
     }
 

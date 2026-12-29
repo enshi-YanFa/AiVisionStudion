@@ -25,6 +25,7 @@ internal sealed class InspectionCycle
     private long _acceptedAt;
     private ReplyDeadline _deadline;
     private ProductTraceOptions _traceOptions;
+    private string _checkedRoot, _review, _acknowledged;
     internal ProductTrace Product { get; private set; }
     internal string PendingAlarm { get; private set; }
     internal bool Expired => _deadline?.Expired == true;
@@ -33,6 +34,8 @@ internal sealed class InspectionCycle
     internal void Acknowledge(OpContext context)
     {
         if (PendingAlarm == null) return;
+        _acknowledged = _review;
+        _review = null;
         PendingAlarm = _fault = null;
         // Confirmation does not rearm the station. A later PLC sample must be zero.
         Status(context, "已确认报警，等待触发回零");
@@ -58,7 +61,7 @@ internal sealed class InspectionCycle
         Multi?.Fault(context, this, _device);
         _latched = true;
         Accepted = false;
-        if (_pauseOnFault && !_configuring)
+        if ((_pauseOnFault || Product?.StorageFault == true || PendingAlarm != null) && !_configuring)
         {
             PendingAlarm ??= "检测暂停，等待人工确认。" + reason +
                 (_writeStarted ? " 已尝试回传，请核对 PLC 收件及计数，禁止自动补发。" : "");
@@ -200,6 +203,7 @@ internal sealed class InspectionCycle
     {
         if (PendingAlarm != null) throw new InvalidOperationException(PendingAlarm);
         if (trigger is < 1 or > 65535) throw new ArgumentException("检测触发值须在 1–65535，0 用于复位");
+        if (_traceOptions != null) RecoverLogs(context);
         var read = _device.Copy();
         read.RegisterCount = 1;
         var runtime = context.DeviceRuntime;
@@ -236,11 +240,55 @@ internal sealed class InspectionCycle
         return true;
     }
 
-    internal string FinishProduct(string status, string error)
+    private void RecoverLogs(OpContext context)
+    {
+        string root = Path.GetDirectoryName(context.ResolveOutputPath(ProductTraceJournal.Folder(_traceOptions.Directory)))!;
+        if (string.Equals(root, _checkedRoot, StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            _review = ProductTraceJournal.Recover(root, _acknowledged, file =>
+            {
+                // Even a successful repair never consumes a trigger still held by the old request.
+                _latched = true;
+                context.Log("已核对并恢复本地追溯日志，未补发 PLC：" + file, false);
+            }, context.CancellationToken);
+            _acknowledged = null;
+            if (_review != null)
+                throw new IOException("上次回传未完全确认，请核对 PLC 收件和计数，勿重发。追溯ID " +
+                    Path.GetFileNameWithoutExtension(_review));
+            _checkedRoot = root;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _pauseOnFault = true;
+            throw new IOException("追溯恢复暂停。" + ex.Message, ex);
+        }
+    }
+
+    internal string FinishProduct(OpContext context, string status, string error)
     {
         var item = Product;
         Product = null;
-        return item?.Publish(status, error);
+        try
+        {
+            string final = item.Publish(status, error);
+            if (item.ReviewPath != null)
+            {
+                _checkedRoot = null;
+                _review = item.ReviewPath;
+                _pauseOnFault = true;
+                string reason = $"工件 {item.Code} 的回传未完全确认，追溯ID {item.Id}。";
+                if (PendingAlarm != null) PendingAlarm += " " + reason;
+                Fault(context, reason);
+            }
+            return final;
+        }
+        catch
+        {
+            _checkedRoot = null;
+            _pauseOnFault = true;
+            throw;
+        }
     }
 
     internal bool SampleHeartbeat(OpContext context)
@@ -296,12 +344,21 @@ internal sealed class InspectionCycle
 
     public byte[] Write(OpContext context, DeviceProfile device, byte[] pdu, int address, int count, string[] text = null)
     {
+        // Keep a multi-block draft consistent even when two child programs request a write.
+        if (Product is { } item)
+            lock (item.WriteGate) return WriteCore(context, device, pdu, address, count, text);
+        return WriteCore(context, device, pdu, address, count, text);
+    }
+
+    private byte[] WriteCore(OpContext context, DeviceProfile device, byte[] pdu, int address, int count, string[] text)
+    {
         CheckAddress(device, device.UnitId, address, count);
         if (Multi?.Overlaps(address, count) == true)
             throw new ArgumentException("普通回传不能覆盖多拍握手寄存器");
         device.Validate();
         VerifyHeartbeat(context);
         var product = Product;
+        product?.PrepareWrite(address, count, pdu, text);
         var verifyCode = product?.Options.Verify == true ? product : null;
         TriggerCheck? check = _verifyTrigger || verifyCode != null
             ? new((ushort)_device.Register, _expected, verifyCode, _verifyTrigger) : null;

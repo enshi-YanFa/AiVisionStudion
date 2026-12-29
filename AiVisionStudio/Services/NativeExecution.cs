@@ -23,6 +23,7 @@ public partial class MainViewModel
             _native?.Invalidate();
             if(!value){_native?.Dispose();_native=null;}
             BackendPortText="端口:--";
+            ClearInspectionPresentation();
             _engine.Reset();
             foreach (var op in Programs.SelectMany(p => p.Operations)) op.State = op.Enabled ? OpState.None : OpState.Disabled;
             //Backend = value ? "原版参照内核待连接" : "自有源码内核（校准中）";
@@ -33,7 +34,7 @@ public partial class MainViewModel
             ImageChanged?.Invoke(this, EventArgs.Empty);
         }
     }
-    public IReadOnlyList<NativeOverlay3D> NativeOverlays => _engine.Context.NativeOverlays;
+    public IReadOnlyList<NativeOverlay3D> NativeOverlays => WaitingPresentation?.Native ?? _engine.Context.NativeOverlays;
     public IReadOnlyDictionary<int, ProfileData> Profiles => _engine.Context.Profiles;
     public IReadOnlyDictionary<string, System.Text.Json.JsonElement> NativeRawOutputs => _nativeRawOutputs;
     internal string NativeDatabasePath => _native?.PreparedProjectPath == null ? null : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_native.PreparedProjectPath)!, "data.db");

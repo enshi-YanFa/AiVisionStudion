@@ -601,7 +601,7 @@ public partial class ExecutionEngine
         try
         {
             var status = LastFailCount > 0 ? "异常" : interrupted ? "中止" : "完成";
-            string file = cycle.FinishProduct(status, LastFailCount > 0 ? cycle.Message : null);
+            string file = cycle.FinishProduct(Context, status, LastFailCount > 0 ? cycle.Message : null);
             log?.Invoke("工件追溯已保存：" + file, false);
         }
         catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or ArgumentException

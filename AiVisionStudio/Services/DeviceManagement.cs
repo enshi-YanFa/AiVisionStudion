@@ -119,10 +119,15 @@ public partial class MainViewModel
     public Task AcquireDeviceAsync(DeviceProfile device, CancellationToken token = default, Action<string> onWarning = null)
         => AcquireDeviceAsync(device, token, onWarning, testConnection: false);
 
+    internal string WithPreviousCloudNotice(DeviceProfile device, string message) =>
+        device.Protocol == "深视3D" && _engine.Context.Clouds.Get(device.ImageSlot) != null
+            ? $"{message.TrimEnd('。')}。IM{device.ImageSlot} 仍显示上次点云，本次未更新" : message;
+
     internal async Task AcquireDeviceAsync(DeviceProfile device, CancellationToken token, Action<string> onWarning, bool testConnection)
     {
         RequireManagementEdit();
         var snapshot = device.Copy();
+        bool waitingForCloud = false;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         _interactiveCancellation = cancellation;
         IsRunning = true;
@@ -166,15 +171,17 @@ public partial class MainViewModel
                 Status = await DeviceService.TestAsync(snapshot, directory, cancellation.Token, DeviceRuntime, onWarning);
                 return;
             }
+            waitingForCloud = snapshot.Protocol == "深视3D";
             using var frame = await DeviceService.AcquireAsync(snapshot, directory, cancellation.Token, DeviceRuntime);
+            waitingForCloud = false;
             if (frame.IsCanceled || cancellation.IsCancellationRequested)
             {
-                Status = "采集已停止";
+                Status = WithPreviousCloudNotice(snapshot, "采集已停止");
                 return;
             }
             if (!string.IsNullOrEmpty(frame.FailureMessage))
             {
-                Status = $"{snapshot.Name}：{frame.FailureMessage}";
+                Status = WithPreviousCloudNotice(snapshot, frame.WithCaptureDetails($"{snapshot.Name}：{frame.FailureMessage}"));
                 Log(Status, true);
                 if (snapshot.IsAreaCamera)
                     onWarning?.Invoke(frame.FailureMessage);
@@ -182,7 +189,14 @@ public partial class MainViewModel
             }
 
             PublishDeviceFrame(snapshot, frame);
-            Status = $"{snapshot.Name} 已采集到 IM{snapshot.ImageSlot}";
+            Status = frame.WithCaptureDetails($"{snapshot.Name} 已采集到 IM{snapshot.ImageSlot}");
+            if (frame.SsznDetails != null) Log(Status);
+        }
+        catch (Exception ex) when (waitingForCloud && !cancellation.IsCancellationRequested)
+        {
+            Status = WithPreviousCloudNotice(snapshot, $"{snapshot.Name} 采集失败：{ex.Message}");
+            Log(Status, true);
+            throw;
         }
         finally
         {
@@ -223,9 +237,12 @@ public partial class MainViewModel
             _engine.Context.Images.Remove(device.ImageSlot);
             _engine.Context.Profiles.Remove(device.ImageSlot);
             _engine.Context.Clouds.Set(device.ImageSlot, frame.Cloud);
+            if (frame.SsznDetails != null)
+                _engine.Context.InputSourceLabels[device.ImageSlot] = frame.WithCaptureDetails(device.Name);
         }
         _engine.InvalidateExecution();
         InvalidateNativeExecution();
+        ClearInspectionPresentation();
         _engine.Context.OpOutputs.Clear();
         RefreshGlobalVars();
         ImageChanged?.Invoke(this, EventArgs.Empty);

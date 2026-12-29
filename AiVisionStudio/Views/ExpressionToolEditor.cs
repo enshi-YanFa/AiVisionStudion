@@ -81,6 +81,7 @@ public sealed class RecipeToolPreview : UserControl
     }
     private void Refresh(object sender, EventArgs e)
     {
+        if (e is InspectionIdleEventArgs) return;
         var value = _vm?.GetSelectedOutputObject("Recipe List");
         if(value==null&&System.IO.File.Exists(_vm?.ActiveRecipePath))
         {

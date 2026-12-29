@@ -68,7 +68,7 @@
                             <TextBlock Text="采样峰值" Style="{StaticResource Hint}"/>
                         </UniformGrid>
                         <UniformGrid Columns="4" Margin="0,5,0,0">
-                            <TextBlock Text="专用内存 (MiB)&#10;工作集 (MiB)&#10;专用显存 (MiB)&#10;句柄&#10;线程" LineHeight="24"/>
+                            <TextBlock Text="专用内存 (MiB)&#10;托管内存 (MiB)&#10;工作集 (MiB)&#10;专用显存 (MiB)&#10;句柄&#10;线程" LineHeight="24"/>
                             <TextBlock x:Name="Initial" LineHeight="24"/>
                             <TextBlock x:Name="Current" LineHeight="24" Foreground="{DynamicResource Accent}"/>
                             <TextBlock x:Name="Peak" LineHeight="24"/>

@@ -199,6 +199,9 @@ public partial class MainViewModel
                 : driver == "Production Archive" && name == "Direct Directory" ? "本控件直接写入所选目录，跳过日期、班次、模式和判定子目录。文件名模板仍生效。保留策略仅处理此目录中带直接归档标记的图片。"
                 : driver == "Production Archive" && name == "Use Shared Capacity" ? "在“设置 → 系统参数 → 生产存图”统一调整上限。相同目录和布局的存图工具应使用同一种保留方式和同一个上限。"
                 : driver == "Production Archive" && name == "Max Size GB" ? "同一归档目录、同一布局的 2D 和 3D 图片合计容量。超过上限会按拍摄时间优先清理最早的归档图。"
+                : driver == "Production Archive" && name == "State Source" ? "选择本控件的判定参数后，可分别设置 OK 和 NG 的存图比例。无判定时使用统一的存图比例。"
+                : driver == "Production Archive" && name is ("Save Scale" or "OK Save Scale" or "NG Save Scale") ? "原图表示保留所选图像的原尺寸，渲染图仍带标注。1/2、1/4、1/8 同时缩小宽和高。选择缩略图时只保存缩小后的文件，不影响检测。"
+                : driver is ("SaveImage" or "Save Render Image") && name == "Save Scale" ? "原图保留原尺寸。1/2、1/4、1/8 同时缩小宽和高，像素量分别为原来的 1/4、1/16、1/64。仅影响保存的文件。"
                 : driver == "Parallel Call" && name == "Independent Queues" ? "连续运行时各分支分别取图、检测，不等待其他相机。主程序只放本调用，每个子程序以独立的硬触发队列取图开始。各分支输出只供分站查看，不做整件合并。"
                 : driver == "Basic Line Find" && name == "Board Side" ? "深色背景上只放一块完整白色矩形板。按画面方位选择一边，自动定位并拟合外轮廓，关闭后恢复手动画卡尺。"
                 : BoxSearch.Supports(driver) ? FindHint(name)
@@ -623,6 +626,8 @@ public partial class MainViewModel
             node.IsVisible = (node.Parent?.IsVisible ?? true) && MatchDependencies(values, node.Specification?.Depends, node);
             if (SelectedOperation.Driver == "Production Archive" && node.Path is ["Max Size GB"] &&
                 ReadBoolean(values, "Use Shared Capacity")) node.IsVisible = false;
+            if (SelectedOperation.Driver == "Production Archive" && node.Path is ["OK Save Scale" or "NG Save Scale"] &&
+                GetChild(values, "State Source")?.ToString() == "无判定") node.IsVisible = false;
             if (SelectedOperation.Driver == "2D Unit Conversion" && node.Name is "Height Compensation" or "Height Method"
                 or "Board Height" or "Effective Distance" or "Scale Rate" or "Product Height" or "Product Lift" or "Allow Extrapolation")
             {

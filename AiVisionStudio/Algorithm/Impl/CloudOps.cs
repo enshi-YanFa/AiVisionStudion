@@ -265,7 +265,20 @@ public class SavePointCloudOp : IOperator
         else
         {
             file = ctx.ResolveOutputPath(p.Str("File")) ?? throw new InvalidOperationException("保存点云：文件路径为空");
-            PcdIO.Save(file, c, ctx.CancellationToken);
+            file = Path.GetFullPath(file);
+            if (string.IsNullOrWhiteSpace(Path.GetFileName(file)))
+                throw new InvalidOperationException("保存点云：请指定文件名，例如 IM2.ply");
+            ctx.CancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                // 首次运行和连续保存一样可以从空目录开始。不要预先创建、截断目标文件。
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                PcdIO.Save(file, c, ctx.CancellationToken);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new UnauthorizedAccessException($"无法写入点云文件 {file}，请检查文件占用、只读属性和目录权限。", ex);
+            }
             if (method == "Fixed" && p.Bool("Clear On Reset"))
                 ctx.Inspection?.TrackSavedCloud(file);
         }

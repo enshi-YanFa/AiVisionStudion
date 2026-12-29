@@ -109,6 +109,8 @@ internal static class HmiComponents
         {
             var pool = (int)e.GetNumber("option.sceneIM");
             var view = new ImageView { ViewIndex = pool };
+            // 仅内置运行桥提供独立、换帧后不再修改的快照。外部数据源仍走防御性拷贝。
+            bool fromHmiSnapshot = runtime is Services.HmiRuntimeBridge;
             object last = null;
             dispose.Add(view.Clear);
             IReadOnlyList<Algorithm.NativeOverlay3D> lastNative = Array.Empty<Algorithm.NativeOverlay3D>();
@@ -125,8 +127,8 @@ internal static class HmiComponents
                 if (!imageChanged && native.SequenceEqual(lastNative) && boxes.SequenceEqual(lastBoxes) && texts.SequenceEqual(lastTexts)) return;
                 last = current; lastNative = native; lastBoxes = boxes; lastTexts = texts;
                 if (current is Algorithm.ProfileData profile) view.ShowProfile(profile);
-                else if (current is Algorithm.PointCloud cloud) view.ShowCloud(cloud, texts, boxes);
-                else if (current is OpenCvSharp.Mat mat) { if (imageChanged) view.ShowMat(mat); }
+                else if (current is Algorithm.PointCloud cloud) view.ShowCloud(cloud, texts, boxes, null, fromHmiSnapshot);
+                else if (current is OpenCvSharp.Mat mat) { if (imageChanged) view.ShowMat(mat, fromHmiSnapshot); }
                 else view.Clear();
                 view.SetNativeOverlays(native);
             });

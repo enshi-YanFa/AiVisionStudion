@@ -16,7 +16,10 @@ public sealed record SsznBatchData(
     int BatchNumber,
     int[] Heights,
     byte[] Intensities,
-    int[] Encoders);
+    int[] Encoders)
+{
+    internal SsznBatchReceipt? Receipt { get; init; }
+}
 
 /// <summary>将深视有序高度数据转换为框架毫米点云，保留缺测拓扑而不生成虚假的零高度点。</summary>
 public static class SsznPointCloudConverter

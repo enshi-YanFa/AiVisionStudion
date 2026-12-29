@@ -5,9 +5,8 @@ namespace AiVisionStudio.Services;
 
 public static partial class ProductionArchive
 {
-    // The common two-camera layout can contain several million results. Store its
-    // directory once and reproduce only the exact built-in, timestamped names.
-    // Templates, collisions, manifest batches and arbitrary barcodes keep the full path.
+    // Store each directory once, including for MAS barcodes and custom templates.
+    // Reconstruct only exact built-in names. Preserve other leaf names verbatim.
     private static string StandardSuffix(string status) => status switch
     {
         "OK" => "_无条码_OK_结果图.jpg",
@@ -25,13 +24,13 @@ public static partial class ProductionArchive
                 DateTimeStyles.None, out stamp);
     }
 
-    private readonly record struct IndexedFile(string Name, DateTime Stamp, long Length, bool Legacy, bool Compact)
+    private readonly record struct IndexedFile(string Folder, string Leaf, DateTime Stamp, long Length, bool Legacy)
     {
         public ArchiveEntry Expand()
         {
-            var path = Compact ? Path.Combine(Name, Stamp.ToString(StampFormat, CultureInfo.InvariantCulture)
-                + StandardSuffix(Path.GetFileName(Name))) : Name;
-            return new ArchiveEntry(path, Stamp, Length, Legacy);
+            var name = Leaf ?? Stamp.ToString(StampFormat, CultureInfo.InvariantCulture)
+                + StandardSuffix(Path.GetFileName(Folder));
+            return new ArchiveEntry(Path.Combine(Folder, name), Stamp, Length, Legacy);
         }
     }
 
@@ -42,34 +41,34 @@ public static partial class ProductionArchive
         {
             int stamp = a.Stamp.CompareTo(b.Stamp);
             if (stamp != 0) return stamp;
-            int name = StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
-            return name != 0 ? name : a.Compact.CompareTo(b.Compact);
+            int folder = StringComparer.OrdinalIgnoreCase.Compare(a.Folder, b.Folder);
+            return folder != 0 ? folder : StringComparer.OrdinalIgnoreCase.Compare(a.Leaf, b.Leaf);
         }));
 
         public long Bytes { get; private set; }
         public int Count => _files.Count;
         public IndexedFile Oldest => _files.Min;
+        public MarkerInventory Markers { get; set; }
 
         private IndexedFile Pack(ArchiveEntry entry)
         {
+            var path = entry.Path.AsSpan();
+            var parent = Path.GetDirectoryName(path);
+            var keys = _folders.GetAlternateLookup<ReadOnlySpan<char>>();
+            if (!keys.TryGetValue(parent, out var directory))
+            {
+                directory = parent.ToString();
+                _folders.Add(directory, directory);
+            }
+            var name = Path.GetFileName(path);
             if (!entry.Legacy)
             {
-                var path = entry.Path.AsSpan();
-                var parent = Path.GetDirectoryName(path);
                 var label = Path.GetFileName(parent);
                 var status = label.SequenceEqual("OK") ? "OK" : label.SequenceEqual("NG") ? "NG" : null;
-                if (status != null && StandardStamp(Path.GetFileName(path), status, out var stamp) && stamp == entry.Stamp)
-                {
-                    var keys = _folders.GetAlternateLookup<ReadOnlySpan<char>>();
-                    if (!keys.TryGetValue(parent, out var directory))
-                    {
-                        directory = parent.ToString();
-                        _folders.Add(directory, directory);
-                    }
-                    return new(directory, entry.Stamp, entry.Length, false, true);
-                }
+                if (status != null && StandardStamp(name, status, out var stamp) && stamp == entry.Stamp)
+                    return new(directory, null, entry.Stamp, entry.Length, false);
             }
-            return new(entry.Path, entry.Stamp, entry.Length, entry.Legacy, false);
+            return new(directory, entry.VerifiedName ?? name.ToString(), entry.Stamp, entry.Length, entry.Legacy);
         }
 
         public void Add(ArchiveEntry entry)
@@ -84,7 +83,7 @@ public static partial class ProductionArchive
         }
     }
 
-    internal sealed record CapacityUsage(long Bytes, long Limit, int Files, bool Indexing, string Warning);
+    internal sealed record CapacityUsage(long Bytes, long Limit, int Files, bool Indexing, string Warning, bool Rotated = false);
 
     // The initial inventory is built once per directory/layout, before accepting triggers
     // for static paths. The save path also covers manual runs and dynamic directories.
@@ -131,21 +130,28 @@ public static partial class ProductionArchive
     // Called under PruneGate, never under the publication lock. Collect changes from
     // both cameras while enumerating so that a rescan neither duplicates nor resurrects files.
     private static CapacityIndex Inventory(string root, ProductionArchiveOptions policy, Maintenance state,
-        CancellationToken token, bool preparing)
+        CancellationToken token, bool preparing, bool periodic = false)
     {
         long revision;
+        MarkerInventory markers;
         lock (state)
         {
             revision = state.ModeRevision;
             state.ChangesDuringScan = [];
+            // Only a background pass can reuse observed JPEG markers. Explicit starts
+            // and manual prunes verify the files on disk. The old tree stays live for saves.
+            markers = policy.UseSharedCapacity && !policy.DirectDirectory
+                ? new MarkerInventory(periodic ? state.Capacity?.Markers : null) : null;
+            if (state.Capacity != null) state.Capacity.Markers = null;
         }
         try
         {
-            var index = new CapacityIndex();
+            var index = new CapacityIndex { Markers = markers };
             if (Directory.Exists(root))
-                foreach (var entry in Scan(root, policy.DirectDirectory, null, state, token, policy.UseSharedCapacity, preparing))
+                foreach (var entry in Scan(root, policy.DirectDirectory, null, state, token, policy.UseSharedCapacity, preparing, markers))
                     index.Add(entry);
             token.ThrowIfCancellationRequested();
+            markers?.Finish();
             lock (state)
             {
                 foreach (var change in state.ChangesDuringScan)
@@ -195,6 +201,7 @@ public static partial class ProductionArchive
             throw new IOException(state.CapacityWarning, error);
         }
         index.Remove(oldest);
+        state.CapacityRotated = true;
         state.ChangesDuringScan?.Add((oldest, null));
     }
 
@@ -206,7 +213,7 @@ public static partial class ProductionArchive
         {
             if (state.Policy?.RetentionMode != "Capacity") return null;
             return new(state.Capacity?.Bytes ?? 0, state.Policy.MaxBytes, state.Capacity?.Count ?? 0,
-                state.Capacity == null, state.CapacityWarning);
+                state.Capacity == null, state.CapacityWarning, state.CapacityRotated);
         }
     }
 }

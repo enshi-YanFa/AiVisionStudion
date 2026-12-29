@@ -28,7 +28,7 @@ internal static class CloudArchiveImages
     }
 
     public static void Write(OpContext context, int slot, int sourceSlot, bool rendered, int jpegQuality, string path,
-        ProductionImageCaption caption, CancellationToken token)
+        ProductionImageCaption caption, CancellationToken token, int divisor)
     {
         token.ThrowIfCancellationRequested();
         var cloud = context.Clouds.Get(slot);
@@ -50,23 +50,26 @@ internal static class CloudArchiveImages
                 view.SetNativeOverlays(overlays);
             }
             using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-            WriteJpeg(view, stream, jpegQuality, caption, token);
+            WriteJpeg(view, stream, jpegQuality, caption, token, divisor);
         }, DispatcherPriority.Normal, token);
     }
 
-    private static void WriteJpeg(CloudView3D view, Stream stream, int quality, ProductionImageCaption caption, CancellationToken token)
+    private static void WriteJpeg(CloudView3D view, Stream stream, int quality, ProductionImageCaption caption, CancellationToken token, int divisor = 1)
     {
         token.ThrowIfCancellationRequested();
         view.Measure(ImageSize);
         view.Arrange(new Rect(ImageSize));
         view.UpdateLayout();
-        var bitmap = new RenderTargetBitmap((int)ImageSize.Width, (int)ImageSize.Height, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap((int)ImageSize.Width / divisor, (int)ImageSize.Height / divisor, 96, 96, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();
         using (var drawing = visual.RenderOpen())
         {
             // Arrange has already drawn this frame. Replay it without rasterizing a VisualBrush.
+            // Scale the complete drawing so point projections and labels retain the same camera frame.
+            if (divisor != 1) drawing.PushTransform(new ScaleTransform(1d / divisor, 1d / divisor));
             drawing.DrawDrawing(VisualTreeHelper.GetDrawing(view));
             caption.Draw(drawing, ImageSize, view.ProjectCloudPoint);
+            if (divisor != 1) drawing.Pop();
         }
         bitmap.Render(visual);
         if (view.RenderedPointCount == 0) throw new InvalidDataException("3D 归档视野内无可显示的点。");

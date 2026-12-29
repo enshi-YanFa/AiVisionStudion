@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.Security.Cryptography;
 using OpenCvSharp;
@@ -10,6 +11,8 @@ internal static partial class InputFileSelector
     // or takes ownership of a decoded Mat. Background work sees just a file path.
     internal sealed class ImageSequence : IDisposable
     {
+        // Share across loaders rather than retaining a 20 MP buffer on each pool thread.
+        private static readonly ArrayPool<byte> Buffers = ArrayPool<byte>.Create(64 * 1024 * 1024, 2);
         private string pendingPath;
         private Task<DecodedImage> pending;
         private sealed record DecodedImage(long Size, byte[] Hash, Mat Image);
@@ -22,11 +25,23 @@ internal static partial class InputFileSelector
 
         private static DecodedImage Decode(string path)
         {
+            byte[] buffer = null;
             try
             {
-                // Hash and decode the same snapshot even if the producer replaces the file.
-                var bytes = File.ReadAllBytes(path);
-                return new DecodedImage(bytes.LongLength, SHA256.HashData(bytes),
+                // Speculation must not lock the producer's next file against replacement or removal.
+                // Take checks the selected file again before publishing this decoded snapshot.
+                int length;
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan))
+                {
+                    long size = file.Length;
+                    if (size <= 0 || size > Array.MaxLength) return null;
+                    length = (int)size;
+                    buffer = Buffers.Rent(length);
+                    file.ReadExactly(buffer.AsSpan(0, length));
+                }
+                ReadOnlySpan<byte> bytes = buffer.AsSpan(0, length);
+                return new DecodedImage(length, SHA256.HashData(bytes),
                     Cv2.ImDecode(bytes, ImreadModes.Unchanged));
             }
             catch (Exception)
@@ -34,6 +49,10 @@ internal static partial class InputFileSelector
                 // A speculative failure must not advance the sequence. The normal
                 // loader retries and applies Skip Failed File when actually selected.
                 return null;
+            }
+            finally
+            {
+                if (buffer != null) Buffers.Return(buffer);
             }
         }
 

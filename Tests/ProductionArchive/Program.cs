@@ -62,6 +62,7 @@ internal static partial class Program
     {
         TestDiskSpace(root);
         TestCircularArchive(root);
+        TestSaveScales(root);
         var vm = new MainViewModel(root);
         vm.NewProject();
         vm.AddTool(new ToolNode { Label = "Production Archive" });
@@ -303,6 +304,13 @@ internal static partial class Program
                 foreach (var child in Descendants<T>(VisualTreeHelper.GetChild(parent, i))) yield return child;
         }
         var scheduleEditor = Descendants<ParameterEditor>(groups).Single(e => e.DataContext == scheduleField);
+        var scaleEditor = Descendants<ParameterEditor>(groups).Single(e => e.DataContext == Field("NG Save Scale"));
+        var scaleCombo = (ComboBox)scaleEditor.FindName("EnumValue");
+        Check(scaleCombo.Visibility == System.Windows.Visibility.Visible && scaleCombo.Items.Count == 4 &&
+            scaleCombo.SelectedIndex == 0, "Missing NG scale selector");
+        scaleCombo.SelectedIndex = 2;
+        Check(Field("NG Save Scale").Value == "1/4" && Field("OK Save Scale").Value == "原图", "Scale selector binding");
+        scaleCombo.SelectedIndex = 0;
         Check(grid.Columns.Any(c => Equals(c.Header, "数据显示")), "Display column");
         var scheduleButton = (Button)scheduleEditor.FindName("ShiftSchedule");
         Check(Equals(scheduleButton.Content, "白班"), $"Initial shift label: {scheduleButton.Content} / {scheduleField.Value}");
@@ -334,8 +342,18 @@ internal static partial class Program
             using var stream = File.Create(Path.Combine(AppContext.BaseDirectory, file));
             encoder.Save(stream);
         }
+        Field("Save Condition").Value = "全部保存";
         CheckLayout("3D", "archive-layout3d.png");
         CheckLayout("2D", "archive-layout.png");
+        foreach (string key in new[] { "OK Save Scale", "NG Save Scale" })
+        {
+            var item = Descendants<ParameterEditor>(groups).Single(e => e.DataContext == Field(key));
+            var combo = (ComboBox)item.FindName("EnumValue");
+            var position = combo.TranslatePoint(new System.Windows.Point(), content);
+            Check(combo.ActualWidth > 80 && combo.ActualHeight > 0 && position.Y > 0 &&
+                position.Y + combo.ActualHeight < 690, key + " selector not in the first viewport");
+        }
+        Field("Save Condition").Value = "仅 NG";
         foreach (var name in new[] { "产品", "尺寸" })
         {
             var showEditor = Descendants<ParameterEditor>(grid).Single(e => e.DataContext == Cell(name, "Show"));

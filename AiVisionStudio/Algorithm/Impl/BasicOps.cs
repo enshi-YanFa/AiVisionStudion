@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using AiVisionStudio.Services;
 using OpenCvSharp;
 
 namespace AiVisionStudio.Algorithm.Impl;
@@ -94,8 +95,9 @@ public class SaveImageOp : IOperator
         if (img == null) { ctx.Log($"保存图片失败：IM{slot} 为空", true); return false; }
         var file = ctx.ResolveOutputPath(p.Str("File"));
         if (string.IsNullOrEmpty(file)) { ctx.Log("保存图片失败：未指定文件", true); return false; }
+        int divisor = ImageSaveScale.ReadDivisor(p);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        Cv2.ImWrite(file, img);
+        ResultImageWriter2D.WritePixels(img, file, divisor, ctx.CancellationToken);
         ctx.Log($"保存图片 {Path.GetFileName(file)}", false);
         return true;
     }

@@ -114,21 +114,12 @@ public partial class MainViewModel
     // a project never scans or cleans a production archive.
     private async Task PrepareSharedArchivesAsync(CancellationToken token)
     {
-        var directories = new HashSet<(string Directory, bool Direct)>();
-        foreach (var (_, op, _) in StaticRunPaths().Where(x => x.Op.Driver == "Production Archive"))
-        {
-            var p = ParamBag.FromYaml(op.ParametersRaw as YamlNode);
-            if (p.Str("Retention Mode") != "Capacity" || !p.Bool("Use Shared Capacity") ||
-                new[] { "Directory", "Direct Directory", "Retention Mode", "Use Shared Capacity" }
-                    .Any(k => p.Bindings.ContainsKey(k) || p.Globals.ContainsKey(k))) continue;
-            directories.Add((ProductionArchiveOp.ResolveDirectory(_engine.Context, p), p.Bool("Direct Directory")));
-        }
-        if (directories.Count == 0) return;
-        var limit = ProductionArchive.CapacityBytes(StudioSettings.Current.SharedArchiveCapacityGiB);
+        var directories = DeviceRuntime.ArchivePlan?.SharedDirectories().ToArray();
+        if (directories is not { Length: > 0 }) return;
         Status = "正在统计存图容量并清理超限旧图，尚未接收检测触发";
         await Task.Run(() =>
         {
-            foreach (var (directory, direct) in directories)
+            foreach (var (directory, direct, limit) in directories)
                 ProductionArchive.PrepareCapacity(directory, direct, token, limit);
         }, token);
     }

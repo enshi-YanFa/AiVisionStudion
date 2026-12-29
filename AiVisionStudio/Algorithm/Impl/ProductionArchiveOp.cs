@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using AiVisionStudio.Services;
 using AiVisionStudio.Views;
@@ -48,47 +49,43 @@ public sealed class ProductionArchiveOp : IOperator
         var capturedAt = fields.CaptureTime(ctx.FrameStartedAt);
 
         var directory = ResolveDirectory(ctx, parameters);
+        var retention = ProductionArchivePlan.Retention.Read(parameters);
+        bool direct = parameters.Bool("Direct Directory");
+        ctx.DeviceRuntime?.ArchivePlan?.Register(directory, direct, retention);
 
         int quality = parameters.Int("JPEG Quality", 90);
         if (quality is < 1 or > 100) throw new ArgumentOutOfRangeException("JPEG Quality", "JPEG 质量范围为 1 至 100");
+        int divisor = ImageSaveScale.ReadDivisor(parameters, fields.Passed);
         string role = rendered ? "结果图.jpg" : "原图.jpg";
-        string retention = parameters.Str("Retention Mode", "Time");
         var settings = StudioSettings.Current;
         const long bytesPerGb = 1L << 30;
-        long maxBytes = 10 * bytesPerGb;
-        bool shared = retention == "Capacity" && parameters.Bool("Use Shared Capacity");
-        if (retention == "Capacity")
-        {
-            double gib = shared
-                ? settings.SharedArchiveCapacityGiB
-                : parameters.Dbl("Max Size GB", parameters.Has("Max Size GB") ? double.NaN : 10);
-            maxBytes = ProductionArchive.CapacityBytes(gib);
-        }
         var schedule = ArchiveSchedule.Read(parameters);
-        var options = new ProductionArchiveOptions(directory, parameters.Int("Retention Days", 10),
-            RetentionMode: retention, MaxBytes: maxBytes)
+        var options = new ProductionArchiveOptions(directory, retention.Days,
+            RetentionMode: retention.Mode, MaxBytes: retention.Bytes)
         {
             Schedule = schedule,
-            UseSharedCapacity = shared,
+            UseSharedCapacity = retention.Shared,
             ReserveBytes = settings.ArchiveReserveGiB * bytesPerGb,
             WarningBytes = settings.ArchiveWarningGiB * bytesPerGb,
-            DirectDirectory = parameters.Bool("Direct Directory", false)
+            DirectDirectory = direct
         };
         var shift = schedule.At(capturedAt);
         var (caption, stem) = fields.Render(capturedAt, mode, Path.GetFileNameWithoutExtension(role), shift);
         var traceFields = product != null ? fields.TraceFields() : null;
         if (product != null) stem = product.ImageStem(mode, fields.Passed);
+        var saveStarted = Stopwatch.GetTimestamp();
         var file = ProductionArchive.SaveImage(options, capturedAt, mode, fields.Passed, role, stem, path =>
         {
             if (is3D)
-                CloudArchiveImages.Write(ctx, slot, parameters.Int("Raw IM", 0), rendered, quality, path, caption, ctx.CancellationToken);
+                CloudArchiveImages.Write(ctx, slot, parameters.Int("Raw IM", 0), rendered, quality, path, caption, ctx.CancellationToken, divisor);
             else
-                ProductionImages2D.Write(ctx, slot, rendered, quality, path, caption, ctx.CancellationToken);
-        }, ctx.CancellationToken, out long writtenBytes);
+                ProductionImages2D.Write(ctx, slot, rendered, quality, path, caption, ctx.CancellationToken, divisor);
+        }, ctx.CancellationToken, out long writtenBytes, traceImage: product != null);
 
+        double saveMs = Stopwatch.GetElapsedTime(saveStarted).TotalMilliseconds;
         SetOutputs(ctx, file, rendered);
         product?.RecordStation(mode, fields.Passed, file, traceFields);
-        ctx.DeviceRuntime?.RunHealth?.RecordArchive(directory, writtenBytes, options.DirectDirectory);
+        ctx.DeviceRuntime?.RunHealth?.RecordArchive(directory, writtenBytes, options.DirectDirectory, product != null, mode, saveMs);
         ctx.Log("生产存图完成：" + file, false);
         var warning = ProductionArchive.ReadWarnings(directory, options.DirectDirectory, out bool log);
         if (warning != null)

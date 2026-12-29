@@ -9,7 +9,7 @@ using AiVisionStudio.Views;
 using YamlDotNet.RepresentationModel;
 
 // Exercise the real Modbus client and continuous dispatcher without opening any configured equipment.
-internal static class Program
+internal static partial class Program
 {
     private static void Check(bool ok, string message)
     {
@@ -81,9 +81,9 @@ internal static class Program
         public void Dispose()
         {
             stop.Cancel();
-            listener.Stop();
-            worker.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
-            stop.Dispose();
+            // AcceptTcpClientAsync observes the token. Do not close its socket mid-accept.
+            try { worker.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(); }
+            finally { listener.Stop(); stop.Dispose(); }
         }
     }
 
@@ -257,7 +257,8 @@ internal static class Program
             Check(!files.Take(10).Any(File.Exists) && files.TakeLast(2).All(File.Exists) &&
                 File.ReadAllText(foreign) == "protected", "Startup trim or marker protection");
             var run = new RunHealth("archive", false);
-            run.RecordArchive(folder.FullName, bytes);
+            run.RecordArchive(folder.FullName, bytes, traced: true);
+            Check(run.SpaceAlert.Contains("同码复检"), "missing trace archive rotation alert");
             run.Sample();
             var capacity = run.Snapshot().Capacity;
             Check(capacity is { Files: 2, Indexing: false } && capacity.Bytes == bytes * 2 && capacity.Limit == bytes * 2,
@@ -279,7 +280,11 @@ internal static class Program
         run.Stop();
         var sample = run.Snapshot();
         Check(sample is { Runs: 500, Images: 1000, Bytes: 500000 } && sample.MaxMs >= sample.P95Ms, "counter mismatch");
-        Check(sample.Current?.Handles > 0 && sample.Available > 0, "resource and capacity sampling");
+        Check(sample.Current?.Handles > 0 && sample.Current.ManagedBytes > 0 &&
+            sample.Peak.ManagedBytes >= sample.Current.ManagedBytes && sample.Available > 0, "resource and capacity sampling");
+        var quota = new ProductionArchive.CapacityUsage(30, 100, 2, false, null);
+        Check(RunHealth.DiskBeforeQuota(quota, 79, 10) && !RunHealth.DiskBeforeQuota(quota, 80, 10) &&
+            !RunHealth.DiskBeforeQuota(quota with { Indexing = true }, 12, 10), "archive capacity warning");
         var old = System.Text.Json.JsonSerializer.Deserialize<StudioSettings>("{}");
         Check(old is { ArchiveWarningGiB: 10, ArchiveReserveGiB: 1, SharedArchiveCapacityGiB: 800 }, "legacy settings");
         foreach (double bad in new[] { 0d, -1, 1e-13, double.NaN, double.PositiveInfinity, double.MaxValue })
@@ -305,14 +310,24 @@ internal static class Program
             var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
             app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
                 { Source = new Uri("/AiVisionStudio;component/Themes/Navy.xaml", UriKind.Relative) });
+            app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+                { Source = new Uri("/AiVisionStudio;component/Views/ToolEditorResources.xaml", UriKind.Relative) });
             var settings = new StudioSettingsWindow();
             settings.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             Check(settings.ArchiveReserveBox.Text == "1" && settings.ArchiveWarningBox.Text == "10" && settings.SharedCapacityBox.Text == "800",
                 $"settings UI defaults: [{settings.ArchiveReserveBox.Text}] [{settings.ArchiveWarningBox.Text}]");
             settings.Close();
+            CloseAfterStop();
             Protocol();
+            DirectCloudCapture();
+            CloudFirstRun();
             Continuous();
+            IdlePresentation();
+            PreviewOwnership();
+            TimingWindows();
+            ArchivePolicies();
             ArchiveStartup();
+            ArchiveMarkers();
             Health();
             return 0;
         }

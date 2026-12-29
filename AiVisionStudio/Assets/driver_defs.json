@@ -199380,6 +199380,15 @@
         "default": false
       },
       {
+        "name": "Save Scale",
+        "display_name": "存图比例",
+        "type": "enum",
+        "items": ["原图", "1/2", "1/4", "1/8"],
+        "default": "原图",
+        "translate": false,
+        "field": "basic"
+      },
+      {
         "field": "basic",
         "type": "enum",
         "items": [
@@ -199612,6 +199621,7 @@
       "IM In": 0,
       "Invalid Value": -10000,
       "With Overlay": false,
+      "Save Scale": "原图",
       "Method": "Fixed",
       "File": "",
       "Directory": "",
@@ -199716,6 +199726,15 @@
         "type": "bool",
         "name": "With Overlay",
         "default": false
+      },
+      {
+        "name": "Save Scale",
+        "display_name": "存图比例",
+        "type": "enum",
+        "items": ["原图", "1/2", "1/4", "1/8"],
+        "default": "原图",
+        "translate": false,
+        "field": "basic"
       },
       {
         "field": "basic",
@@ -199949,6 +199968,7 @@
       },
       "IM In": 0,
       "With Overlay": false,
+      "Save Scale": "原图",
       "Method": "Fixed",
       "File": "",
       "Directory": "",
@@ -210817,6 +210837,36 @@
           "2D",
           "3D"
         ]
+      },
+      {
+        "name": "Save Scale",
+        "display_name": "存图比例",
+        "type": "enum",
+        "items": ["原图", "1/2", "1/4", "1/8"],
+        "default": "原图",
+        "translate": false,
+        "field": "basic",
+        "depends": { "State Source": "无判定" }
+      },
+      {
+        "name": "OK Save Scale",
+        "display_name": "OK 存图比例",
+        "type": "enum",
+        "items": ["原图", "1/2", "1/4", "1/8"],
+        "default": "原图",
+        "translate": false,
+        "field": "basic",
+        "depends": { "Save Condition": ["全部保存", "仅 OK"] }
+      },
+      {
+        "name": "NG Save Scale",
+        "display_name": "NG 存图比例",
+        "type": "enum",
+        "items": ["原图", "1/2", "1/4", "1/8"],
+        "default": "原图",
+        "translate": false,
+        "field": "basic",
+        "depends": { "Save Condition": ["全部保存", "仅 NG"] }
       },
       {
         "name": "Save Rendered",

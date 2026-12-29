@@ -551,7 +551,12 @@ public partial class MainViewModel
         return [];
     }
 
-    internal void NotifyHmiImageChanged() => ImageChanged?.Invoke(this, EventArgs.Empty);
+    internal void NotifyHmiImageChanged()
+    {
+        // 手动导入和清空看板后，之前工件的标注和测量值都已失效。
+        ClearInspectionPresentation();
+        ImageChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     internal void ClearHmiResults()
     {
@@ -743,10 +748,32 @@ public sealed class HmiRuntimeBridge : IHmiRuntimeContext, IDisposable
         // Loading the next camera/scan input is a preview, not a committed inspection.
         // Keep the previous complete frame until FinishRun (including pause/step) publishes.
         if (_disposed || e is ImageUpdateEventArgs { IsIntermediate: true }) return;
-        _poolIsCommitted = _capturePending = true;
+        _poolIsCommitted = true;
+        if (e is InspectionIdleEventArgs && !_capturePending)
+        {
+            // 等待和回零不产生新工件。只同步状态和触发读数，保留已独立持有的完整图像及标注。
+            if (RefreshPollValues() && _snapshotVisible) Changed?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        _capturePending = true;
         if (!_snapshotVisible) return;
         Capture();
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+    private bool RefreshPollValues()
+    {
+        bool changed = false;
+        void Update(string key, object value)
+        {
+            if (_selection?.IncludesValue(key) == false || !MainViewModel.InspectionPresentation.IsScalar(value)) return;
+            if (_values.TryGetValue(key, out var old) && Equals(old, value)) return;
+            _values[key] = value;
+            changed = true;
+        }
+        foreach (var (key, value) in _vm.HmiContext.Globals.All) Update(key, value);
+        foreach (var (id, outputs) in _vm.HmiContext.OpOutputs)
+            foreach (var (key, value) in outputs.All) Update(id + "&" + key, value);
+        return changed;
     }
     internal void SetSnapshotPolicy(bool visible, HmiSnapshotSelection selection)
     {
@@ -799,6 +826,10 @@ public sealed class HmiRuntimeBridge : IHmiRuntimeContext, IDisposable
         var clouds = _vm.Clouds.All.Where(p => _selection?.IncludesCloud(p.Key) != false).ToDictionary(p => p.Key, p => snapshot.Copy(p.Value));
         var profiles = _vm.Profiles.Where(p => _selection?.IncludesProfile(p.Key) != false).ToDictionary(p => p.Key, p => snapshot.Copy(p.Value));
         var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        // 看板可能在完成检测时处于最小化状态，首次恢复时只剩触发算子的实时输出。
+        if (_vm.WaitingPresentation is { } previous)
+            foreach (var (key, value) in previous.Scalars)
+                if (_selection?.IncludesValue(key) != false) values[key] = value;
         foreach (var pair in _vm.HmiContext.Globals.All)
             if (_selection?.IncludesValue(pair.Key) != false) values[pair.Key] = Snapshot(pair.Value, snapshot);
         foreach (var pair in _vm.HmiContext.OpOutputs)

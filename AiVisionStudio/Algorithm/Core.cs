@@ -248,7 +248,10 @@ public class ParamBag
         if (Bindings.TryGetValue(key, out var b))
         {
             if (!Context.OpOutputs.ContainsKey(b.Uuid))
-                throw new InvalidOperationException($"绑定源算子未产生输出：{key} <- {b.Uuid}.{b.Var}");
+            {
+                var hint = b.Var == "Saved File" ? "未取得本次文件路径，请检查归档或写文件步骤是否启用并执行成功。" : "";
+                throw new InvalidOperationException($"{hint}绑定源算子未产生输出：{key} <- {b.Uuid}.{b.Var}");
+            }
             var value = BindingPaths.TryGetValue(key, out var path)
                 ? Context.GetBoundOutput(b.Uuid, path) : Context.GetBoundOutput(b.Uuid, b.Var);
             return value;

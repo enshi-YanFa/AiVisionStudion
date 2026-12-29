@@ -71,6 +71,11 @@ internal sealed class ProductTrace
     private sealed record Receipt(int Address, int Registers, string PayloadHex, string[] Text, bool Confirmed);
     private readonly ConcurrentQueue<Station> _stations = new();
     private readonly ConcurrentQueue<Receipt> _receipts = new();
+    private readonly ConcurrentQueue<(string Path, long Bytes, DateTime Written)> _images = new();
+    private ProductTraceJournal _journal;
+    internal object WriteGate { get; } = new();
+    internal string ReviewPath { get; private set; }
+    internal bool StorageFault { get; private set; }
     private int _expectedWrites;
     private readonly string _directory;
     private readonly DateTimeOffset _started = DateTimeOffset.Now;
@@ -112,9 +117,16 @@ internal sealed class ProductTrace
     internal string ImageStem(string mode, bool? passed) =>
         $"{ProductionArchive.SafeSegment(Code, Id, 160)}_{mode}_{ProductionArchive.Status(passed)}";
 
-    internal void RecordStation(string mode, bool? passed, string file, IReadOnlyDictionary<string, string> fields) =>
+    internal void RecordStation(string mode, bool? passed, string file, IReadOnlyDictionary<string, string> fields)
+    {
+        if (!string.IsNullOrEmpty(file))
+        {
+            var image = new FileInfo(file);
+            _images.Enqueue((file, image.Length, image.LastWriteTimeUtc));
+        }
         _stations.Enqueue(new(mode, ProductionArchive.Status(passed),
             string.IsNullOrEmpty(file) ? null : Path.GetRelativePath(_directory, file), fields));
+    }
 
     internal void ExpectWrites(int count) => Interlocked.Add(ref _expectedWrites, count);
 
@@ -127,10 +139,36 @@ internal sealed class ProductTrace
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    internal string Publish(string status, string error)
+    private string FinalPath => Path.Combine(_directory,
+        $"{ProductionArchive.SafeSegment(Code, "未读码", 120)}_{Id}.{Options.Format.ToLowerInvariant()}");
+
+    // Persist the uncertain outcome before entering the final code/trigger checks. Nothing on disk
+    // authorizes a retransmission. A crash anywhere before finalization requires reconciliation.
+    internal void PrepareWrite(int address, int count, byte[] pdu, string[] text)
+    {
+        try
+        {
+            foreach (var image in _images)
+            {
+                var current = new FileInfo(image.Path);
+                if (!current.Exists || current.Length != image.Bytes || current.LastWriteTimeUtc != image.Written)
+                    throw new IOException("本件图片已缺失或变更：" + image.Path);
+            }
+            _journal ??= new ProductTraceJournal(Path.GetDirectoryName(_directory)!, Id);
+            var intent = new Receipt(address, count, Convert.ToHexString(pdu.AsSpan(6)), text, false);
+            _journal.Save(FinalPath, Encode("异常", "回传过程中断，收件状态待人工核对，勿自动重发。",
+                [.. _receipts, intent]), review: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            StorageFault = true;
+            throw new IOException("本地追溯持久化失败，本次写请求已拦截。" + error.Message, error);
+        }
+    }
+
+    private byte[] Encode(string status, string error, Receipt[] writes)
     {
         var stations = _stations.OrderBy(x => x.Mode, StringComparer.Ordinal).ThenBy(x => x.Image, StringComparer.Ordinal).ToArray();
-        var writes = _receipts.ToArray();
         var receipt = writes.Length == 0 ? "未发送" : writes.Any(x => !x.Confirmed) ? "未确认" :
             writes.Length < _expectedWrites ? "部分确认" : "已确认";
         var completed = DateTimeOffset.Now;
@@ -155,22 +193,23 @@ internal sealed class ProductTrace
                 traceId = Id, productCode = Code, started = _started, completed, status, receipt, stations, writes, error
             }, Json);
 
-        // MAS scans only the final extension. A crash cannot expose a partly written record.
-        var final = Path.Combine(_directory, $"{ProductionArchive.SafeSegment(Code, "未读码", 120)}_{Id}.{Options.Format.ToLowerInvariant()}");
-        var pending = PendingPath;
-        using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        return Encoding.UTF8.GetBytes(Options.Format == "CSV" ? "\uFEFF" + body : body);
+    }
+
+    internal string Publish(string status, string error)
+    {
+        try
         {
-            try
-            {
-                using var writer = new StreamWriter(stream, new UTF8Encoding(Options.Format == "CSV"), leaveOpen: true);
-                writer.Write(body);
-                writer.Flush();
-                stream.Flush(true);
-            }
-            catch { stream.Dispose(); File.Delete(pending); throw; }
+            string final = FinalPath;
+            var writes = _receipts.ToArray();
+            bool review = writes.Length != 0 && (writes.Any(w => !w.Confirmed) || writes.Length < _expectedWrites);
+            var log = Encode(status, error, writes);
+            _journal?.Save(final, log, review);
+            ProductTraceJournal.Publish(final, log);
+            if (review) ReviewPath = _journal.PathName;
+            else if (_journal != null) File.Delete(_journal.PathName);
+            return final;
         }
-        try { File.Move(pending, final, overwrite: false); }
-        catch { File.Delete(pending); throw; }
-        return final;
+        finally { _journal?.Dispose(); }
     }
 }

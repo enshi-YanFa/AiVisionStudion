@@ -865,6 +865,8 @@ public sealed partial class DeviceConfigWindow : Window
                 (error.GetBaseException() is System.Net.Sockets.SocketException or DllNotFoundException ||
                  error is TimeoutException or DeviceDisconnectedException)
                 ? DeviceDiagnostics.Describe(device, error) : error.Message;
+            if (capture && _list.SelectedItem is DeviceProfile { Protocol: "深视3D" } camera)
+                _status.Text = _vm.WithPreviousCloudNotice(camera, _status.Text);
         }
         finally
         {

@@ -54,7 +54,7 @@ public static partial class ProductionArchive
 
     internal static string SaveImage(ProductionArchiveOptions options, DateTimeOffset capturedAt,
         string mode, bool? isOk, string role, string fileName, Action<string> writeFile,
-        CancellationToken token, out long bytes, bool markImage = true)
+        CancellationToken token, out long bytes, bool markImage = true, bool traceImage = false)
     {
         ArgumentNullException.ThrowIfNull(writeFile);
         if (!IsArchiveMode(mode)) throw new ArgumentException("存图模式应为 2D 或 3D", nameof(mode));
@@ -80,7 +80,9 @@ public static partial class ProductionArchive
                 folder = EnsureGroup(folder, mode);
                 folder = EnsureGroup(folder, label);
             }
-            pending = Path.Combine(folder, PendingPrefix + Guid.NewGuid().ToString("N") + ".jpg");
+            // Directory consumers must see only committed trace images in a *.jpg scan.
+            // Legacy Save callbacks still select their encoder by the temporary extension.
+            pending = Path.Combine(folder, PendingPrefix + Guid.NewGuid().ToString("N") + (traceImage ? ".part" : ".jpg"));
             // Reserve the staging path before maintenance or another process can consider its directory empty.
             using var reservation = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             state.ActiveStages.Add(pending);

@@ -185,6 +185,8 @@ public static partial class Sszn3DService
         if (connectionError != null) return new DeviceFrame { FailureMessage = connectionError, ConnectionFailed = true };
         if (batch == null) return new DeviceFrame { FailureMessage = "深视未返回完整批处理数据" };
         var frame = SsznPointCloudConverter.ConvertFrame(batch, profile, token);
+        if (!frame.IsCanceled && batch.Receipt is { } receipt)
+            frame.SsznDetails = receipt.Describe(batch, frame);
         frame.Timing = new AcquisitionTiming(waitStarted, batchReady, Stopwatch.GetTimestamp());
         return token.IsCancellationRequested ? DeviceFrame.Canceled() : frame;
     }

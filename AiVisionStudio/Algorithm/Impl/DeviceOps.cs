@@ -70,7 +70,7 @@ public sealed class DeviceAcquireOp : IOperator
             return false;
         if (frame.FailureMessage is { } failure)
         {
-            ctx.Log(failure, true);
+            ctx.Log(frame.WithCaptureDetails(failure), true);
             return false;
         }
         if (frame.Image != null)
@@ -102,10 +102,12 @@ public sealed class DeviceAcquireOp : IOperator
         }
         frame.WriteTimings(device, ctx.DeviceRuntime, ctx.OperationUuid, requestedAt, readyAt, ctx.Vars.Set);
         frame.LabelQueuedImage(ctx, device, slot);
+        if (frame.SsznDetails != null)
+            ctx.InputSourceLabels[slot] = frame.WithCaptureDetails(device.Name);
         ctx.Vars.Set("BurstCount", 1);
         ctx.Vars.Set("IM Out", slot);
         ctx.Vars.Set("Device", device.Name);
-        ctx.Log($"设备采集：{device.Name} -> IM{slot}", false);
+        ctx.Log(frame.WithCaptureDetails($"设备采集：{device.Name} -> IM{slot}"), false);
         return true;
     }
 }

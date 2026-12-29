@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -6,19 +7,9 @@ using System.Runtime.InteropServices;
 namespace AiVisionStudio.Services;
 
 /// <summary>深视设备会话。临时设置不写掉电存储，退出时恢复修改过的参数。</summary>
-internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession, ISsznParameterSession
+internal sealed partial class SsznNativeSession(string sdkPath) : ISsznContinuousSession, ISsznParameterSession
 {
     private static readonly ConcurrentDictionary<int, SsznNativeSession> Active = new();
-    // 每个设备号只有一个永久委托，防止 SDK 在 Stop/Close 附近回调已被 GC 的地址。
-    private static readonly SsznNativeApi.BatchCallback[] Callbacks = Enumerable.Range(0, 4)
-        .Select<int, SsznNativeApi.BatchCallback>(id => (info, data) =>
-        {
-            if (Active.TryGetValue(id, out var session)) session.Receive(info, data);
-        }).ToArray();
-    private static readonly SsznNativeApi.ErrorCallback ConnectionError = (id, command) =>
-    {
-        if (Active.TryGetValue(id, out var session)) session.Disconnected(command);
-    };
 
     private readonly object _callbackGate = new();
     private SsznBatchSettings _batchSettings;
@@ -102,11 +93,12 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
         _profile = profile;
         if (_opened) return ((ISsznParameterSession)this).ConnectionFailure;
         _api = SsznNativeApi.Load(sdkPath);
+        _route = CallbackRoute.Next(profile.SsznDeviceId, out _connection);
         if (!Active.TryAdd(profile.SsznDeviceId, this))
             throw new InvalidOperationException("深视设备号仍被占用或上次关闭失败，请恢复控制器连接后重启软件");
         _claimed = true;
         var config = new SsznNativeApi.EthernetConfig { Address = IPAddress.Parse(profile.Host).GetAddressBytes() };
-        var result = _api.Open(profile.SsznDeviceId, ref config, profile.TimeoutMs, ConnectionError);
+        var result = _api.Open(profile.SsznDeviceId, ref config, profile.TimeoutMs, _route.Error);
         if (result != 0) return SsznConnectionDiagnostics.DescribeFailure(profile.Host, result);
         _opened = true;
         return null;
@@ -117,7 +109,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
     {
         // Only acquisition connections register a callback. Parameter reads and
         // connection tests also use TryConnect and must not arm a receiver.
-        SsznNativeApi.Check(_api.Register(_profile.SsznDeviceId, Callbacks[_profile.SsznDeviceId]), "注册整批回调");
+        SsznNativeApi.Check(_api.Register(_profile.SsznDeviceId, _route.Batch), "注册整批回调");
         _batchSettings = new SsznBatchSettings(this);
         _expectedRows = _batchSettings.Prepare(_profile.SsznUseEncoder);
     }
@@ -131,6 +123,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
             if (_connectionError != null) throw new IOException("深视控制器已断开", _connectionError);
             _completed = completed;
             _failed = failed;
+            _request++;
             // SR_DEMO2.0 OneTimeCallback: arm once per connection and trigger
             // each subsequent batch without a native Stop / Start cycle.
             if (_started)
@@ -140,6 +133,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
                 return;
             }
             _starting = true;
+            _armedAt = Stopwatch.GetTimestamp();
             _accepting = _profile.SsznBatchStartMode != "软触发";
             _started = true;
         }
@@ -155,6 +149,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
             if (_disposed || !_started || _completed == null || _accepting)
                 throw new InvalidOperationException("深视尚未准备接收新批次");
             if (_connectionError != null) throw new IOException("深视控制器已断开", _connectionError);
+            _armedAt = Stopwatch.GetTimestamp();
             _accepting = true;
         }
         SsznNativeApi.Check(_api.Trigger(_profile.SsznDeviceId), "软件触发整批");
@@ -169,13 +164,17 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
         => _api.SetSetting(_profile.SsznDeviceId, depth, recipe, category, item, [head, 0, 0, 0], data, data.Length);
 
     /// <summary>原生回调内必须复制内存；所有异常转换成等待结果，不跨越 native 回调边界。</summary>
-    private void Receive(IntPtr infoPointer, IntPtr data)
+    private void Receive(CallbackRoute origin, IntPtr infoPointer, IntPtr data, long arrived)
     {
         lock (_callbackGate)
         {
             if (!_accepting || _disposed) return;
             try
             {
+                // 旧连接的内存已经不属于本轮。不得解引用，也不能等待下一个回调覆盖异常。
+                if (!ReferenceEquals(origin, _route))
+                    throw new InvalidDataException($"深视收到旧连接回调，已拒绝本批（连接 {_connection}，请求 {_request}）");
+                if (arrived < _armedAt) return;
                 if (infoPointer == IntPtr.Zero) throw new InvalidDataException("深视回调信息为空");
                 var info = Marshal.PtrToStructure<SsznNativeApi.CallbackInfo>(infoPointer);
                 // 切换启动方式时 SDK 的内部 Stop 可在 Start 中回调 -100；新批次仍待接收。
@@ -190,8 +189,7 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
                     throw new InvalidDataException($"深视单批 {count:N0} 点超过配置上限 {_profile.SsznMaxPoints:N0}");
                 var heightPointer = _api.Heights(data, _profile.SsznHead);
                 if (heightPointer == IntPtr.Zero) throw new InvalidDataException("深视选定相机头没有高度数据");
-                var heights = Buffer(ref _heights, (int)count);
-                Marshal.Copy(heightPointer, heights, 0, heights.Length);
+                var receipt = CopyHeights(info, heightPointer, (int)count, arrived);
                 var intensityPointer = _api.Intensities(data, _profile.SsznHead);
                 byte[] intensities = null;
                 if (intensityPointer != IntPtr.Zero)
@@ -209,7 +207,8 @@ internal sealed class SsznNativeSession(string sdkPath) : ISsznContinuousSession
                         Marshal.Copy(encoderPointer, encoders, 0, encoders.Length);
                     }
                 }
-                _completed(new(info.Width, info.Rows, info.XPitch, unchecked((int)info.BatchNumber), heights, intensities, encoders));
+                _completed(new(info.Width, info.Rows, info.XPitch, unchecked((int)info.BatchNumber), _heights, intensities, encoders)
+                    { Receipt = receipt });
             }
             catch (Exception error) { _failed?.Invoke(error); }
             _accepting = false;

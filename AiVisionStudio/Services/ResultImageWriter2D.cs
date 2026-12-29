@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using AiVisionStudio.Algorithm;
 using AiVisionStudio.Views;
 using OpenCvSharp;
+using WpfSize = System.Windows.Size;
 
 namespace AiVisionStudio.Services;
 
@@ -13,39 +14,68 @@ internal static class ResultImageWriter2D
     internal static void Warmup()
     {
         using var sample = new Mat(360, 480, MatType.CV_8UC3, Scalar.All(100));
-        using var marked = Annotate(sample, [], new ProductionImageCaption(false, "缺陷类型：预热"), default);
-        Cv2.ImEncode(".jpg", marked, out _);
+        Annotate(sample, new WpfSize(sample.Width, sample.Height), [], new ProductionImageCaption(false, "缺陷类型：预热"), default);
+        Cv2.ImEncode(".jpg", sample, out _);
+    }
+
+    public static void WritePixels(Mat image, string path, int divisor, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var thumbnail = ImageSaveScale.CreateThumbnail(image, divisor);
+        token.ThrowIfCancellationRequested();
+        if (!Cv2.ImWrite(path, thumbnail ?? image)) throw new IOException("图像写入失败：" + path);
     }
 
     public static void Write(Mat image, IReadOnlyList<NativeOverlay3D> overlays, string path, int jpegQuality = 75,
-        CancellationToken token = default, ProductionImageCaption caption = null)
+        CancellationToken token = default, ProductionImageCaption caption = null, bool archiveJpeg = false, int divisor = 1)
     {
         token.ThrowIfCancellationRequested();
-        var extension = Path.GetExtension(path).ToLowerInvariant();
+        var original = new WpfSize(image.Width, image.Height);
+        using var thumbnail = ImageSaveScale.CreateThumbnail(image, divisor);
+        var frame = thumbnail ?? image;
+        token.ThrowIfCancellationRequested();
+        var extension = archiveJpeg ? ".jpg" : Path.GetExtension(path).ToLowerInvariant();
         // Archive images have a caption. Keep the original JPEG encoder for each
         // path, but never pass the camera frame through the WPF renderer.
         if ((overlays.Count == 0 || caption != null) && extension is (".jpg" or ".jpeg") &&
-            image.Depth() == MatType.CV_8U && image.Channels() is 1 or 3)
+            frame.Depth() == MatType.CV_8U && frame.Channels() is 1 or 3)
         {
-            using var annotated = caption == null ? null : Annotate(image, overlays, caption, token);
+            // A color thumbnail is already a private, writable canvas. Only copy a
+            // full-resolution frame when annotating it, and expand gray after resizing.
+            using var canvas = caption != null && (thumbnail == null || frame.Channels() == 1) ? new Mat() : null;
+            if (canvas != null)
+            {
+                if (frame.Channels() == 1) Cv2.CvtColor(frame, canvas, ColorConversionCodes.GRAY2BGR);
+                else frame.CopyTo(canvas);
+            }
+            var output = canvas ?? frame;
+            if (caption != null) Annotate(output, original, overlays, caption, token);
             token.ThrowIfCancellationRequested();
             if (overlays.Count > 0)
             {
-                SaveBitmap(ImageView.ToBitmap(annotated, out _, out _), path, extension, jpegQuality);
+                SaveBitmap(ImageView.ToBitmap(output, out _, out _), path, extension, jpegQuality);
                 return;
             }
-            if (!Cv2.ImWrite(path, annotated ?? image, new ImageEncodingParam(ImwriteFlags.JpegQuality, jpegQuality)))
+            var quality = new ImageEncodingParam(ImwriteFlags.JpegQuality, jpegQuality);
+            if (archiveJpeg && Path.GetExtension(path) == ".part")
+            {
+                Cv2.ImEncode(".jpg", output, out var bytes, quality);
+                if (bytes.Length == 0) throw new IOException("JPEG 编码失败：" + path);
+                token.ThrowIfCancellationRequested();
+                File.WriteAllBytes(path, bytes);
+            }
+            else if (!Cv2.ImWrite(path, output, quality))
                 throw new IOException("JPEG 写入失败：" + path);
             return;
         }
 
-        var bitmap = ImageView.ToBitmap(image, out _, out _);
+        var bitmap = ImageView.ToBitmap(frame, out _, out _);
         if (overlays.Count > 0 || caption != null)
         {
             var source = bitmap;
             void Render()
             {
-                bitmap = ImageView.CompositeResultOverlays(source, overlays, caption);
+                bitmap = ImageView.CompositeResultOverlays(source, overlays, caption, original);
                 bitmap.Freeze();
             }
             ArchiveRenderThread.ImageDispatcher.Invoke(Render, DispatcherPriority.Normal, token);
@@ -70,38 +100,32 @@ internal static class ResultImageWriter2D
         encoder.Save(stream);
     }
 
-    private static Mat Annotate(Mat source, IReadOnlyList<NativeOverlay3D> overlays, ProductionImageCaption caption, CancellationToken token)
+    private static void Annotate(Mat result, WpfSize original, IReadOnlyList<NativeOverlay3D> overlays, ProductionImageCaption caption, CancellationToken token)
     {
-        var result = new Mat();
-        try
+        ArchiveRenderThread.ImageDispatcher.Invoke(() =>
         {
-            if (source.Channels() == 1) Cv2.CvtColor(source, result, ColorConversionCodes.GRAY2BGR);
-            else source.CopyTo(result);
-            ArchiveRenderThread.ImageDispatcher.Invoke(() =>
+            // Keep overlay and caption bounds separate. A single point far from
+            // the caption should not force a full-resolution WPF render.
+            var size = new WpfSize(result.Width, result.Height);
+            if (overlays.Count > 0)
             {
-                // Keep overlay and caption bounds separate. A single point far from
-                // the caption should not force a full-resolution WPF render.
-                var size = new System.Windows.Size(result.Width, result.Height);
-                if (overlays.Count > 0)
+                var overlay = ImageView.LayoutResultOverlay(overlays, original, size);
+                Composite(result, VisualTreeHelper.GetDrawing(overlay));
+                token.ThrowIfCancellationRequested();
+            }
+            foreach (var block in caption.Blocks)
+            {
+                token.ThrowIfCancellationRequested();
+                var label = new DrawingGroup();
+                using (var dc = label.Open())
                 {
-                    var overlay = new NativeOverlay2D();
-                    overlay.SetOverlays(overlays, result.Width, result.Height);
-                    overlay.Measure(size);
-                    overlay.Arrange(new System.Windows.Rect(size));
-                    Composite(result, VisualTreeHelper.GetDrawing(overlay));
-                    token.ThrowIfCancellationRequested();
+                    if (size != original) dc.PushTransform(new ScaleTransform(size.Width / original.Width, size.Height / original.Height));
+                    block.Draw(dc, original);
+                    if (size != original) dc.Pop();
                 }
-                foreach (var block in caption.Blocks)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var label = new DrawingGroup();
-                    using (var dc = label.Open()) block.Draw(dc, size);
-                    Composite(result, label);
-                }
-            }, DispatcherPriority.Normal, token);
-            return result;
-        }
-        catch { result.Dispose(); throw; }
+                Composite(result, label);
+            }
+        }, DispatcherPriority.Normal, token);
     }
 
     private static void Composite(Mat image, DrawingGroup drawing)
