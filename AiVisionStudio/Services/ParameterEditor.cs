@@ -1083,8 +1083,7 @@ public partial class MainViewModel
     {
         var bag = Algorithm.ParamBag.FromYaml(SelectedOperation?.ParametersRaw as YamlNode);
         var input = SelectedPreviewInput().Slot;
-        // CreateROI only publishes geometry and overlays on the input cloud, not an IM Out.
-        if (SelectedOperation?.Driver == "CreateROI")
+        if (SelectedOperation?.Driver == "CreateROI" && !bag.Bool("Output Selected Cloud"))
             return input;
         if (IsDeepLearningInspection(SelectedOperation?.Driver) && SelectedOperation.State is (OpState.Ok or OpState.Fail)
             && LastOpOutputs.TryGetValue(SelectedOperation.Uuid, out var report) && report.Get("InspectionCompleted") is true

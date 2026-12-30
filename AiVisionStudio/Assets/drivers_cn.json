@@ -113,6 +113,7 @@
   "3D CloudCompare": "3D点云比较",
   "3D CutFilter": "3D点云裁切",
   "3D DownSampleFilter": "3D下采样",
+  "3D Point Cloud Inference": "3D点云推理",
   "3D GaussianFilter": "3D高斯滤波",
   "3D HoleFillingFilter": "3D孔洞填补",
   "3D Interpolation": "3D点云插值",

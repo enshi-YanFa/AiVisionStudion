@@ -209,7 +209,7 @@ internal static class CloudFile
     }
 }
 
-/// <summary>3D 模型训练：读 STL/PLY/PCD，按参数降采样后写出自有模型文件。</summary>
+/// <summary>从文件或点云窗口中的 ROI 提取并保存 3D 匹配模板。</summary>
 public sealed class ModelTrainingOp : IOperator
 {
     public string Driver => "3D ModelTraining";
@@ -217,9 +217,40 @@ public sealed class ModelTrainingOp : IOperator
     public bool Run(OpContext ctx, ParamBag p)
     {
         ctx.CancellationToken.ThrowIfCancellationRequested();
-        var file = ctx.ResolvePath(p.Str("File"));
-        if (!File.Exists(file)) { ctx.Log($"3D模型训练：文件不存在 {file}", true); return false; }
-        var cloud = CloudFile.Read(file);
+        var outPath = ctx.ResolvePath(p.Str("Model File"));
+        if (string.IsNullOrWhiteSpace(outPath)) { ctx.Log("3D模型训练：未指定模型输出文件", true); return false; }
+        PointCloud cloud;
+        string source;
+        switch (p.Str("Template Source", "File"))
+        {
+            case "Cloud ROI":
+                var slot = p.Int("IM In", 0);
+                var input = CloudSetOp.Require(ctx, slot);
+                var region = p.Raw("Region") ?? throw new ArgumentException("请先绘制模板区域");
+                var indices = CloudRegionSelector.Union(
+                    CloudRegionSelector.SelectGroups(input, region, ctx), input.Count);
+                if (indices.Count == 0)
+                {
+                    ctx.Log($"3D模型训练：IM{slot} 的模板区域内没有点，请重新绘制区域并检查盒子的深度范围", true);
+                    return false;
+                }
+                cloud = new PointCloud(indices.Count);
+                foreach (var index in indices)
+                {
+                    ctx.CancellationToken.ThrowIfCancellationRequested();
+                    cloud.Add(input.X[index], input.Y[index], input.Z[index], input.I[index]);
+                }
+                source = $"IM{slot} ROI";
+                break;
+            case "File":
+                var file = ctx.ResolvePath(p.Str("File"));
+                if (!File.Exists(file)) { ctx.Log($"3D模型训练：文件不存在 {file}", true); return false; }
+                cloud = CloudFile.Read(file);
+                source = Path.GetFileName(file);
+                break;
+            default:
+                throw new ArgumentException("无效的模板来源");
+        }
         if (cloud.Count == 0) { ctx.Log("3D模型训练：文件没有可用点", true); return false; }
         var sampled = Math.Clamp(p.Int("Number of Sampled Points", 100000), 100, 5_000_000);
         if (cloud.Count > sampled)
@@ -231,13 +262,12 @@ public sealed class ModelTrainingOp : IOperator
         }
         var rate = p.GroupDbl("Training Parameters", "Downsample Rate", 0);
         var model = CloudFile.Downsample(cloud, rate);
-        var outPath = ctx.ResolvePath(p.Str("Model File"));
-        if (string.IsNullOrWhiteSpace(outPath)) { ctx.Log("3D模型训练：未指定模型输出文件", true); return false; }
+        ctx.CancellationToken.ThrowIfCancellationRequested();
         CloudFile.WriteModel(outPath, model);
         var output = p.Int("IM Out", 0);
         ctx.Clouds.Set(output, model.Clone());
         ctx.Vars.Set("ModelPointCount", (double)model.Count);
-        ctx.Log($"3D模型训练：{Path.GetFileName(file)} -> {Path.GetFileName(outPath)}，{model.Count} 点（降采样 {rate:G4}）", false);
+        ctx.Log($"3D模型训练：{source} -> {Path.GetFileName(outPath)}，{model.Count} 点（降采样 {rate:G4}）", false);
         return true;
     }
 }

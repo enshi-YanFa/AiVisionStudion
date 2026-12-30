@@ -97,7 +97,11 @@ public partial class ParamsWindow
             var node=GeometryParameterDrawing.Target(_vm.FindParameterNode(requested.OperationId,requested.Path));
             var kind=GeometryParameterDrawing.Kind(node)??throw new InvalidOperationException("此参数暂不能手绘或已绑定");
             var cloud=GeometryParameterDrawing.IsCloudKind(kind)||_vm.Is3DTool&&kind=="polygon2d";
-            if (MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation.Driver) || node.Path.FirstOrDefault()==Algorithm.Impl.BoxSearch.Region)
+            if (_vm.SelectedOperation.Driver == "3D ModelTraining")
+            {
+                _previewIndex = InputIndex(); _previewIsCloud = true; RefreshPreview();
+            }
+            else if (MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation.Driver) || node.Path.FirstOrDefault()==Algorithm.Impl.BoxSearch.Region)
             {
                 _previewIndex = InputIndex(); _previewIsCloud = false; RefreshPreview();
             }

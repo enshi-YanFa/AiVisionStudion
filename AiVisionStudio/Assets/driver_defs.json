@@ -83485,9 +83485,13 @@
     "window": "image",
     "driver": "3D ModelTraining",
     "params": [
+      {"name": "Template Source", "display_name": "模板来源", "field": "input", "type": "enum", "items": ["File", "Cloud ROI"], "default": "File"},
+      {"name": "IM In", "display_name": "输入点云", "field": "input", "type": "im", "default": 0, "depends": {"Template Source": "Cloud ROI"}},
+      {"depends": {"Template Source": "Cloud ROI"}, "field": "input", "type": "group", "grouptype": "region", "support": ["box", "orientedbox"], "support_array": false, "children": {"Type": {"type": "enum", "items": ["box", "orientedbox"]}, "box": {"depends": {"Region": {"Type": "box"}}, "type": "group", "children": {"Start": {"type": "group", "children": {"X": {"type": "float"}, "Y": {"type": "float"}, "Z": {"type": "float"}}}, "End": {"type": "group", "children": {"X": {"type": "float"}, "Y": {"type": "float"}, "Z": {"type": "float"}}}}}, "orientedbox": {"depends": {"Region": {"Type": "orientedbox"}}, "type": "group", "children": {"Center": {"type": "group", "children": {"X": {"type": "float"}, "Y": {"type": "float"}, "Z": {"type": "float"}}}, "Size": {"type": "group", "children": {"X": {"type": "float", "min": 0.001}, "Y": {"type": "float", "min": 0.001}, "Z": {"type": "float", "min": 0.001}}}, "Rotation": {"type": "group", "children": {"X": {"type": "float", "min": -180, "max": 180}, "Y": {"type": "float", "min": -180, "max": 180}, "Z": {"type": "float", "min": -180, "max": 180}}}}}}, "name": "Region", "default": {"Type": "box", "box": {"Start": {"X": 0, "Y": 0, "Z": 0}, "End": {"X": 0, "Y": 0, "Z": 0}}, "orientedbox": {"Center": {"X": 0, "Y": 0, "Z": 0}, "Size": {"X": 0, "Y": 0, "Z": 0}, "Rotation": {"X": 0, "Y": 0, "Z": 0}}}, "display_name": "模板区域"},
       {
         "field": "input",
         "type": "openfile",
+        "depends": { "Template Source": "File" },
         "filters": [
           {
             "name": "Support Template Files",
@@ -83600,6 +83604,7 @@
           }
         ],
         "name": "Model File",
+        "display_name": "模型保存路径",
         "default": ""
       },
       {
@@ -83623,6 +83628,9 @@
     ],
     "outputs": [],
     "parameter_values": {
+      "Template Source": "File",
+      "IM In": 0,
+      "Region": {"Type": "box", "box": {"Start": {"X": 0, "Y": 0, "Z": 0}, "End": {"X": 0, "Y": 0, "Z": 0}}, "orientedbox": {"Center": {"X": 0, "Y": 0, "Z": 0}, "Size": {"X": 0, "Y": 0, "Z": 0}, "Rotation": {"X": 0, "Y": 0, "Z": 0}}},
       "File": "",
       "Number of Sampled Points": 100000,
       "Hidden Points Removal": {
@@ -91831,7 +91839,7 @@
         "default": 0
       }
     ],
-    "outputs": [],
+    "outputs": [{ "name": "Reference3D", "type": "object", "display_name": "位置修正" }],
     "parameter_values": {
       "IM In": 0,
       "Mode": "position only",
@@ -160382,6 +160390,21 @@
       },
       {
         "field": "input",
+        "type": "bool",
+        "name": "Output Selected Cloud",
+        "display_name": "输出 ROI 点云",
+        "default": false
+      },
+      {
+        "field": "input",
+        "type": "im",
+        "name": "IM Out",
+        "display_name": "输出窗口",
+        "default": 1,
+        "depends": { "Output Selected Cloud": true }
+      },
+      {
+        "field": "input",
         "type": "group",
         "grouptype": "reference3d",
         "children": {
@@ -160411,6 +160434,7 @@
           }
         },
         "name": "Reference",
+        "display_name": "位置修正",
         "default": {
           "X": 0.0,
           "Y": 0.0,
@@ -211520,6 +211544,32 @@
         "_binded": false
       }
     }
+  },
+  {
+    "driver": "3D Point Cloud Inference",
+    "group": "3D|Inference",
+    "version": 1,
+    "window": "image",
+    "params": [
+      { "name": "IM In", "type": "im", "default": 0, "field": "input", "display_name": "输入点云" },
+      { "name": "IM Out", "type": "im", "default": 1, "field": "input", "display_name": "输出点云" },
+      {
+        "name": "Model File",
+        "type": "openfile",
+        "default": "",
+        "field": "input",
+        "display_name": "点云模型",
+        "filters": [{ "name": "端到端点云 ONNX 模型", "extensions": ["onnx"] }]
+      },
+      { "name": "Inference Device", "type": "enum", "default": "CPU", "field": "basic", "items": ["CPU", "GPU"] },
+      { "name": "Min Confidence", "type": "float", "default": 0.5, "field": "basic", "min": 0, "max": 1 }
+    ],
+    "outputs": [
+      { "name": "Detections", "type": "array", "display_name": "三维检测框" },
+      { "name": "Count", "type": "int", "display_name": "检测框数量" },
+      { "name": "PointCount", "type": "int", "display_name": "输入点数" }
+    ],
+    "parameter_values": { "IM In": 0, "IM Out": 1, "Model File": "", "Inference Device": "CPU", "Min Confidence": 0.5 }
   },
   {
     "driver": "HALCON DL Inference",

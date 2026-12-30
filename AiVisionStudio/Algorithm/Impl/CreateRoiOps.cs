@@ -124,6 +124,16 @@ public sealed class CreateRoi3DOp : IOperator
 
         var reference = p.Group("Reference");
         var input = p.Int("IM In");
+        var writeCloud = p.Bool("Output Selected Cloud");
+        var outputSlot = p.Int("IM Out", 1);
+        if (writeCloud)
+        {
+            if (outputSlot is < 0 or >= 32 || outputSlot == input)
+                throw new ArgumentException("3D ROI 输出点云需要选择与输入不同的 IM0～IM31 窗口");
+            ctx.Clouds.Remove(outputSlot);
+            ctx.Images.Remove(outputSlot);
+            ctx.Profiles.Remove(outputSlot);
+        }
         var rawRegions = CloudRegionSelector.SplitRegions(p.Raw("Region"));
         var published = rawRegions.Select(region =>
         {
@@ -181,7 +191,24 @@ public sealed class CreateRoi3DOp : IOperator
         ctx.Vars.Set("ROI.Count", published.Count);
         ctx.Vars.Set("ROI.SelectedPointCount", selected.Length);
         ctx.Vars.Set("ROI.PointCounts", groups.Select(g => (object)(double)g.Count).ToList());
+        if (writeCloud)
+        {
+            if (cloud == null || selected.Length == 0)
+            {
+                ctx.Log("3D ROI：没有选中点，输出窗口已清空", true);
+                return false;
+            }
+
+            var outputCloud = new PointCloud(selected.Length);
+            foreach (var index in selected)
+            {
+                ctx.CancellationToken.ThrowIfCancellationRequested();
+                outputCloud.Add(cloud.X[index], cloud.Y[index], cloud.Z[index], cloud.I[index]);
+            }
+            ctx.Clouds.Set(outputSlot, outputCloud);
+        }
         ctx.Log($"3D ROI：{published.Count} 个区域，选中 {selected.Length} 个点" +
+                (writeCloud ? $" → IM{outputSlot}" : "") +
                 (cloud is not { Count: > 0 } ? "（未加载点云，仅输出几何变量）" : ""), false);
         return published.Count > 0;
     }

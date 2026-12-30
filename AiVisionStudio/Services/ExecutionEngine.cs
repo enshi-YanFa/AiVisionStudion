@@ -49,6 +49,7 @@ public static partial class OperatorRegistry
         Register(new OnnxSegmentationOp());
         Register(new PartDimensionsOp());
         Register(new HalconDlOp());
+        Register(new PointCloudInferenceOp());
         foreach (var mode in new[] { "2D", "3D", "Joint" })
             Register(new SealInspectionOp(mode));
         foreach (var stage in SealPipelineOp.Stages)
