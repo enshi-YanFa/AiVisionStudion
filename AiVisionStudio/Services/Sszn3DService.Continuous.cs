@@ -58,6 +58,7 @@ public static partial class Sszn3DService
                         if (_session == null || p.Id != _device.Id || p.Host != _device.Host ||
                             p.SsznDeviceId != _device.SsznDeviceId || p.SsznHead != _device.SsznHead ||
                             p.SsznUseEncoder != _device.SsznUseEncoder || p.SsznMaxPoints != _device.SsznMaxPoints ||
+                            p.SsznScanRows != _device.SsznScanRows ||
                             p.SsznSdkPath != _device.SsznSdkPath || p.SsznBatchStartMode != "软触发")
                             throw new InvalidOperationException("深视会话或配置已变化，请重新启动连续运行");
                         var frame = AcquireCore(p, null, token, _session);

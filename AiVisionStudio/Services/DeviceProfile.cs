@@ -135,6 +135,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public int SsznBatchTimeoutMs { get; set; } = 10000;
     /// <summary>一批点云的采样点数上限，限制未受控的内存分配。</summary>
     public int SsznMaxPoints { get; set; } = 16000000;
+    /// <summary>0 维持单批模式。非零时，一次采集需要收齐指定行数的连续外部批次。</summary>
+    public int SsznScanRows { get; set; }
     public double SsznOriginX { get; set; }
     public double SsznOriginY { get; set; }
     /// <summary>使用扫描返回的编码器位置建立 Y 坐标，而非固定行距。</summary>
@@ -374,6 +376,15 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             throw new ArgumentException("深视坐标原点须为有限值（mm）");
         if (!double.IsFinite(SsznEncoderMmPerPulse) || SsznEncoderMmPerPulse < 0 || SsznUseEncoder && SsznEncoderMmPerPulse <= 0)
             throw new ArgumentException("深视编码器当量须为非负有限值；启用编码器时须大于 0（mm/脉冲）");
+        if (SsznScanRows != 0)
+        {
+            if (SsznScanRows is < 100 or > 65535 || SsznBatchStartMode != "硬触发" ||
+                !SsznUseEncoder || SsznBatchTimeoutMs == 0)
+                throw new ArgumentException("深视多批扫描需要硬触发、编码器坐标、有限等待时间和 100～65535 总行数");
+            var pulses = SsznYPitchMm / SsznEncoderMmPerPulse;
+            if (pulses < 1 - 1e-8 || pulses > int.MaxValue || Math.Abs(pulses - Math.Round(pulses)) > 1e-8)
+                throw new ArgumentException("多批扫描的 Y 行距必须等于每行触发脉冲数乘以编码器当量");
+        }
     }
 
     /// <summary>检查采集输入和面阵触发的必要字段，不假设所有相机支持同一选择器。</summary>

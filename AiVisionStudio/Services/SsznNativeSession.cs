@@ -17,6 +17,7 @@ internal sealed partial class SsznNativeSession(string sdkPath) : ISsznContinuou
     private DeviceProfile _profile;
     private bool _opened, _started, _starting, _accepting, _disposed, _claimed;
     private int _expectedRows;
+    private SsznScanAssembler _scan;
     // The SDK owns its buffers only until the callback returns. Our copies are
     // consumed under CaptureSeries' lock and never escape into the output cloud.
     private int[] _heights, _encoders;
@@ -112,6 +113,8 @@ internal sealed partial class SsznNativeSession(string sdkPath) : ISsznContinuou
         SsznNativeApi.Check(_api.Register(_profile.SsznDeviceId, _route.Batch), "注册整批回调");
         _batchSettings = new SsznBatchSettings(this);
         _expectedRows = _batchSettings.Prepare(_profile.SsznUseEncoder);
+        if (_profile.SsznScanRows != 0)
+            _scan = new SsznScanAssembler(_profile, _expectedRows);
     }
 
     /// <summary>立即启动与外部启动均可能在原生调用返回前交付数据，先就绪再开始采集。</summary>
@@ -207,8 +210,14 @@ internal sealed partial class SsznNativeSession(string sdkPath) : ISsznContinuou
                         Marshal.Copy(encoderPointer, encoders, 0, encoders.Length);
                     }
                 }
-                _completed(new(info.Width, info.Rows, info.XPitch, unchecked((int)info.BatchNumber), _heights, intensities, encoders)
-                    { Receipt = receipt });
+                var part = new SsznBatchData(info.Width, info.Rows, info.XPitch, unchecked((int)info.BatchNumber),
+                    _heights, intensities, encoders) { Receipt = receipt };
+                if (_scan != null)
+                {
+                    part = _scan.Append(part);
+                    if (part == null) return; // 保持接收，超时、断线和停止仍由同一个请求处理。
+                }
+                _completed(part);
             }
             catch (Exception error) { _failed?.Invoke(error); }
             _accepting = false;
@@ -255,6 +264,7 @@ internal sealed partial class SsznNativeSession(string sdkPath) : ISsznContinuou
             if (_disposed) return;
             _disposed = true;
             _accepting = false;
+            _scan = null;
         }
         var failures = new List<string>();
         var closed = !_opened;

@@ -24,6 +24,8 @@ internal static partial class Program
         public Action Next;
         public int Opens, Closes, Starts, Stops, Shots;
         public readonly int[] Data = new int[Rows * Width];
+        private readonly int[] encoders = new int[Rows];
+        private IntPtr encoderPointer;
 
         public TestController()
         {
@@ -40,7 +42,10 @@ internal static partial class Program
             Bind(nameof(Api.Stop), (Api.DeviceFunction)(_ => { Stops++; return 0; }));
             Bind(nameof(Api.Start), (Api.StartFunction)((_, mode) =>
             {
-                Check(mode == 1, "software trigger must arm first"); Starts++; return 0;
+                Check(mode == 1, "external/software trigger must arm first");
+                Starts++;
+                if (Camera.SsznBatchStartMode == "硬触发") Next();
+                return 0;
             }));
             Bind(nameof(Api.Register), (Api.RegisterFunction)((_, cb) => { Previous = Current; Current = cb; return 0; }));
             Bind(nameof(Api.Trigger), (Api.DeviceFunction)(_ => { Shots++; Next(); return 0; }));
@@ -51,13 +56,14 @@ internal static partial class Program
                 return 0;
             }));
             Bind(nameof(Api.Heights), (Api.DataFunction)((data, _) => data));
+            Bind(nameof(Api.Encoders), (Api.DataFunction)((_, _) => encoderPointer));
             Bind(nameof(Api.Intensities), (Api.DataFunction)((_, _) => IntPtr.Zero));
             libraries = (ConcurrentDictionary<string, Lazy<Api>>)typeof(Api)
                 .GetField("Libraries", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
             Check(libraries.TryAdd(Camera.SsznSdkPath, new Lazy<Api>(() => api)), "test driver registration");
         }
 
-        public void Send(uint number)
+        public void Send(uint number, int first = 0, int step = 1)
         {
             var info = new Api.CallbackInfo
             {
@@ -65,15 +71,72 @@ internal static partial class Program
             };
             var metadata = Marshal.AllocHGlobal(Marshal.SizeOf(info));
             var pinned = GCHandle.Alloc(Data, GCHandleType.Pinned);
+            for (int i = 0; i < Rows; i++) encoders[i] = unchecked(first + step * i);
+            var counter = GCHandle.Alloc(encoders, GCHandleType.Pinned);
             try
             {
+                encoderPointer = counter.AddrOfPinnedObject();
                 Marshal.StructureToPtr(info, metadata, false);
                 Current(metadata, pinned.AddrOfPinnedObject());
             }
-            finally { pinned.Free(); Marshal.FreeHGlobal(metadata); }
+            finally { encoderPointer = IntPtr.Zero; counter.Free(); pinned.Free(); Marshal.FreeHGlobal(metadata); }
         }
 
         public void Dispose() => libraries.TryRemove(Camera.SsznSdkPath, out _);
+    }
+
+    private static void MultiBatchCloudCapture()
+    {
+        using var controller = new TestController();
+        var camera = controller.Camera;
+        camera.SsznScanRows = 128;
+        camera.SsznBatchStartMode = "硬触发";
+        camera.SsznUseEncoder = true;
+        camera.SsznEncoderMmPerPulse = camera.SsznYPitchMm;
+        camera.SsznMaxPoints = 64 * 16;
+        DeviceFrame Capture(Action send, CancellationToken token = default)
+        {
+            controller.Next = send;
+            return Sszn3DService.AcquireAsync(camera, AppContext.BaseDirectory, token).GetAwaiter().GetResult();
+        }
+        void Reject(Action send, string reason)
+        {
+            try { using var frame = Capture(send); }
+            catch (Exception error) when (error.Message.Contains(reason)) { return; }
+            throw new InvalidOperationException("Expected multi-batch rejection: " + reason);
+        }
+        using (var frame = Capture(() =>
+        {
+            controller.Data[0] = 100000;
+            controller.Send(uint.MaxValue, int.MaxValue - 63);
+            controller.Data[0] = 200000;
+            controller.Send(0, int.MinValue);
+        }))
+        {
+            var cloud = frame.Cloud;
+            Check(cloud?.OrderedGrid?.Height == 128 && cloud.Count == 2048 &&
+                cloud.Z[0] == 1 && cloud.Z[1024] == 2 && Math.Abs(cloud.Y[^1] - 2.54) < 1e-5,
+                "scan failed to copy the first callback or preserve encoder continuity");
+        }
+        Reject(() => { controller.Send(5); controller.Send(7, 64); }, "批号不连续");
+        Reject(() => { controller.Send(5); controller.Send(5, 64); }, "完全重复");
+        Reject(() => { controller.Send(5); controller.Send(6, 65); }, "编码器不连续");
+        Reject(() => { controller.Send(5); controller.Send(6, 64, -1); }, "编码器不连续");
+        Reject(() => controller.Send(5), "超时");
+        using var stop = new CancellationTokenSource();
+        using (var canceled = Capture(() => { controller.Send(5); stop.Cancel(); }, stop.Token))
+            Check(canceled.IsCanceled && canceled.Cloud == null, "partial scan escaped cancellation");
+        camera.SsznScanRows = 129;
+        Reject(() => { }, "整数倍");
+        camera.SsznScanRows = 128;
+        camera.SsznMaxPoints--;
+        Reject(() => controller.Send(1), "配置上限");
+        camera.SsznMaxPoints++;
+        using var recovered = Capture(() => { controller.Send(7, 0, -1); controller.Send(8, -64, -1); });
+        Check(recovered.Cloud?.Count == 2048 && recovered.Cloud.Y[^1] < 0 &&
+            controller.Opens == controller.Closes && controller.Starts == controller.Stops &&
+            controller.Shots == 0, "multi-batch recovery or cleanup failed");
+        Console.WriteLine("PASS multi-batch SR7 callbacks, caps, wrap, gaps, timeout, cancellation and recovery");
     }
 
     private static void DirectCloudCapture()

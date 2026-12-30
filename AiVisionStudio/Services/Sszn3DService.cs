@@ -184,9 +184,13 @@ public static partial class Sszn3DService
         if (token.IsCancellationRequested) return DeviceFrame.Canceled();
         if (connectionError != null) return new DeviceFrame { FailureMessage = connectionError, ConnectionFailed = true };
         if (batch == null) return new DeviceFrame { FailureMessage = "深视未返回完整批处理数据" };
+        if (profile.SsznScanRows != 0 && (batch.RowsPerBatch == 0 || batch.Height != profile.SsznScanRows))
+            return new DeviceFrame { FailureMessage = "深视未收齐多批扫描数据" };
         var frame = SsznPointCloudConverter.ConvertFrame(batch, profile, token);
         if (!frame.IsCanceled && batch.Receipt is { } receipt)
             frame.SsznDetails = receipt.Describe(batch, frame);
+        if (batch.RowsPerBatch > 0)
+            frame.SsznDetails += $" · 连续 {batch.Height / batch.RowsPerBatch} 批，共 {batch.Height} 行";
         frame.Timing = new AcquisitionTiming(waitStarted, batchReady, Stopwatch.GetTimestamp());
         return token.IsCancellationRequested ? DeviceFrame.Canceled() : frame;
     }

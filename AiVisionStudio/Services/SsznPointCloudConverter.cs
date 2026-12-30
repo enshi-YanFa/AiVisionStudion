@@ -19,6 +19,7 @@ public sealed record SsznBatchData(
     int[] Encoders)
 {
     internal SsznBatchReceipt? Receipt { get; init; }
+    internal int RowsPerBatch { get; init; }
 }
 
 /// <summary>将深视有序高度数据转换为框架毫米点云，保留缺测拓扑而不生成虚假的零高度点。</summary>
@@ -201,6 +202,14 @@ public static class SsznPointCloudConverter
         if (maximumPoints < 1 || maximumPoints > MaximumPoints)
             throw new ArgumentException($"深视最大点数须为 1..{MaximumPoints}");
         var count = (long)batch.Width * batch.Height;
+        if (batch.RowsPerBatch != 0)
+        {
+            int rows = batch.RowsPerBatch;
+            if (!useEncoder || rows is < 50 or > 15000 || batch.Height < 2 * rows || batch.Height > 65535 ||
+                batch.Height % rows != 0 || (long)batch.Width * rows > maximumPoints)
+                return "深视拼接数据的单批尺寸或编码器配置无效";
+            maximumPoints = SsznScanAssembler.MaximumScanPoints;
+        }
         if (batch.Width <= 0 || batch.Height <= 0 || count > maximumPoints)
             return $"深视批处理尺寸 {batch.Width} × {batch.Height} 无效或超过最大点数 {maximumPoints}";
         if (batch.Heights == null || batch.Heights.Length != count)

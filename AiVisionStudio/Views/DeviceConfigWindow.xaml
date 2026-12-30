@@ -740,6 +740,10 @@
                   <TextBlock Text="Y 行距 (mm)" Style="{StaticResource FieldLabel}" />
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding SsznYPitchMm, Mode=TwoWay, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True}" />
                 </DockPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="多批扫描总行数" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding SsznScanRows, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" ToolTip="0 为原单批模式。多批须为控制器单批行数的整数倍，至少两批。硬触发、32 位编码器，等待时间覆盖整次扫描。"/>
+                </DockPanel>
                 <CheckBox Content="按返回编码器位置生成 Y 坐标" Margin="0,5" IsChecked="{Binding SsznUseEncoder, Mode=TwoWay}" />
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="编码器当量 (mm/脉冲)" Style="{StaticResource FieldLabel}" />
@@ -762,7 +766,7 @@
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding SsznSdkPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="留空使用程序 Drivers/SSZN/SR7Link.dll；也可指定 x64 原生 DLL" />
                 </DockPanel>
                 <Button Content="选择深视 SDK…" HorizontalAlignment="Right" Margin="0,4" Click="OnBrowseSsznSdk" />
-                <TextBlock Text="每次执行采集节点接收一批点云。批次启动方式决定何时开始整批，相机参数中的“触发模式”决定每条轮廓何时采样。采集期间临时启用批处理、关闭循环和分段并接收 32 位数据，结束后恢复相关设置。"
+                <TextBlock Text="默认每次接收一批。多批扫描需外部连续触发等长整批，批号逐批加一，编码器逐行等距，整次最多 3200 万点。采集时临时启用批处理、关闭控制器循环和分段，结束后恢复设置。"
                            TextWrapping="Wrap" Margin="0,5,0,0" Opacity="0.8" />
                 <TextBlock Text="Y 行距初值 0.02 mm 仅为新建默认值，必须按实际扫描运动标定。编码器模式必须填写实测当量。采集完成后输出毫米单位点云到指定 IM 槽位。"
                            TextWrapping="Wrap" Margin="0,5,0,0" Opacity="0.8" />

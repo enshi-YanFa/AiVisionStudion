@@ -320,6 +320,7 @@ internal static partial class Program
             CloseAfterStop();
             Protocol();
             DirectCloudCapture();
+            MultiBatchCloudCapture();
             CloudFirstRun();
             Continuous();
             IdlePresentation();

@@ -32,9 +32,17 @@ public sealed class ExpressionToolEditor : UserControl
         var header = new TextBlock { Text = "全局变量", Height = 35, Padding = new Thickness(10,7,0,0), Background = Brush("#323233") };
         DockPanel.SetDock(header, Dock.Top); panel.Children.Add(header);
         var list = new ListView { Background = Brushes.Transparent, Foreground = Brush("#D0D0D4"), BorderThickness = new Thickness(0) };
-        list.Resources.Add(typeof(GridViewColumnHeader), FindResource("ToolGridHeader"));
         list.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(MainViewModel.GlobalVars)));
-        list.View = new GridView { Columns = { new GridViewColumn { Header = "名称", Width = 180, DisplayMemberBinding = new Binding("Name") }, new GridViewColumn { Header = "类型", Width = 100, DisplayMemberBinding = new Binding("Type") }, new GridViewColumn { Header = "值", Width = 180, DisplayMemberBinding = new Binding("Value") } } };
+        list.View = new GridView
+        {
+            ColumnHeaderContainerStyle = (Style)FindResource("ToolGridHeader"),
+            Columns =
+            {
+                new GridViewColumn { Header = "名称", Width = 180, DisplayMemberBinding = new Binding("Name") },
+                new GridViewColumn { Header = "类型", Width = 100, DisplayMemberBinding = new Binding("Type") },
+                new GridViewColumn { Header = "值", Width = 180, DisplayMemberBinding = new Binding("Value") }
+            }
+        };
         list.SizeChanged += SizeVariableColumns;
         list.MouseDoubleClick += (_, _) =>
         {

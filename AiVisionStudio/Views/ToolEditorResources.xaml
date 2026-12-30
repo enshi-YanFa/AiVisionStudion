@@ -251,6 +251,7 @@
             <TextBlock Text="{Binding Label}" ToolTip="{Binding Variable}" Margin="0,0,8,0" TextWrapping="Wrap" />
         </DockPanel>
     </DataTemplate>
+    <!-- 通过 GridView.ColumnHeaderContainerStyle 显式应用，避免默认列头加载依赖临时文件的拖动光标。 -->
     <Style x:Key="ToolGridHeader" TargetType="GridViewColumnHeader">
         <Setter Property="Background" Value="{StaticResource Panel}"/><Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="12,7"/>
