@@ -134,7 +134,8 @@ public partial class MainViewModel : INotifyPropertyChanged
                 int result = parameters.Int("Clear Result IM", -1);
                 slots = result >= 0 && result != source ? [source, result] : [source];
             }
-            else if (operation.State == OpState.Ok && operation.Driver is ("ES Device Acquire" or "Capture" or SerialLightOp.DriverName or ImageFrameMeanOp.DriverName)
+            else if (operation.State == OpState.Ok &&
+                (operation.Driver is "ES Device Acquire" or "Capture" or SerialLightOp.DriverName || ImageFrameMeanOp.HasFrameInputs(operation.Driver))
                 && LastOpOutputs.TryGetValue(operation.Uuid, out var output))
             {
                 if (operation.Driver != "Capture" && output.Get("IM Out") is int slot)
@@ -1417,7 +1418,7 @@ public partial class MainViewModel : INotifyPropertyChanged
                     && (string.IsNullOrWhiteSpace(emptyList.Value) || emptyList.Value.Trim() == "~"
                         || string.Equals(emptyList.Value.Trim(), "null", StringComparison.OrdinalIgnoreCase)))
                     node = new YamlSequenceNode();
-                if (_selectedOp.Driver == ImageFrameMeanOp.DriverName && spec.Name == "IM Out")
+                if (ImageFrameMeanOp.HasFrameInputs(_selectedOp.Driver) && spec.Name == "IM Out")
                 {
                     int total = int.TryParse(GetChild(values, "FrameCount")?.ToString(), out var count) ? Math.Clamp(count, 2, 31) : 2;
                     for (int i = 2; i < 31; i++)
@@ -1660,7 +1661,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             if (editingMark && SelectedOperation.Enabled && HasOtherMark(SelectedOperation, newMark))
                 throw new FormatException("当前流程已存在同名标记：" + newMark);
             BeforeEdit();
-            if (SelectedOperation.Driver == ImageFrameMeanOp.DriverName && item.Name == "FrameCount"
+            if (ImageFrameMeanOp.HasFrameInputs(SelectedOperation.Driver) && item.Name == "FrameCount"
                 && int.TryParse(value, out var newCount) && newCount is >= 2 and <= 31
                 && int.TryParse(GetChild(values, "FrameCount")?.ToString(), out int oldCount)
                 && GetChild(values, "IM Out")?.ToString() == oldCount.ToString())
@@ -1675,6 +1676,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             root.Children[new YamlScalarNode("value")] = values;
             SelectedOperation.ParametersRaw = root;
             if (editingMark) RetargetLiteralJumps(SelectedOperation, previousMark);
+            if (SelectedOperation.Driver == ImageFrameMeanOp.DriverName) ResetFrameResult();
             SelectedOperation.RuntimeSummary = "";
             _invalidParameters.Remove((SelectedOperation.Uuid, item.Name));
             item.Error = "";
@@ -1682,7 +1684,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             InvalidateGeometryOutput();
             Status = $"参数已更新：{item.Name}";
             if (rebuildDeviceEditor || SelectedOperation.Driver == "ES Device Acquire" && item.Name == "Device"
-                || SelectedOperation.Driver == ImageFrameMeanOp.DriverName && item.Name == "FrameCount"
+                || ImageFrameMeanOp.HasFrameInputs(SelectedOperation.Driver) && item.Name == "FrameCount"
                 || SelectedOperation.Driver == "Parallel Call" && item.Name == "Target Count")
                 LoadParams();
             else

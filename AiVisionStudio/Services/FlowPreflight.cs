@@ -47,7 +47,7 @@ public partial class ExecutionEngine
                 }
                 // 记录入口程序实际启用的行，整块禁用时也跳过其中未单独禁用的子项。
                 if (program == entry) enabledEntry?.Add(op);
-                if (op.Driver is not (ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture" or "Call" or "Jump" or "Parallel Call" or "SwitchRecipe" or "Production Archive")) continue;
+                if (op.Driver is not (ImageFrameMeanOp.DriverName or ImageFrameMeanOp.ExposureDriver or "ES Device Acquire" or "Capture" or "Call" or "Jump" or "Parallel Call" or "SwitchRecipe" or "Production Archive")) continue;
                 try { CheckNode(op, frame, i); }
                 catch (FlowConfigurationError) { throw; }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException or OverflowException or System.IO.IOException or NotSupportedException)
@@ -65,10 +65,10 @@ public partial class ExecutionEngine
                 return;
             }
             bool Bound(string key) => p.Bindings.ContainsKey(key) || p.Globals.ContainsKey(key);
-            if (op.Driver is ImageFrameMeanOp.DriverName or "ES Device Acquire" or "Capture")
+            if (op.Driver is ImageFrameMeanOp.DriverName or ImageFrameMeanOp.ExposureDriver or "ES Device Acquire" or "Capture")
             {
                 if (p.Bindings.Count > 0 || p.Globals.Count > 0) return;
-                if (op.Driver == ImageFrameMeanOp.DriverName)
+                if (ImageFrameMeanOp.HasFrameInputs(op.Driver))
                     ImageFrameMeanOp.Layout(p);
                 else
                     NativeCaptureOp.CheckSlots(p, op.Driver == "Capture");

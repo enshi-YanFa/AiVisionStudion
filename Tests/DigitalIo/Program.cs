@@ -76,13 +76,20 @@ var selectors = new Dictionary<string,string>
 };
 bool latch = false;
 var lines = new CameraLines(key => new TriggerNode(key == "LineMode" ?
-    (selectors["LineSelector"] == "Line0" ? "Input" : "Output") : selectors[key], true, []),
+    (selectors["LineSelector"] is "Line0" or "Line3" ? "Input" : "Output") : selectors[key], true, []),
     (key, value) => selectors[key] = value, key => key == "LineStatus" || latch, (_, value) => latch = value);
 Check(lines.Describe(default).Contains("Line2") && selectors["LineSelector"] == "Line2", "camera query");
 Check(lines.Access(camera, false, null, default)[0], "camera input");
 var high = new Dictionary<int,bool> { [0] = true };
 Throws<IOException>(() => lines.Access(camera, true, high, default), "reject mismatched strobe route");
 Check(!latch && selectors["LineSelector"] == "Line2" && selectors["LineSource"] == "ExposureActive", "keep strobe untouched");
+camera.IoCameraOutputs = "Line1=UserOutput0,Line0=UserOutput1";
+Throws<ArgumentException>(() => lines.Access(camera, true, null, default, true), "reject overlapping input and output");
+camera.IoCameraOutputs = "Line1=UserOutput0,Line3=UserOutput1";
+Throws<IOException>(() => lines.Access(camera, true, null, default, true), "reject invalid second route");
+Check(selectors["LineSource"] == "ExposureActive" && selectors["LineSelector"] == "Line2" &&
+    selectors["UserOutputSelector"] == "UserOutput1", "no partial route changes and selectors restored");
+camera.IoCameraOutputs = "Line1=UserOutput0";
 lines.Access(camera, true, null, default, true);
 lines.Access(camera, true, high, default);
 Check(latch && selectors["UserOutputSelector"] == "UserOutput1" && selectors["LineSelector"] == "Line2", "camera write and selector restore");
@@ -106,6 +113,7 @@ Run("Read", "Line: DI 0");
 Check(ctx.Vars.Get("Value") is true, "inverted input");
 Run("Read", "Line: DI 1");
 Check(ctx.Vars.Get("Value") is true, "GPIO input offset");
+Check(new DigitalIo(runtime, device, ".").ChannelLabel(true, 2) == "GPIO 9 · 反相", "physical channel label");
 MockGpio.Outputs[9] = true;
 Run("Write", "Value: {DO 2: High}");
 Check(!MockGpio.Outputs[9] && ((List<object>)ctx.Vars.Get("DO"))[2] is true, "GPIO active low and readback");

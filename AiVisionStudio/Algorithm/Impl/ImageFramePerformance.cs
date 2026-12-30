@@ -140,7 +140,9 @@ public sealed partial class ImageFrameMeanOp
 
     // Same four-neighbour Laplacian as ksize=1 with REFLECT_101 borders.
     // Accumulate integer moments; widen the squared terms before overflow.
-    private static unsafe void ByteStatistics(OpContext ctx,ParamBag p,Mat src,double threshold,bool stats)
+    private readonly record struct FrameStatistics(double Saturated, double Dark, double Highlights, double Sharpness);
+
+    private static unsafe FrameStatistics ByteStatistics(OpContext ctx,ParamBag p,Mat src,double threshold,bool stats)
     {
         int width=src.Width,height=src.Height;
         long zeros=0,clipped=0,bright=0,sum=0,squares=0;
@@ -194,21 +196,17 @@ public sealed partial class ImageFrameMeanOp
             Interlocked.Add(ref squares,q);
         });
         double total=src.Total(),unit=100/total,mean=sum/total;
-        ctx.Vars.Set("SaturatedPercent",clipped*unit);
-        ctx.Vars.Set("DarkPercent",zeros*unit);
-        ctx.Vars.Set("HighlightPercent",bright*unit);
-        if(stats)ctx.Vars.Set("Sharpness",Math.Max(0,squares/total-mean*mean));
+        return new(clipped*unit,zeros*unit,bright*unit,Math.Max(0,squares/total-mean*mean));
     }
 
 
-    private static unsafe void Measure(OpContext ctx,ParamBag p,Mat src,int scale,bool stats)
+    private static unsafe FrameStatistics Measure(OpContext ctx,ParamBag p,Mat src,int scale,bool stats)
     {
         double threshold=(p.Bool("SuppressHighlights")?Number(p,"Threshold",220,1,254):220)*scale;
         int width=src.Width,height=src.Height,max=255*scale;
         if(scale==1 && Avx2.IsSupported && width>=18 && height>=2 && width<=1000000)
         {
-            ByteStatistics(ctx,p,src,threshold,stats);
-            return;
+            return ByteStatistics(ctx,p,src,threshold,stats);
         }
         long dark=0,bright=0,saturated=0;
         double sum=0,squares=0;
@@ -251,10 +249,7 @@ public sealed partial class ImageFrameMeanOp
             }
         });
         double total=src.Total(),unit=100/total;
-        ctx.Vars.Set("SaturatedPercent",saturated*unit);
-        ctx.Vars.Set("DarkPercent",dark*unit);
-        ctx.Vars.Set("HighlightPercent",bright*unit);
-        if(stats)ctx.Vars.Set("Sharpness",Math.Max(0,squares/total-sum/total*(sum/total)));
+        return new(saturated*unit,dark*unit,bright*unit,Math.Max(0,squares/total-sum/total*(sum/total)));
     }
 
     private static unsafe double EstimateNoise(OpContext ctx,Mat src,int scale)
@@ -290,25 +285,41 @@ public sealed partial class ImageFrameMeanOp
         private readonly Mat fullWindow,first;
         private readonly double baseline;
         private readonly int factor;
-        private readonly bool verify;
+        private readonly bool verify, automatic, defectPair;
         private readonly Size coarse;
         public Registration(OpContext ctx,Mat source,double mean,ParamBag p)
         {
             first=source;
+            defectPair=p.Str("Fusion")==DefectMode;
             verify=p.Bool("FrameROI") && p.Str("FrameUse","帧平均＋图像配准")!="仅帧平均";
             baseline=mean;
             fullWindow=Buffers(ctx).Window;
-            if (p.Str("AlignmentMode","原始全图配准")=="金字塔快速配准")
+            var mode = p.Str("AlignmentMode","原始全图配准");
+            automatic = mode == "自动";
+            if (mode == "金字塔快速配准" || mode == "自动" && first.Total() >= 1000000)
             {
-                factor=p.Int("AlignScale",4);
+                factor=mode == "自动" ? 4 : p.Int("AlignScale",4);
                 if(factor is not (2 or 4 or 8)) throw new ArgumentException("配准缩小倍数须为 2、4 或 8");
                 coarse=new Size(first.Width/factor/2*2,first.Height/factor/2*2);
             }
         }
 
         public Point2d Estimate(OpContext ctx,Mat frame,double mean,double limit,double confidence,
-            StageTimes times,out double response)
+            StageTimes times,out double response,out bool ambiguous)
         {
+            ambiguous=false;
+            // Small burst motion can be measured on native pixels without a full-frame FFT.
+            // Require a distinct, high-confidence peak. Otherwise retain the phase-correlation fallback.
+            if (automatic && limit <= 6 && first.Width >= 128 && first.Height >= 128 &&
+                Refine(ctx,first,frame,0,0,2*(int)Math.Ceiling(limit),out var local,
+                    out response,Math.Max(0.9,confidence),true))
+                return local;
+            // Low-frequency metal surfaces can have a broad intensity peak even when
+            // signed edges yield an unambiguous translation. Avoid a 20 MP FFT in that case.
+            if (defectPair && automatic && limit<=6 && first.Width>=128 && first.Height>=128 &&
+                Refine(ctx,first,frame,0,0,2*(int)Math.Ceiling(limit),out var edgeShift,
+                    out response,Math.Max(0.85,confidence),true,edges:true,edgeSamples:96))
+                return edgeShift;
             if(factor!=0)
             {
                 if(coarse.Width>=64 && coarse.Height>=64)
@@ -327,7 +338,7 @@ public sealed partial class ImageFrameMeanOp
                     double y=coarseOffset.Y*first.Height/coarse.Height;
                     if(double.IsFinite(response) && response>=Math.Max(0.12,confidence) &&
                         Math.Abs(x)<=limit+factor && Math.Abs(y)<=limit+factor &&
-                        Refine(ctx,first,frame,(int)Math.Round(x),(int)Math.Round(y),factor,out var refined)
+                        Refine(ctx,first,frame,(int)Math.Round(x),(int)Math.Round(y),factor,out var refined,out _,jitter:automatic)
                         && Math.Sqrt(refined.X*refined.X+refined.Y*refined.Y)<=limit)
                         return refined;
                 }
@@ -348,22 +359,34 @@ public sealed partial class ImageFrameMeanOp
             {
                 // Verify the phase peak on original pixels with zero-mean normalized
                 // correlation. Reject ambiguous peaks, including repetitive patterns.
-                if (Refine(ctx,first,frame,(int)Math.Round(dx),(int)Math.Round(dy),2,out var precise,0.45))
+                if (Refine(ctx,first,frame,(int)Math.Round(dx),(int)Math.Round(dy),2,out var precise,out _,0.45,automatic))
                     return precise;
-                response=0;
+                // A large smooth part gives almost identical intensity scores at adjacent offsets.
+                // Check the signed edge directions independently and require phase agreement.
+                if (automatic && Refine(ctx,first,frame,(int)Math.Round(dx),(int)Math.Round(dy),2,
+                        out var edge,out _,0.65,true,edges:true) &&
+                    Math.Abs(edge.X-dx)<=0.5 && Math.Abs(edge.Y-dy)<=0.5)
+                    // Sparse edge samples verify the peak but can bias the subpixel fit.
+                    return new Point2d(dx,dy);
+                ambiguous=true;
             }
             return new Point2d(dx,dy);
         }
 
-        private static unsafe bool Refine(OpContext ctx,Mat a,Mat b,int cx,int cy,int factor,out Point2d result,double minScore=0.6)
+        private static unsafe bool Refine(OpContext ctx,Mat a,Mat b,int cx,int cy,int factor,out Point2d result,
+            out double response,double minScore=0.6,bool jitter=false,bool edges=false,int edgeSamples=256)
         {
             result=default;
+            response=0;
             int radius=factor/2+1, side=2*radius+1;
-            int pad=Math.Max(Math.Abs(cx),Math.Abs(cy))+radius+1;
+            int pad=Math.Max(Math.Abs(cx),Math.Abs(cy))+radius+(edges ? 2 : 1);
             int w=a.Width-pad,h=a.Height-pad;
             if(w<=pad || h<=pad)return false;
-            int dx=Math.Max(1,(w-pad)/80),dy=Math.Max(1,(h-pad)/80);
+            int samples=edges ? edgeSamples : 80;
+            int dx=Math.Max(1,(w-pad)/samples),dy=Math.Max(1,(h-pad)/samples);
             bool wide=a.Type()==MatType.CV_16UC1;
+            long strideA=2*a.Step(), strideB=2*b.Step();
+            static int Read(byte* row,int x,bool wide) => wide ? ((ushort*)row)[x] : row[x];
             Span<double> scores=stackalloc double[side*side];
             double best=-2;
             int peak=0;
@@ -374,12 +397,28 @@ public sealed partial class ImageFrameMeanOp
                 {
                     double sa=0,sb=0,aa=0,bb=0,ab=0;
                     int count=0;
-                    for(int y=pad;y<h;y+=dy)
+                    // Stagger sampling so periodic textures do not always hit the same edge.
+                    int rowIndex = 0;
+                    for(int y=pad;y<h;y+=dy,rowIndex++)
                     {
-                        byte* u=(byte*)a.Ptr(y),v=(byte*)b.Ptr(y+cy+j-radius);
-                        for(int x=pad;x<w;x+=dx)
+                        int sampleY = jitter ? Math.Min(h-1,y+(rowIndex*37)%dy) : y;
+                        int startX = jitter ? pad+(rowIndex*31)%dx : pad;
+                        byte* u=(byte*)a.Ptr(sampleY),v=(byte*)b.Ptr(sampleY+cy+j-radius);
+                        for(int x=startX;x<w;x+=dx)
                         {
                             int xx=x+cx+i-radius;
+                            if (edges)
+                            {
+                                double ax=Read(u,x+2,wide)-Read(u,x-2,wide);
+                                double ay=Read(u+strideA,x,wide)-Read(u-strideA,x,wide);
+                                double bx=Read(v,xx+2,wide)-Read(v,xx-2,wide);
+                                double by=Read(v+strideB,xx,wide)-Read(v-strideB,xx,wide);
+                                aa+=ax*ax+ay*ay;
+                                bb+=bx*bx+by*by;
+                                ab+=ax*bx+ay*by;
+                                count++;
+                                continue;
+                            }
                             double l=wide ? ((ushort*)u)[x] : u[x];
                             double r=wide ? ((ushort*)v)[xx] : v[xx];
                             sa+=l;sb+=r;aa+=l*l;bb+=r*r;ab+=l*r;count++;
@@ -400,6 +439,7 @@ public sealed partial class ImageFrameMeanOp
             double sy=Sub(scores[peak-side],best,scores[peak+side]);
             if(!double.IsFinite(sx) || !double.IsFinite(sy))return false;
             result=new Point2d(cx+px-radius+sx,cy+py-radius+sy);
+            response=best;
             return true;
         }
         public void Dispose()

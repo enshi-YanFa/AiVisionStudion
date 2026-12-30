@@ -114,6 +114,33 @@ public partial class MainViewModel
         }
         if (AllParameterNodes.Any(n=>n.IsBound && patch.ContainsKey(n.Name)))
             throw new InvalidOperationException("ROI 参数已绑定，不能通过绘制覆盖");
+        ApplyFramePatch(patch);
+        Status=rectangle.HasValue ? "帧平均 ROI 已更新" : "已恢复全图";
+    }
+
+    internal void ApplyFramePreset(string noise)
+    {
+        if (!CanEdit || HasParameterErrors || SelectedOperation?.Driver != Algorithm.Impl.ImageFrameMeanOp.DriverName)
+            throw new InvalidOperationException("请先停止运行并修正无效参数");
+        if (noise is not ("1.5" or "5.5")) throw new ArgumentException("未知双帧预设");
+        var patch = new Dictionary<string,string>
+        {
+            ["Fusion"]=Algorithm.Impl.ImageFrameMeanOp.DefectMode, ["FrameCount"]="2",
+            ["PairOutput"]="增强图像", ["PairRadius"]="9", ["PairGain"]="135", ["PairNoise"]=noise,
+            ["Align"]="true", ["AlignmentMode"]="自动", ["SubPixel"]="true", ["MaxShift"]="3",
+            ["AlignFailure"]="直接报错", ["MinResponse"]="0.2", ["Reject"]="false",
+            ["OutputSharpen"]="false", ["OutputContrast"]="false", ["Quality"]="false",
+            ["Denoise"]="false", ["LocalContrast"]="false", ["SuppressHighlights"]="false",
+            ["CorrectLighting"]="false", ["EnhanceDefects"]="false"
+        };
+        if (AllParameterNodes.Any(n=>n.IsBound && patch.ContainsKey(n.Name)))
+            throw new InvalidOperationException("预设涉及已绑定参数，请先解除相应绑定");
+        ApplyFramePatch(patch);
+        Status="已应用双帧缺陷增强 · "+noise+" σ";
+    }
+
+    private void ApplyFramePatch(Dictionary<string,string> patch)
+    {
         var root=ProjectFile.Clone(SelectedOperation.ParametersRaw as YamlNode) as YamlMappingNode ?? new();
         var values=GetChild(root,"value") as YamlMappingNode ?? new();
         foreach(var (key,value) in patch) values.Children[key]=new YamlScalarNode(value);
@@ -121,9 +148,9 @@ public partial class MainViewModel
         BeforeEdit();
         SelectedOperation.ParametersRaw=root;
         SelectedOperation.RuntimeSummary="";
+        ResetFrameResult();
         AfterEdit();
         LoadParamsForGeometry();
-        Status=rectangle.HasValue ? "帧平均 ROI 已更新" : "已恢复全图";
     }
 
     /// <summary>Adds one completed drawing. No parameters change while a gesture is pending.</summary>

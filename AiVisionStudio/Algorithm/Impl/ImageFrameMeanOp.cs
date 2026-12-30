@@ -6,6 +6,10 @@ public sealed partial class ImageFrameMeanOp : IOperator
 {
     public const string DriverName = "2D Image Frame Mean";
     public string Driver => DriverName;
+    // Compare only the actual first frame of this result, without retaining full-size camera buffers.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<VarPool,WeakReference<Mat>> Sources = new();
+    internal static Mat ComparisonSource(VarPool report) =>
+        Sources.TryGetValue(report, out var source) && source.TryGetTarget(out var image) && !image.IsDisposed ? image : null;
 
     internal static string Input(int index) => index == 0 ? "IM In" : $"IM In{index + 1}";
 
@@ -51,7 +55,12 @@ public sealed partial class ImageFrameMeanOp : IOperator
         try
         {
             Interlocked.Increment(ref running);
-            try { valid = Process(ctx, p, images, result, times); }
+            try
+            {
+                bool reconstruct = p.Str("Fusion") == ReconstructionMode;
+                ctx.Vars.Set("ReconstructionScale",reconstruct ? 2 : 1);
+                valid = reconstruct ? Reconstruct(ctx,p,images,result,times) : Process(ctx,p,images,result,times);
+            }
             finally { Interlocked.Decrement(ref running); }
             ctx.CancellationToken.ThrowIfCancellationRequested();
             ctx.SetImage(output, result);
@@ -62,6 +71,13 @@ public sealed partial class ImageFrameMeanOp : IOperator
             throw;
         }
         ctx.PublishImageOutput(result);
+        Sources.AddOrUpdate(ctx.Vars, new WeakReference<Mat>(first));
+        if (p.Str("Fusion")==DefectMode) ctx.Vars.Set("PairOutput",p.Str("PairOutput","增强图像"));
+        ctx.Vars.Set("InputSlot", inputs[0]);
+        ctx.Vars.Set("RequestedCount", inputs.Length);
+        bool enhance = !WeightPreview(p) && (p.Str("Fusion") != DefectMode || p.Str("PairOutput","增强图像")=="增强图像") && p.Bool("OutputSharpen");
+        ctx.Vars.Set("SharpenApplied",enhance && p.Int("SharpenAmount",135)>0);
+        ctx.Vars.Set("OutputContrastApplied",enhance && p.Bool("OutputContrast"));
         times.Mark(10);
         var detail = times.Publish(ctx);
         ctx.Vars.Set("FrameCount", valid);

@@ -19,11 +19,17 @@ public sealed partial class ImageFrameMeanOp
         token.ThrowIfCancellationRequested();
         var first = frames[0];
         string mode = p.Str("Fusion", "普通平均");
-        if (mode is not ("普通平均" or "去极值平均" or "加权平均" or "中值融合" or "多曝光融合"))
+        if (mode is not ("普通平均" or "去极值平均" or "加权平均" or "中值融合" or "多曝光融合" or HighlightMode or DefectMode))
             throw new ArgumentException("未知融合模式");
+        bool defect = mode == DefectMode;
+        if (defect && frames.Length != 2) throw new ArgumentException("双帧缺陷增强需要两张图像");
+        bool map = defect && p.Str("PairOutput") == "缺陷响应图";
+        bool automatic = p.Str("AlignmentMode") == "自动";
         bool align = p.Bool("Align"), reject = p.Bool("Reject"), stats = p.Bool("Quality");
         bool gray = first.Type() == MatType.CV_8UC1 || first.Type() == MatType.CV_16UC1;
-        if (!gray && (mode != "普通平均" || align || reject || stats || p.Bool("Denoise") ||
+        if (automatic && !gray) align = stats = false;
+        if (automatic && !p.Bool("FrameROI") && (first.Width < 8 || first.Height < 8)) align = false;
+        if (!gray && (mode != "普通平均" || align || reject || stats || p.Bool("Denoise") || p.Bool("OutputSharpen") ||
             p.Bool("LocalContrast") || p.Bool("SuppressHighlights") || p.Bool("CorrectLighting") || p.Bool("EnhanceDefects")))
             throw new ArgumentException("高级融合与增强仅支持 8/16 位灰度图");
         int scale = first.Type() == MatType.CV_16UC1 ? 257 : 1;
@@ -55,9 +61,20 @@ public sealed partial class ImageFrameMeanOp
         }
         var area = usage == "仅图像配准" ? full : region;
         var search = usage == "仅帧平均" ? full : region;
+        int duplicates = 0;
+        bool geometry=align && IsGeometric(p.Str("AlignmentMode"));
+        bool fallback=align && p.Str("AlignFailure")=="输出较清晰帧";
+        if (mode == HighlightMode && (geometry || fallback))
+            throw new ArgumentException("高光修复请在「对齐与区域」中选择「自动」配准，失败处理选择「直接报错」或「剔除失败帧」，固定相机也可关闭自动对齐");
+        if ((geometry || fallback) && (frames.Length!=2 || (!defect && mode!="普通平均")))
+            throw new ArgumentException("几何配准和输出较清晰帧仅适用于两帧普通平均或双帧缺陷增强");
+        int selected=0;
+        ctx.Vars.Set("RegistrationError",-1d);
+        ctx.Vars.Set("RotationDeg",0d);
+        ctx.Vars.Set("ScaleRatio",1d);
         bool dropFailed = align && (p.Str("AlignFailure","跟随剔除异常帧") switch
         {
-            "剔除失败帧" => true, "直接报错" => false, "跟随剔除异常帧" => reject,
+            "剔除失败帧" => true, "直接报错" or "输出较清晰帧" => false, "跟随剔除异常帧" => reject,
             _ => throw new ArgumentException("未知配准失败处理方式")
         });
         using var reference = new Mat(first,search);
@@ -69,15 +86,15 @@ public sealed partial class ImageFrameMeanOp
         double maxOffset = 0;
         try
         {
-            double limit = align ? Number(p,"MaxShift",3,0.1,100) : 0;
+            double limit = align ? Number(p,"MaxShift",3,0.1,5000) : 0;
             double confidence = align ? Number(p,"MinResponse",0.2,0,1) : 0;
-            bool compare = reject && mode != "多曝光融合";
+            bool compare = reject && mode is not ("多曝光融合" or HighlightMode);
             times.Mark(0);
             double baseline = compare || align ? Cv2.Mean(reference).Val0 : 0;
             double brightness = compare && area!=search ? Cv2.Mean(baseArea).Val0 : baseline;
             double delta = compare ? Number(p,"MaxDelta",30,0,255) * scale : 0;
             if (align && (search.Width<8 || search.Height<8)) throw new ArgumentException("配准区域至少需要 8×8 像素");
-            using var registration=align ? new Registration(ctx,reference,baseline,p) : null;
+            using var registration=align && !geometry ? new Registration(ctx,reference,baseline,p) : null;
             times.Mark(compare ? 1 : align ? 2 : 0);
             for (int i = 1; i < frames.Length; i++)
             {
@@ -94,18 +111,40 @@ public sealed partial class ImageFrameMeanOp
                 }
                 string reason = compare && Math.Abs(current - brightness) > delta ? "亮度异常" : null;
                 if(compare) times.Mark(1);
-                bool registering = align && reason == null;
-                if (registering)
+                bool same = reason == null && Cv2.Norm(first, frame, NormTypes.INF) == 0;
+                if (same) duplicates++;
+                bool registering = align && reason == null && !same;
+                if (same && align) response = 1;
+                if (registering && geometry)
                 {
-                    var offset=registration.Estimate(ctx,moving,mean,limit,confidence,times,out response);
+                    reason=RegisterPair(ctx,p,first,frame,search,area,limit,confidence,out var warped,
+                        out lastX,out lastY,out lastResponse);
+                    maxOffset=Math.Sqrt(lastX*lastX+lastY*lastY);
+                    if (reason==null)
+                    {
+                        accepted.Add(warped);
+                        bounds.Add(bounds[0]);
+                        factors.Add(weights[i]);
+                        times.Mark(2);
+                        continue;
+                    }
+                }
+                else if (registering)
+                {
+                    var offset=registration.Estimate(ctx,moving,mean,limit,confidence,times,out response,out var ambiguous);
                     x = offset.X; y = offset.Y; double distance = Math.Sqrt(x*x + y*y);
                     if (double.IsFinite(distance)) maxOffset = Math.Max(maxOffset, distance);
-                    if (!double.IsFinite(response) || !double.IsFinite(distance) || response <= 0 || response < confidence || distance > limit)
+                    if (ambiguous)
+                        reason = $"配准失败，ROI 内位移无法可靠确认（初估 {distance:F2}px，响应 {response:F3}）。请缩小 ROI，框选二维码和附近清晰边缘";
+                    else if (!double.IsFinite(response) || !double.IsFinite(distance) || response <= 0 || response < confidence || distance > limit)
                         reason = $"配准失败，位移 {distance:F2}px，响应 {response:F3}";
                     else
                     {
                         // Match the 1/32-pixel interpolation grid used by WarpAffine.
                         double steps=p.Bool("SubPixel",true) ? 32 : 1;
+                        // Avoid resampling for a stationary part or near-integral translations.
+                        if (automatic && Math.Abs(x - Math.Round(x)) < 0.08) x = Math.Round(x);
+                        if (automatic && Math.Abs(y - Math.Round(y)) < 0.08) y = Math.Round(y);
                         x=Math.Round(x*steps)/steps;
                         y=Math.Round(y*steps)/steps;
                     }
@@ -113,6 +152,18 @@ public sealed partial class ImageFrameMeanOp
                 if (registering) times.Mark(2);
                 if (reason != null)
                 {
+                    if (registering && fallback)
+                    {
+                        if (map) throw new ArgumentException(reason+"，单帧无法生成双帧响应图");
+                        selected=Measure(ctx,p,moving,scale,true).Sharpness > Measure(ctx,p,reference,scale,true).Sharpness ? 2 : 1;
+                        using var chosen=new Mat(frames[selected-1],area);
+                        chosen.CopyTo(dst);
+                        string message=$"{reason}。未融合，已选用第 {selected} 帧，位置以该帧为准";
+                        ctx.Vars.Set("Warning",true);
+                        ctx.Vars.Set("Message",message);
+                        ctx.Log(message,false);
+                        break;
+                    }
                     if (registering ? !dropFailed : !reject) throw new ArgumentException($"第 {i+1} 帧{reason}");
                     ctx.Log($"剔除第 {i+1} 帧，{reason}", true);
                     continue;
@@ -145,8 +196,25 @@ public sealed partial class ImageFrameMeanOp
                 if (registering) times.Mark(2);
                 factors.Add(weights[i]);
             }
-            if (accepted.Count < minimum) throw new ArgumentException($"有效帧不足，至少需要 {minimum} 帧");
-            if (bounds.Any(b=>b!=bounds[0]))
+            if (selected==0 && accepted.Count < minimum) throw new ArgumentException($"有效帧不足，至少需要 {minimum} 帧");
+            if (selected!=0) { /* Single frame already copied; apply the same output filters below. */ }
+            else if (defect) FuseDefects(ctx,p,baseArea,accepted[1],bounds[1],dst,scale);
+            else if (mode == HighlightMode)
+            {
+                // A zero sample is excluded by both exposure estimation and repair.
+                for (int i=1;i<accepted.Count;i++)
+                {
+                    if (bounds[i]==bounds[0]) continue;
+                    var valid = bounds[i];
+                    var cropped = accepted[i];
+                    var padded = new Mat(area.Size,first.Type(),Scalar.All(0));
+                    accepted[i] = padded;
+                    using (cropped)
+                    using (var overlap = new Mat(padded,valid)) cropped.CopyTo(overlap);
+                }
+                RepairHighlights(ctx,p,accepted.ToArray(),dst,scale,referenceIndex:0);
+            }
+            else if (bounds.Any(b=>b!=bounds[0]))
                 Fuse(accepted.ToArray(), factors.ToArray(), mode, dst, scale, Options(ctx,p), bounds.ToArray());
             else if (mode == "普通平均" && (!gray || accepted.Count==2)) Average(ctx, p, accepted, dst);
             else Fuse(accepted.ToArray(), factors.ToArray(), mode, dst, scale, Options(ctx,p));
@@ -157,16 +225,51 @@ public sealed partial class ImageFrameMeanOp
         }
         token.ThrowIfCancellationRequested();
         times.Mark(3);
+        ctx.Vars.Set("DuplicateCount", duplicates);
+        ctx.Vars.Set("FallbackFrame",selected);
+        ctx.Vars.Set("FusionStatus",selected!=0 ? $"未融合 · 第 {selected} 帧" : duplicates>0 ? "含重复帧" : "已融合");
+        if (duplicates > 0)
+        {
+            string warning=$"有 {duplicates} 张输入与首帧像素完全相同，重复帧无法提供额外细节。请检查取图文件名或连拍帧号。";
+            ctx.Vars.Set("Warning",true);
+            ctx.Vars.Set("Message",warning);
+            ctx.Log(warning,false);
+        }
         ctx.Vars.Set("OffsetX",lastX);
         ctx.Vars.Set("OffsetY",lastY);
         ctx.Vars.Set("AlignResponse",lastResponse);
         ctx.Vars.Set("MaxOffset", align ? maxOffset : -1d);
+        bool preview = WeightPreview(p) || map;
+        ctx.Vars.Set("QualityMeasured",stats && !preview);
         foreach (string key in new[]{"SaturatedPercent","HighlightPercent","DarkPercent","NoiseEstimate","Sharpness"})
             ctx.Vars.Set(key,-1d);
+        if (preview)
+        {
+            ctx.Vars.Set("FusionStatus",map ? "缺陷响应图" : "权重图");
+            if (area != full)
+                Cv2.CopyMakeBorder(dst,dst,area.Y,full.Height-area.Bottom,area.X,full.Width-area.Right,BorderTypes.Constant,Scalar.All(0));
+            return accepted.Count;
+        }
+        bool rawPair=defect && p.Str("PairOutput")=="融合原图";
         bool suppress=p.Bool("SuppressHighlights"),denoise=p.Bool("Denoise"),lighting=p.Bool("CorrectLighting");
         bool flat=lighting && p.Str("LightingMode","动态背景")=="标准平场";
         times.Mark(-1);
-        if (stats || suppress) { Measure(ctx,p,dst,scale,stats); times.Mark(stats ? 4 : 6); }
+        if (stats)
+        {
+            ctx.Vars.Set("InputSharpness",Measure(ctx,p,baseArea,scale,true).Sharpness);
+            ctx.Vars.Set("InputNoise",EstimateNoise(ctx,baseArea,scale)/scale);
+            ctx.Vars.Set("InputMean",Cv2.Mean(baseArea).Val0);
+        }
+        if (rawPair) suppress=denoise=lighting=flat=false;
+        if (stats || suppress)
+        {
+            var measured = Measure(ctx,p,dst,scale,stats);
+            ctx.Vars.Set("SaturatedPercent",measured.Saturated);
+            ctx.Vars.Set("DarkPercent",measured.Dark);
+            ctx.Vars.Set("HighlightPercent",measured.Highlights);
+            if (stats) ctx.Vars.Set("Sharpness",measured.Sharpness);
+            times.Mark(stats ? 4 : 6);
+        }
         if (stats || denoise)
         {
             double sigma=EstimateNoise(ctx,dst,scale);
@@ -179,20 +282,24 @@ public sealed partial class ImageFrameMeanOp
         if (suppress) { ApplyTable(ctx,p,dst,scale); times.Mark(6); }
         if (lighting && !flat) { Correct(ctx,p,dst,dst,scale); times.Mark(7); }
         token.ThrowIfCancellationRequested();
-        if (p.Bool("LocalContrast"))
+        // Existing recipes apply CLAHE before defect enhancement. Never run it twice.
+        if (!rawPair && p.Bool("LocalContrast") && !(p.Bool("OutputSharpen") && p.Bool("OutputContrast"))) { Contrast(p,dst); times.Mark(8); }
+        if (!rawPair && p.Bool("EnhanceDefects")) { Enhance(ctx,p,dst,dst,scale,area,full); times.Mark(9); }
+        if (!rawPair) EnhanceOutput(ctx,p,dst,times);
+        if (stats)
         {
-            int grid = p.Int("Grid",8);
-            if (grid is < 2 or > 32) throw new ArgumentException("CLAHE 分块数应为 2~32");
-            using var clahe = Cv2.CreateCLAHE(Number(p,"ClipLimit",2,0.1,40), new Size(grid,grid));
-            clahe.Apply(dst,dst);
-            times.Mark(8);
+            // Preserve the legacy pre-processing metrics and report final pixels separately.
+            bool processed = !rawPair && (denoise || suppress || lighting || p.Bool("LocalContrast") || p.Bool("EnhanceDefects") || p.Bool("OutputSharpen"));
+            ctx.Vars.Set("OutputSharpness",processed ? Measure(ctx,p,dst,scale,true).Sharpness : ctx.Vars.Get("Sharpness"));
+            ctx.Vars.Set("OutputNoise",processed ? EstimateNoise(ctx,dst,scale)/scale : ctx.Vars.Get("NoiseEstimate"));
+            ctx.Vars.Set("OutputMean",Cv2.Mean(dst).Val0);
+            times.Mark(4);
         }
-        if (p.Bool("EnhanceDefects")) { Enhance(ctx,p,dst,dst,scale,area,full); times.Mark(9); }
         times.Mark(-1);
         if (area != full)
         {
             using var result = dst.Clone();
-            first.CopyTo(dst);
+            frames[Math.Max(0,selected-1)].CopyTo(dst);
             using var target = new Mat(dst,area);
             result.CopyTo(target);
         }

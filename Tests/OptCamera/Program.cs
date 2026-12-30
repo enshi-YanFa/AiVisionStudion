@@ -33,6 +33,11 @@ internal static class Program
             app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
                 { Source = new Uri("/AiVisionStudio;component/" + path, UriKind.Relative) });
 
+        if (args is ["--pair-test", var pairFolder, var pairSource])
+        {
+            PairTest.Run(pairFolder,pairSource);
+            return;
+        }
         if (args is ["--burst-only"])
         {
             TestHikFrameIntegrity();
@@ -488,6 +493,8 @@ internal static class Program
         Console.WriteLine("Acquire selector Chinese labels, SDK keys and project round trip passed.");
         vm.Params.Single(p => p.Name == "BurstCount").Value = "2";
         vm.AddTool(new AiVisionStudio.Models.ToolNode { Label = ImageFrameMeanOp.DriverName });
+        Check(vm.Params.Single(p => p.Name == "Fusion").Value == "普通平均" &&
+            !vm.AllParameterNodes.Single(p => p.Name == "Align").BoolValue, "New frame mean must preserve unaligned averaging");
         vm.Params.Single(p => p.Name == "FrameCount").Value = "3";
         Check(vm.Params.Single(p => p.Name == "IM Out").Value == "3", "Default output collided with third frame");
         vm.Params.Single(p => p.Name == "IM In3").Value = "4";

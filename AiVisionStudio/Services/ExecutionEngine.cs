@@ -23,6 +23,8 @@ public static partial class OperatorRegistry
         Register(new DeviceAcquireOp());
         Register(new NativeCaptureOp());
         Register(new ImageFrameMeanOp());
+        foreach (var driver in ImageFrameMeanOp.Filter.Drivers)
+            Register(new ImageFrameMeanOp.Filter(driver));
         Register(new DeviceExchangeOp());
         foreach (var driver in new[] { MultiShotSession.Trigger, MultiShotSession.Policy, MultiShotSession.Check, MultiShotSession.Summary })
             Register(new MultiShotOp(driver));
@@ -657,7 +659,7 @@ public partial class ExecutionEngine
         op.State = OpState.Running;
         op.ErrorMessage = null;
         bool deferred = false;
-        bool stopOnFailure = op.Driver == ImageFrameMeanOp.DriverName;
+        bool stopOnFailure = ImageFrameMeanOp.HasFrameInputs(op.Driver);
         IOperator implementation = null;
         ExecutionTraceSession.Ticket traceTicket = null;
         Context.Images.ActiveWriter = (op.Uuid, IsImageSource(op));
@@ -828,7 +830,7 @@ public partial class ExecutionEngine
             Context.Log = log;
             if (stopOnFailure && op.State == OpState.Fail)
             {
-                // A failed burst or mean must not feed a previous product's image to downstream tools.
+                // A failed burst or multi-frame operation must not feed a previous product's image to downstream tools.
                 foreach (var active in _frames)
                 {
                     ClearSkipped(active, active.Position, active.Operations.Count);

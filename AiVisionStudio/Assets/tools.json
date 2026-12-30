@@ -1931,6 +1931,12 @@
             "cn": "2D帧平均",
             "children": []
           },
+          {"driver":"2D Highlight Suppression","cn":"反光抑制","children":[]},
+          {"driver":"2D Lighting Correction","cn":"光照校正","children":[]},
+          {"driver":"2D Adaptive Denoising","cn":"自适应降噪","children":[]},
+          {"driver":"2D Local Contrast","cn":"局部对比度","children":[]},
+          {"driver":"2D Defect Enhancement","cn":"缺陷增强","children":[]},
+          {"driver":"2D Exposure Fusion","cn":"多曝光融合","children":[]},
           {
             "driver": "2D Image Inverse Affine Transformation",
             "cn": "2D逆仿射变换",

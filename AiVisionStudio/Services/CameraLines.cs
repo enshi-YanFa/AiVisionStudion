@@ -58,10 +58,10 @@ internal sealed class CameraLines(Func<string, TriggerNode> node, Action<string,
         if (mode != (output ? "Output" : "Input"))
             throw new IOException($"{parts[0]} 当前模式为 {mode}，请先在相机工具确认线路方向");
         if (!output) return;
+        Select("UserOutputSelector", parts[1]);
         if (configure) Select("LineSource", parts[1]);
         if (Required("LineSource").Current != parts[1])
             throw new IOException($"{parts[0]} 未映射到 {parts[1]}，请先设置相机输出源");
-        Select("UserOutputSelector", parts[1]);
     }
 
     internal string Describe(CancellationToken token)
@@ -102,6 +102,20 @@ internal sealed class CameraLines(Func<string, TriggerNode> node, Action<string,
         var oldUser = output ? Required("UserOutputSelector").Current : null;
         try
         {
+            if (configure)
+            {
+                // Validate every route before touching any physical source.
+                foreach (var mapping in mappings)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var pair = mapping.Split('=', StringSplitOptions.TrimEntries);
+                    Select("LineSelector", pair[0]);
+                    if (Required("LineMode").Current != "Output" || !Required("LineSource").Allows(pair[1]))
+                        throw new IOException($"相机不支持输出映射 {mapping}");
+                    Select("UserOutputSelector", pair[1]);
+                    read("UserOutputValue");
+                }
+            }
             for (int i = 0; i < mappings.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
