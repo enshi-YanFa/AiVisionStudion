@@ -118,7 +118,8 @@ internal sealed class Ei400Session
         int station = _stations[deviceId];
         var row = _s.Cameras[station];
         if (failures != 0 || step?.Uuid != row.OperationId || step.State != OpState.Ok || result == null ||
-            (step.Driver == "ONNX Segmentation" && result.Get("InspectionCompleted") is not true))
+            (step.Driver == "ONNX Segmentation" &&
+             (result.Get("InspectionCompleted") is not true || result.Get("JudgmentApplied") is false)))
             throw new InvalidDataException($"工位 {station+1} 帧 {frame} 未完成有效判定。");
         bool ok = result.Get(row.ResultKey) switch
         {

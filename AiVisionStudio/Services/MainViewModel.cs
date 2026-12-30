@@ -452,6 +452,8 @@ public partial class MainViewModel : INotifyPropertyChanged
         if (operation.State == OpState.Ok && LastOpOutputs.TryGetValue(operation.Uuid, out var report)
             && report.Get("InspectionCompleted") is true && report.Get("State") is string state)
         {
+            if (operation.Driver == "ONNX Segmentation" && state == "已推理")
+                return $"{operation.Name} · 仅推理 · 候选 {report.Get("Candidate Count")} 个 · {report.Get("Provider")}";
             if (operation.Driver == "HALCON DL Inference" && state == "已推理")
                 return $"{operation.Name} · 推理完成 · {report.Get("Class Name") ?? report.Get("Model Type")} · {report.Get("Provider")}";
             return report.Get("DefectCount") is int count ? $"{operation.Name} · 工件 {state} · 缺陷候选 {count} 个" : $"{operation.Name} · 工件 {state}";
@@ -1351,6 +1353,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         var def = DriverCatalog.Get(_selectedOp.Driver);
         bool parallel = _selectedOp.Driver == "Parallel Call";
         if (parallel) seen.Add(ParallelCallSettings.LegacyConcurrency);
+        if (_selectedOp.Driver == "ONNX Segmentation") seen.Add("Defect Class names"); // 旧名称覆盖参数不再显示。
         // Keep the old, unsupported coordinate fields in saved projects but
         // don't present them as inputs to the length calibration tools.
         if (_selectedOp.Driver == "2D Calib Trans")
@@ -1369,6 +1372,9 @@ public partial class MainViewModel : INotifyPropertyChanged
                 seen.Add(spec.Name);
                 if (parallel && ParallelCallSettings.IsTarget(spec.Name)) continue;
                 var node = GetChild(values, spec.Name);
+                if (_selectedOp.Driver == "ONNX Segmentation" && spec.Name == "Min Confidence"
+                    && node is YamlScalarNode threshold && string.IsNullOrWhiteSpace(threshold.Value))
+                    node = null; // 旧配方的空阈值按当前默认值回显。
                 if ((_selectedOp.Driver, spec.Name) is ("ONNX Segmentation", "Inference Device") or ("Seal 2D Inference", "Device")
                     && node is YamlScalarNode device && SealInferenceSession.IsGpu(device.Value))
                     node = new YamlScalarNode("GPU");
@@ -1607,6 +1613,8 @@ public partial class MainViewModel : INotifyPropertyChanged
                     case "float":
                     case "double":
                     case "number":
+                        if (SelectedOperation.Driver == "ONNX Segmentation" && item.Name == "Min Confidence" && string.IsNullOrWhiteSpace(value))
+                            break; // 允许编辑期间清空阈值，留空时使用默认值。
                         if (!double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
                             throw new FormatException("请输入有效数字");
                         break;

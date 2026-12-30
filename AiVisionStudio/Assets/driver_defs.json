@@ -211101,6 +211101,20 @@
         ]
       },
       {
+        "name": "Config File",
+        "type": "openfile",
+        "default": "",
+        "field": "input",
+        "filters": [
+          {
+            "name": "ONNX 模型配置",
+            "extensions": [
+              "json"
+            ]
+          }
+        ]
+      },
+      {
         "name": "Inference Device",
         "type": "enum",
         "default": "Cpu",
@@ -211109,6 +211123,21 @@
           "Cpu",
           "GPU"
         ]
+      },
+      {
+        "name": "Min Confidence",
+        "type": "float",
+        "default": 0.50,
+        "decimal_places": 2,
+        "field": "basic",
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "Defect Class IDs",
+        "type": "string",
+        "default": "",
+        "field": "basic"
       },
       {
         "name": "Use Region",
@@ -211435,8 +211464,20 @@
         "type": "int"
       },
       {
+        "name": "JudgmentApplied",
+        "type": "bool"
+      },
+      {
+        "name": "Defects",
+        "type": "array"
+      },
+      {
         "name": "Candidates",
         "type": "array"
+      },
+      {
+        "name": "Candidate Count",
+        "type": "int"
       },
       {
         "name": "InferenceMs",

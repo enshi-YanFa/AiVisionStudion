@@ -29,7 +29,7 @@ public sealed partial class OnnxSegmentation
         }
     }
 
-    private List<Box> SelectBoxes(FloatValues data, int n, CancellationToken token)
+    private List<Box> SelectBoxes(FloatValues data, int n, float minConfidence, CancellationToken token)
     {
         var boxes = new List<Box>();
         for (int i = 0; i < n; i++)
@@ -42,7 +42,7 @@ public sealed partial class OnnxSegmentation
                 if (!(s >= 0 && s <= 1)) throw new InvalidDataException("YOLO 类别概率无效");
                 if (s > score) { score = s; kind = (byte)k; }
             }
-            if (score < contract.Confidence) continue;
+            if (score < minConfidence) continue;
             float x = data[i], y = data[n + i], w = data[2 * n + i], h = data[3 * n + i];
             if (!float.IsFinite(x + y + w + h)) throw new InvalidDataException("YOLO 框坐标无效");
             if (w > 0 && h > 0) boxes.Add(new(i, kind, score, x - w / 2, y - h / 2, x + w / 2, y + h / 2));
@@ -57,7 +57,7 @@ public sealed partial class OnnxSegmentation
     }
 
     private AppearanceResult DetectInstances(ImageRgb image, int left, int top, int right, int bottom,
-        byte[]? mask, Annulus? roi, CancellationToken token)
+        byte[]? mask, Annulus? annulus, CancellationToken token, SegmentationOptions? options = null)
     {
         int iw = contract.InputWidth, ih = contract.InputHeight, width = right - left, height = bottom - top;
         double scale = Math.Min((double)iw / width, (double)ih / height);
@@ -81,7 +81,9 @@ public sealed partial class OnnxSegmentation
         double ProtoX(int x) => Math.Clamp((dx + (x - left + .5) * rw / width) * pw / iw - .5, 0, pw - 1);
         double ProtoY(int y) => Math.Clamp((dy + (y - top + .5) * rh / height) * ph / ih - .5, 0, ph - 1);
 
-        foreach (var box in SelectBoxes(data, n, token))
+        // 每个实例用检测框的最高类别置信度判定一次。ROI 裁剪只影响掩膜，不改变实例得分。
+        float minConfidence = options?.MinConfidence ?? contract.Confidence;
+        foreach (var box in SelectBoxes(data, n, minConfidence, token))
         {
             int x0 = X(box.L), x1 = X(box.R), y0 = Y(box.T), y1 = Y(box.B);
             if (x0 >= x1 || y0 >= y1) continue;
@@ -116,7 +118,7 @@ public sealed partial class OnnxSegmentation
                 {
                     int index = y * image.Width + x;
                     // The framework stores one instance per pixel. Higher scores win overlaps.
-                    if (ids[index] != 0 || mask?[index] == 0 || roi?.Contains(x, y) == false) continue;
+                    if (ids[index] != 0 || mask?[index] == 0 || annulus?.Contains(x, y) == false) continue;
                     double px = ProtoX(x);
                     int u = (int)px - col, v = Math.Min(u + 1, pitch - 1);
                     double fx = px - (int)px;
@@ -130,7 +132,8 @@ public sealed partial class OnnxSegmentation
                     maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y);
                 }
             }
-            if (pixels.Count < contract.MinAreaPixels) continue;
+            if (pixels.Count == 0) continue; // 掩膜在检测范围内没有可标注的像素。
+            if (annulus != null && pixels.Count < contract.MinAreaPixels) continue; // 仅限环形焊道检测。
             int id = candidates.Count + 1;
             double cx = sx / pixels.Count, cy = sy / pixels.Count;
             ImagePoint Point(int i) => new(i % image.Width, i / image.Width);
@@ -150,13 +153,14 @@ public sealed partial class OnnxSegmentation
             candidates.Add(new AppearanceCandidate(id, contract.Labels[box.Kind], box.Score,
                 minX, minY, maxX - minX + 1, maxY - minY + 1, pixels.Count)
             {
+                ClassId = box.Kind,
                 Center = Point(anchor),
                 RegionSamples = samples
             });
         }
         return new AppearanceResult
         {
-            Status = roi != null ? "REVIEW" : candidates.Count > 0 ? "NG" : "OK",
+            Status = annulus != null ? "REVIEW" : candidates.Count > 0 ? "NG" : "OK",
             Message = $"YOLO 分割检出 {candidates.Count} 个候选实例",
             ModelSha256 = sha,
             Experiment = contract.Experiment,

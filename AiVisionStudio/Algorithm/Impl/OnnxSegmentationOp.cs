@@ -1,4 +1,6 @@
 using OpenCvSharp;
+using SealInspection.DeepLearning;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace AiVisionStudio.Algorithm.Impl;
@@ -44,18 +46,24 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
         string modelPath = context.ResolvePath(parameters.Str("Model File"));
         if (string.IsNullOrEmpty(modelPath)) throw new ArgumentException("请选择 ONNX 分割模型文件");
         var device = SealInferenceSession.ParseDevice(parameters.Str("Inference Device", "Cpu"));
+        var options = ReadOptions(parameters);
+        var configPath = context.ResolvePath(parameters.Str("Config File").Trim());
         var session = SessionFor(context, context.OperationUuid);
         bool useRegion = parameters.Bool("Use Region");
         var rgb = SealInspectionData.ToRgb(source);
         var result = useRegion
-            ? session.DetectRegion(modelPath, rgb, ReadRegionMask(source.Size(), parameters), context.CancellationToken, device)
-            : session.DetectFullFrame(modelPath, rgb, context.CancellationToken, device);
-        int count = result.Candidates.Count;
-        bool detected = count > 0;
-        string state = detected ? "NG" : "OK";
-        string message = $"{(useRegion ? "ROI" : "整图")} ONNX 检出 {count} 个缺陷候选";
-        var candidates = SealInspectionData.Output(result.Candidates);
-        var marked = SealInspectionDisplay.Photo(source, null, result, state);
+            ? session.DetectRegion(modelPath, rgb, ReadRegionMask(source.Size(), parameters), context.CancellationToken, device, options, configPath)
+            : session.DetectFullFrame(modelPath, rgb, context.CancellationToken, device, options, configPath);
+        // 先保留全部模型候选和标注，再按 JSON 中的类别编号判定，实例编号 Id 与 ClassId 不同。
+        var candidates = (object[])SealInspectionData.Output(result.Candidates);
+        var defects = options.DefectClassIds == null ? candidates :
+            candidates.Where((_, i) => options.DefectClassIds.Contains(result.Candidates[i].ClassId)).ToArray();
+        bool judged = options.JudgmentApplied;
+        bool detected = defects.Length > 0;
+        string state = !judged ? "已推理" : detected ? "NG" : "OK";
+        string message = $"{(useRegion ? "ROI" : "整图")} ONNX 检出 {candidates.Length} 个候选" +
+            (judged ? $"，其中 {defects.Length} 个 NG" : "，未设置 NG 类别，仅推理");
+        var marked = SealInspectionDisplay.Photo(source, null, result, judged ? state : "INFERENCE");
         if (context.CancellationToken.IsCancellationRequested)
         {
             marked.Dispose();
@@ -64,16 +72,30 @@ public sealed class OnnxSegmentationOp : IInspectionOperator
         context.SetImage(output, marked);
         context.PublishImageOutput(marked);
         context.Vars.Set("State", state);
-        context.Vars.Set("DefectCount", count);
+        context.Vars.Set("JudgmentApplied", judged);
+        if (judged) context.Vars.Set("DefectCount", defects.Length);
+        context.Vars.Set("Defects", defects);
+        context.Vars.Set("Candidate Count", candidates.Length);
         context.Vars.Set("Candidates", candidates);
         context.Vars.Set("Provider", session.Provider);
         context.Vars.Set("InferenceMs", session.LastInferenceMs);
         context.Vars.Set("InspectionCompleted", true);
         context.Vars.Set("Result", !detected);
         context.Vars.Set("Message", message);
-        SetRecipeResults(context, state, detected, count, message);
+        SetRecipeResults(context, state, judged ? detected : null, judged ? defects.Length : null, message);
         context.Log($"{state} · {message} · {inputName} → IM{output}", false);
         return true;
+    }
+
+    private static SegmentationOptions ReadOptions(ParamBag parameters)
+    {
+        var text = parameters.TextValue("Min Confidence");
+        double threshold = 0.50;
+        if (!string.IsNullOrWhiteSpace(text) &&
+            !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out threshold))
+            throw new FormatException("类别置信度阈值必须为 0 到 1 之间的数字");
+        return new SegmentationOptions(threshold, parameters.Has("Defect Class IDs")
+            ? parameters.TextValue("Defect Class IDs") : null);
     }
 
     private static byte[] ReadRegionMask(Size size, ParamBag parameters)

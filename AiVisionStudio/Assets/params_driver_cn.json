@@ -55573,13 +55573,17 @@
   "ONNX Segmentation": {
     "IM In": "输入图像",
     "IM Out": "检测结果窗口",
-    "Model File": "ONNX 模型文件",
+    "Model File": "ONNX 模型文件（.onnx）",
+    "Config File": "模型配置文件（.json）",
     "Inference Device": "推理设备",
     "Cpu": "CPU",
     "GPU": "GPU",
     "State": "检测判定",
     "DefectCount": "缺陷数量",
-    "Candidates": "缺陷候选",
+    "Candidates": "模型候选",
+    "Candidate Count": "候选数量",
+    "Defects": "NG 缺陷候选",
+    "JudgmentApplied": "已给出质量判定",
     "InferenceMs": "推理耗时（ms）",
     "Provider": "执行提供程序",
     "InspectionCompleted": "检测已完成",
@@ -55589,7 +55593,9 @@
     "Time": "总耗时（ms）",
     "Use Region": "使用检测区域",
     "Region": "检测区域 ROI",
-    "Image": "检测结果图像"
+    "Image": "检测结果图像",
+    "Min Confidence": "类别置信度阈值",
+    "Defect Class IDs": "NG 类别 ID（逗号分隔，留空仅推理）"
   },
   "Production Archive": {
     "Time": "按时间",

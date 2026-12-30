@@ -85,6 +85,12 @@ public partial class MainViewModel
             if (steps.Skip(1).Count(o => o.Uuid == binding.OperationId) != 1)
                 throw new InvalidOperationException($"EI400H 相机 {camera.Name} 的判定步骤已停用、缺失或不在分支 {name} 中。");
             var decision = steps.Single(o => o.Uuid == binding.OperationId);
+            if (decision.Driver == "ONNX Segmentation")
+            {
+                var rule = ParamBag.FromYaml(decision.ParametersRaw as YamlNode);
+                if (rule.Has("Defect Class IDs") && string.IsNullOrWhiteSpace(rule.TextValue("Defect Class IDs")))
+                    throw new InvalidOperationException($"EI400H 分选需要质量判定，请先设置 {name} 的 NG 类别 ID。");
+            }
             if (decision.Driver == PartDimensionsOp.Id)
             {
                 if (++sizeStations > 1 || binding.ResultKey != "Measured" || branches == 1)

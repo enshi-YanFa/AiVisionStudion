@@ -64,7 +64,10 @@ public partial class MainViewModel
                 foreach (var pair in original.Children)
                     values.Add(pair.Key, pair.Value);
                 if (!measure && recipe.DemoModel != null)
+                {
                     values.Children["Model File"] = new YamlScalarNode(recipe.DemoModel);
+                    values.Children.Remove("Config File"); // 演示模型使用自己的同名 JSON。
+                }
                 steps.Add(new(c.OperationId, measure, values, !measure && recipe.DemoModel != null));
             }
         }
@@ -94,7 +97,9 @@ internal sealed class ReplayInspector : IDisposable
         if (string.IsNullOrEmpty(model) || model.StartsWith(@"\\") || !File.Exists(model))
             throw new InvalidDataException("请核对本地模型路径。");
         var device = SealInferenceSession.ParseDevice(_parameters.Str("Inference Device", "CPU"));
-        OnnxSegmentationOp.SessionFor(_ctx, _step.Uuid).Warm(model, device, _ctx.CancellationToken);
+        var config = _ctx.ResolvePath(_parameters.Str("Config File").Trim());
+        if (config?.StartsWith(@"\\") == true) throw new InvalidDataException("请使用本地 ONNX 配置文件。");
+        OnnxSegmentationOp.SessionFor(_ctx, _step.Uuid).Warm(model, device, _ctx.CancellationToken, config);
     }
 
     internal ReplayImage Run(string path, int station, ulong id, Ei400Archive archive)

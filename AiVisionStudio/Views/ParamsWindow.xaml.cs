@@ -36,6 +36,7 @@ public partial class ParamsWindow : Window
         InitializeComponent();
         if (IsPairTool(vm.SelectedOperation?.Driver)) { Width=1140; Height=740; }
         if (BoxSearch.Supports(vm.SelectedOperation?.Driver)) { Width=1180; Height=780; }
+        if (vm.SelectedOperation?.Driver == "ONNX Segmentation") { Width = 1200; Height = 620; }
         WindowScreenBehavior.Attach(this);
         _vm = vm;
         _openController = openController;
@@ -126,6 +127,7 @@ public partial class ParamsWindow : Window
         ConfigureBoxBar();
         var kind = _vm.ToolWindowKind;
         bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
+        bool onnx = _vm.SelectedOperation?.Driver == "ONNX Segmentation";
         var script = kind == "script";
         var list = kind.StartsWith("list_", StringComparison.Ordinal) && kind != "list_recipe";
         var single = kind is "basic" or "none" or "list_vertical";
@@ -135,7 +137,8 @@ public partial class ParamsWindow : Window
             var group = new ParameterGroup
             {
                 Title = original.Title, Field = original.Field,
-                HeightWeight = archive ? (original.Field == "input" ? 48 : 52) : null
+                HeightWeight = archive ? (original.Field == "input" ? 48 : 52)
+                    : onnx ? (original.Field == "input" ? 45 : 55) : null
             };
             foreach (var node in original.Items.Where(node => !list || node.Kind != "list")) group.Items.Add(node);
             foreach (var node in original.AdvancedItems) group.AdvancedItems.Add(node);
@@ -153,8 +156,9 @@ public partial class ParamsWindow : Window
         if (_layoutKind != kind)
         {
             _layoutKind = kind;
-            RightWidth.Width = single || script ? new GridLength(0) : new GridLength(kind == "list_script" ? 42 : 60, GridUnitType.Star);
-            LeftWidth.Width = new GridLength(kind == "list_script" ? 58 : 40, GridUnitType.Star);
+            int leftWeight = kind == "list_script" ? 58 : onnx ? 48 : 40;
+            RightWidth.Width = single || script ? new GridLength(0) : new GridLength(100 - leftWeight, GridUnitType.Star);
+            LeftWidth.Width = new GridLength(leftWeight, GridUnitType.Star);
         }
         PreviewPane.Visibility = kind is "image" or "list_image" ? Visibility.Visible : Visibility.Collapsed;
         SpecializedPreview.Visibility = kind is "list_horizontal" or "list_script" or "list_recipe" ? Visibility.Visible : Visibility.Collapsed;

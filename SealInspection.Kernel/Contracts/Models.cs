@@ -63,6 +63,8 @@ public sealed class GeometryResult
 public record ImagePoint(double X,double Y);
 public record AppearanceCandidate(int Id,string ClassName,double Confidence,int X,int Y,int Width,int Height,int AreaPixels)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ClassId { get; init; }
     public ImagePoint? Center{get;init;}
     public ImagePoint[] RegionSamples{get;init;}=[];
 }
