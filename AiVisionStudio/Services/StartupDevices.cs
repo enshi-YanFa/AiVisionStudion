@@ -316,7 +316,9 @@ public sealed partial class DeviceRuntime
         device.Validate();
         switch (device.Protocol)
         {
+#if false // EI400H 已停用
             case Ei400Settings.Protocol: // 等队列就绪后由分选会话独占开卡并检查参数
+#endif
             case "图像文件" or "点云 PCD" or "虚拟 I/O":
                 return;
             case "USB / DirectShow":

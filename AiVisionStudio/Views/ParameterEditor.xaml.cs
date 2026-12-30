@@ -91,7 +91,7 @@ public partial class ParameterEditor : UserControl
         Group.Visibility = _node.IsGroup && !structured ? Visibility.Visible : Visibility.Collapsed;
         MatrixPanel.Visibility = _node.Kind == "matrix" ? Visibility.Visible : Visibility.Collapsed;
         LabelColumn.Width = Compact ? new GridLength(0) : new GridLength(49, GridUnitType.Star);
-        LeafLabel.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
+        LabelArea.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
         Leaf.ColumnDefinitions[2].Width = new GridLength(Compact && !_node.CanBind &&
             (_node.Kind == "archive_coordinate" || _node.Path is [_, "Show" or "Digits" or "Unit"]) ? 0 : 23);
         InsertToken.Visibility = _node.Path is ["File Template"] && _node.Options.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -126,6 +126,32 @@ public partial class ParameterEditor : UserControl
             _node.IsFile ? FileValue :
             _node.IsMultiline ? MultilineValue : TextValue;
         editor.Visibility = Visibility.Visible;
+    }
+
+    private void OnCaptureMenu(object sender, RoutedEventArgs e)
+    {
+        if (_node is not { ResetCaptureField: not null } node) return;
+        var menu = new ContextMenu { PlacementTarget = (UIElement)sender };
+        var reset = new MenuItem
+        {
+            Header = node.Name is "BurstCount" or "BurstIntervalMs" or "TriggerDelay" or "ExposureAuto" or "GainAuto" or "FrameRate" or "BlackLevel"
+                ? "恢复默认值" : "恢复设备参数",
+            IsEnabled = node.CanEditValue && (node.CaptureOverride || node.HasError)
+        };
+        reset.Click += (_, _) => node.ResetCaptureField(node);
+        var copy = new MenuItem { Header = "复制参数值", IsEnabled = !node.IsBound && node.Value.Length > 0 };
+        copy.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(node.SelectedOption?.Label ?? node.Value); }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                MessageBox.Show("剪贴板正被其他程序占用，请稍后重试。", "复制参数值");
+            }
+        };
+        menu.Items.Add(reset);
+        menu.Items.Add(copy);
+        menu.IsOpen = true;
+        e.Handled = true;
     }
 
     private void OnEditShifts(object sender, RoutedEventArgs e)

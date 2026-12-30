@@ -27,11 +27,33 @@ internal static class Program
             HikVerification.Run(serial);
             return;
         }
-        var app = new System.Windows.Application();
+        // 预览窗会在创建设备窗口前关闭，测试期间仍要处理后续窗口的绑定刷新。
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         foreach (var path in new[] { "Themes/Navy.xaml", "Views/ToolEditorResources.xaml" })
             app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
                 { Source = new Uri("/AiVisionStudio;component/" + path, UriKind.Relative) });
 
+        if (args is ["--burst-only"])
+        {
+            TestHikFrameIntegrity();
+            TestHikStreamReuse();
+            TestFrameMean(new DeviceProfile { Name="奥普特1", Protocol=DeviceProfile.OptProtocol, ImageSlot=3,
+                SerialNumber=Guid.NewGuid().ToString("N"), TriggerMode="软触发" });
+            var burstView = new MainViewModel();
+            try { TestMultiCamera(burstView); }
+            finally { burstView.Dispose(); }
+            return;
+        }
+        if (args is ["--dual-frame-bench", var folder])
+        {
+            DualFrameBenchmark.Run(folder);
+            return;
+        }
+        if (args is ["--frame-bench", var report])
+        {
+            FrameBenchmark.Run(report);
+            return;
+        }
         if (args is ["--surface"])
         {
             SurfaceTest.Run();
@@ -48,7 +70,12 @@ internal static class Program
         device.Validate();
         var vm = new MainViewModel();
         vm.NewProject();
+        TriggerManagerTests.Run();
+        TestHikFrameIntegrity();
+        TestHikStreamReuse();
         TestFrameMean(device);
+        TestCameraOptions(device);
+        TestBurstPreview(device);
         TestMultiCamera(vm);
         TestCleanup();
         TestStandby();
@@ -64,13 +91,21 @@ internal static class Program
         Check(((System.Windows.Controls.GroupBox)window.FindName("AreaCameraSection")).Visibility == System.Windows.Visibility.Visible, "Area camera editor");
         Check(((System.Windows.Controls.Button)window.FindName("_searchCameras")).Content.ToString().Contains("奥普特"), "Search button");
         Check(((System.Windows.Controls.StackPanel)window.FindName("OptNetworkSection")).Visibility == System.Windows.Visibility.Visible, "OPT network editor");
+        Check(!window.CatalogGroups.SelectMany(g => g.Entries).Any(e => e.Protocol.Contains("EI400", StringComparison.OrdinalIgnoreCase)) &&
+            !DeviceProfile.Protocols.Any(p => p.Contains("EI400", StringComparison.OrdinalIgnoreCase)), "Disabled board in device catalog");
+        var io = window.CatalogGroups.Single(g => g.Name == "I/O");
+        Check(io.Entries.Single(e => e.Protocol == "Modbus TCP").DisplayName == "Modbus TCP I/O 模块" &&
+            window.CatalogGroups.Single(g => g.Name == "Modbus").Entries.Any(e => e.Protocol == "Modbus TCP"), "Modbus catalog");
+        TriggerManagerTests.CheckEditor(window);
         var strobe = (System.Windows.Controls.GroupBox)window.FindName("HikStrobeSection");
         Check(strobe.Visibility == System.Windows.Visibility.Collapsed, "Hik strobe shown for OPT");
         window.Devices[0].Protocol = "海康 MVS";
         window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var optPanel = (System.Windows.Controls.StackPanel)window.FindName("OptNetworkSection");
+        var search = (System.Windows.Controls.Button)window.FindName("_searchCameras");
         Check(strobe.Visibility == System.Windows.Visibility.Visible &&
-            ((System.Windows.Controls.StackPanel)window.FindName("OptNetworkSection")).Visibility == System.Windows.Visibility.Collapsed &&
-            ((System.Windows.Controls.Button)window.FindName("_searchCameras")).Content.ToString().Contains("海康"), "Hik camera editor");
+            optPanel.Visibility == System.Windows.Visibility.Collapsed && search.Content.ToString().Contains("海康"),
+            $"Hik camera editor: protocol={window.Devices[0].Protocol}, strobe={strobe.Visibility}, OPT={optPanel.Visibility}, search={search.Content}");
         window.Close();
         vm.AddDeviceOperation(device);
         var program = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First();
@@ -223,12 +258,234 @@ internal static class Program
         Console.WriteLine("Offline notification, shot wait, serial pinning, stale callback and fresh-trigger recovery passed.");
     }
 
+    private static void TestBurstPreview(DeviceProfile device)
+    {
+        var vm = new MainViewModel();
+        vm.NewProject();
+        vm.ApplyDevices([device]);
+        vm.AddDeviceOperation(device);
+        var window = new AiVisionStudio.Views.ParamsWindow(vm);
+        try
+        {
+            vm.SelectedOperation.State = AiVisionStudio.Models.OpState.Ok;
+            int first = device.ImageSlot;
+            for (int i = 0; i < 2; i++) vm.Images.Set(first + i, new Mat(20, 30, MatType.CV_8UC1, Scalar.All(40 + i)));
+            var position = (System.Windows.Controls.Button)window.FindName("FramePosition");
+            var slot = (System.Windows.Controls.TextBlock)window.FindName("BurstSlot");
+            var nav = (System.Windows.Controls.Border)window.FindName("BurstNavigation");
+            var next = (System.Windows.Controls.Button)window.FindName("NextFrame");
+            var prev = (System.Windows.Controls.Button)window.FindName("PreviousFrame");
+            var preview = (AiVisionStudio.Views.ImageView)window.FindName("Preview");
+            window.SetBurstPreview(first, 2);
+            window.RefreshPreview();
+            Check(nav.Visibility == System.Windows.Visibility.Visible && !prev.IsEnabled && next.IsEnabled, "Burst first frame");
+            next.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Check(preview.ViewIndex == first + 1 && !next.IsEnabled && prev.IsEnabled, "Burst next frame");
+            prev.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Check(preview.ViewIndex == first, "Burst previous frame");
+            for (int i = 2; i < 5; i++) vm.Images.Set(first + i, new Mat(20, 30, MatType.CV_8UC1, Scalar.All(40 + i)));
+            window.SetBurstPreview(first, 5);
+            window.RefreshPreview();
+            next.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Check(position.Content?.ToString() == "第 2 / 5 张" && slot.Text == $"IM{first + 1}", "Frame number and slot must be independent");
+            window.SetBurstPreview(first, 1);
+            window.RefreshPreview();
+            Check(nav.Visibility == System.Windows.Visibility.Collapsed, "Single image must hide navigation");
+            window.SetBurstPreview(first, 5);
+            vm.Images.Remove(first + 1);
+            window.RefreshPreview();
+            Check(nav.Visibility == System.Windows.Visibility.Collapsed, "Stale burst navigation");
+            Console.WriteLine("WPF burst navigation, bounds and stale slots passed.");
+        }
+        finally { window.Close(); vm.Dispose(); }
+    }
+
+    private static void TestCameraOptions(DeviceProfile device)
+    {
+        var vm = new MainViewModel();
+        vm.NewProject();
+        vm.ApplyDevices([device]);
+        vm.AddDeviceOperation(device);
+        AiVisionStudio.Models.ParameterNode Field(string name) => vm.AllParameterNodes.Single(n => n.Name == name);
+        Check(!Field("BlackLevel").IsVisible && Field("TimeoutMs").Value == device.TimeoutMs.ToString(), "Offline advanced controls");
+        CameraAdjustments.Probe(device, name => name is "Gain" or "TriggerDelay" or "AcquisitionFrameRateEnable",
+            name => new TriggerNode("Off", name == "ExposureAuto", ["Continuous", "Off"]));
+        Field("TimeoutMs").Value = "4100";
+        Check(Field("Gain").IsVisible && Field("ExposureAuto").IsVisible && !Field("GainAuto").IsVisible &&
+            !Field("BlackLevel").IsVisible, "Advanced capability filter");
+        Field("ExposureAuto").Value = "连续";
+        Check(!Field("ExposureUs").IsEnabled, "Auto exposure must disable manual value");
+        Field("Gain").Value = "3";
+        Field("TriggerDelay").Value = "40";
+        Field("FrameRate").Value = "-1";
+        Check(!vm.ApplyParameters(), "Invalid FPS accepted");
+        Field("FrameRate").Value = "20";
+        Check(vm.ApplyParameters(), "Corrected FPS rejected");
+        var op = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First().Operations.First();
+        var bag = ParamBag.FromYaml((YamlNode)op.ParametersRaw);
+        Check(!bag.Has("CaptureMode"), "Display mode serialized");
+        var camera = DeviceAcquireOp.CaptureProfile([device], bag);
+        Check(camera.Gain == 3 && camera.TimeoutMs == 4100 && device.Gain == null &&
+            camera.Adjustments == new CameraAdjustments("Continuous", null, 40, 20), "Advanced settings persistence");
+        var writes = new List<string>();
+        void Apply(CameraAdjustments settings) => settings.Apply((key, _) => writes.Add(key),
+            (key, _) => writes.Add(key), enabled => writes.Add(enabled ? "On" : "Off"));
+        Apply(device.Adjustments);
+        Check(writes.Count == 0, "Default camera settings wrote optional nodes");
+        Apply(camera.Adjustments);
+        Check(writes.SequenceEqual(["ExposureAuto", "TriggerDelay", "On", "AcquisitionFrameRate"]), "Optional node writes");
+        Field("TriggerMode").Value = "连续";
+        Check(!Field("TriggerDelay").IsVisible, "Free run trigger delay");
+        Check(Field("FrameRate").SectionTitle == "触发与帧率" && Field("ExposureAuto").SectionTitle == "曝光与图像" &&
+            Field("TimeoutMs").SectionTitle == "采集等待", "Advanced grouping");
+        Field("Gain").ResetCaptureField(Field("Gain"));
+        Check(!Field("Gain").CaptureOverride && Field("TriggerMode").CaptureOverride && Field("TimeoutMs").Value == "4100", "Reset gain only");
+        Field("TriggerMode").ResetCaptureField(Field("TriggerMode"));
+        Check(!Field("TriggerMode").CaptureOverride && Field("TriggerMode").Value == device.TriggerMode &&
+            Field("TriggerDelay").Value == "40", "Reset trigger only");
+        vm.Dispose();
+        Console.WriteLine("Optional camera settings, visibility, validation and project round trip passed.");
+    }
+
+    private static void TestHikStreamReuse()
+    {
+        var setting = new HikBurstSetting();
+        int writes = 0, stops = 0, reads = 0;
+        long value = 1;
+        long Read() { reads++; return value; }
+        void Write(long n) { writes++; value = n; }
+        void Stop() => stops++;
+        for (int i = 0; i < 100; i++) setting.Select(2, Stop, Read, Write);
+        Check(stops == 1 && writes == 1 && reads == 2 && value == 2, "Redundant burst configuration");
+        setting.Select(3, Stop, Read, Write);
+        Check(value == 3 && writes == 2, "Intermediate burst count written");
+        setting.Restore(Stop, Read, Write);
+        Check(value == 1 && writes == 3 && setting.Active == null, "Original count not restored");
+        try
+        {
+            setting.Select(2, Stop, Read, _ => value = 4);
+            throw new Exception("Ignored invalid readback");
+        }
+        catch (InvalidOperationException) { setting.Restore(Stop, Read, Write); }
+        Check(value == 1 && setting.Active == null, "Failed count rollback");
+        var original = new CameraAdjustments("Off", "Continuous", 10, 5, 20);
+        var changed = original with { TriggerDelay = 30 };
+        Check(changed.ChangesSince(original) == new CameraAdjustments(TriggerDelay: 30) &&
+              changed.ChangesSince(null) == changed && original.ChangesSince(original) == new CameraAdjustments(),
+              "Wrong imaging settings delta");
+        var partial = new DeviceFrame { Image = new Mat(1, 1, MatType.CV_8UC1), FrameNumber = 1 };
+        int index = 0;
+        try
+        {
+            using var bad = HikBurst.ReadGroup(2, () => ++index == 1 ? partial : throw new TimeoutException(), default);
+            throw new Exception("Partial streaming group accepted");
+        }
+        catch (TimeoutException) { Check(partial.Image.IsDisposed, "Leaked streaming frame"); }
+        Console.WriteLine("Hik stream reuse, differential writes, rollback and incomplete groups passed.");
+    }
+
+    private static void TestHikFrameIntegrity()
+    {
+        HikFrameWait.ValidateFrame(0, 0, 0, 0);
+        HikFrameWait.ValidateFrame(0, 101, 90, 100);
+        foreach (var (lost, stamp, previous, floor) in new (uint, ulong, ulong, ulong)[]
+                 { (130, 101, 90, 100), (0, 100, 90, 100), (0, 99, 100, 0), (0, 0, 1, 0) })
+        {
+            int released = 0;
+            try
+            {
+                using var result = HikFrameWait.Acquire<object>(
+                    _ => new(0, new object()), _ => released++, _ =>
+                    {
+                        HikFrameWait.ValidateFrame(lost, stamp, previous, floor);
+                        return new DeviceFrame();
+                    }, () => true, false, 1000, default);
+                throw new Exception("Accepted incomplete or stale frame");
+            }
+            catch (InvalidDataException) { Check(released == 1, "Invalid SDK buffer not released once"); }
+        }
+        Console.WriteLine("Hik single-frame integrity, freshness and buffer release passed.");
+    }
+
     private static void TestFrameMean(DeviceProfile device)
     {
         var vm = new MainViewModel();
         vm.NewProject();
         vm.ApplyDevices([device]);
         vm.AddDeviceOperation(device);
+        Check(vm.Params.All(p => p.Name != "CameraSettings"), "Unexpected camera source");
+        var exposure = vm.AllParameterNodes.Single(n => n.Name == "ExposureUs");
+        Check(exposure.IsEnabled && exposure.Value == "0", "Inherited exposure not editable");
+        exposure.Value = "1200";
+        var edited = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First().Operations.First();
+        var changedDevice = device.Copy();
+        changedDevice.TriggerMode = "硬触发";
+        var profile = DeviceAcquireOp.CaptureProfile([changedDevice], ParamBag.FromYaml((YamlNode)edited.ParametersRaw));
+        Check(profile.ExposureUs == 1200 && profile.TriggerMode == "硬触发" && changedDevice.ExposureUs == 0,
+            "Editing exposure must not override trigger settings or modify the device");
+        var selector = vm.AllParameterNodes.Single(n => n.Name == "TriggerSelector");
+        Check(selector.Options.Select(o => o.Label).SequenceEqual(["单帧触发", "多帧触发", "行触发"]), "Acquire selector labels");
+        Check(selector.Options.Select(o => o.Value).SequenceEqual(["FrameStart", "FrameBurstStart", "LineStart"]), "Acquire selector SDK values");
+        selector.Value = "FrameBurstStart";
+        var editorMode = vm.Params.Single(p => p.Name == "TriggerMode");
+        var quantity = vm.Params.Single(p => p.Name == "BurstCount");
+        Check(vm.AllParameterNodes.All(n => n.Name != "CaptureMode"), "Duplicate capture mode");
+        var trigger = vm.AllParameterNodes.Single(n => n.Name == "TriggerMode");
+        Check(trigger.Options.Select(o => o.Label).SequenceEqual(["连续采集", "软件触发", "硬件触发"]) &&
+            selector.DisplayName == "触发方式" && exposure.DisplayName == "曝光时间 (μs)", "Capture labels");
+        var count = vm.AllParameterNodes.Single(n => n.Name == "BurstCount");
+        var interval = vm.AllParameterNodes.Single(n => n.Name == "BurstIntervalMs");
+        var edge = vm.AllParameterNodes.Single(n => n.Name == "TriggerActivation");
+        var output = vm.AllParameterNodes.Single(n => n.Name == "IM Out");
+        editorMode.Value = "连续";
+        Check(!selector.IsVisible && !edge.IsVisible && !interval.IsVisible && count.DisplayName == "采集数量" &&
+            count.CanEditValue && quantity.Value == "1" && !vm.AllParameterNodes.Single(p => p.Name == "TriggerSource").IsEnabled, "Continuous defaults");
+        count.Value = "5";
+        Check(interval.IsVisible && count.CaptureOverride && output.FieldHint.Contains("IM7"), "Manual count");
+        output.Value = "30";
+        Check(count.HasError && !vm.ApplyParameters(), "Overflow accepted");
+        output.Value = "0";
+        count.Value = "32";
+        Check(!count.HasError && output.FieldHint.Contains("IM31") && vm.ApplyParameters(), "Full range");
+        output.Value = "3";
+        count.Value = "2";
+        editorMode.Value = "硬触发";
+        Check(selector.IsVisible && selector.Value == "FrameBurstStart" && edge.IsVisible && !interval.IsVisible &&
+            edge.Options.Select(o => o.Label).SequenceEqual(["上升沿", "下降沿"]), "restore hardware selector");
+        Check(count.HasError && !vm.ApplyParameters(), "Hardware FrameBurstStart accepted multiple frames");
+        selector.Value = "FrameStart";
+        Check(count.HasError && !vm.ApplyParameters(), "Hardware FrameStart accepted multiple frames");
+        editorMode.Value = "软触发";
+        count.Value = "5";
+        Check(!selector.HasError && interval.IsVisible && !edge.IsVisible && count.FieldHint.Contains("软件触发 5 次"), "restore software");
+        selector.Value = "FrameBurstStart";
+        count.Value = "1";
+        Console.WriteLine("Capture mode, editable count, output range, timing and trigger validation passed.");
+        var savedAcquire = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First().Operations.First();
+        Check(ParamBag.FromYaml((YamlNode)savedAcquire.ParametersRaw).Str("TriggerSelector") == "FrameBurstStart", "Acquire selector round trip");
+        var legacy = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs));
+        var raw = (YamlMappingNode)legacy.First().Operations.First().ParametersRaw;
+        var values = (YamlMappingNode)raw.Children["value"];
+        foreach (var mode in new[] { "继承设备", "算子覆盖" })
+        {
+            values.Children["CameraSettings"] = new YamlScalarNode(mode);
+            var migrated = ProjectFile.Parse(ProjectFile.Serialize(legacy)).First().Operations.First();
+            var bag = ParamBag.FromYaml((YamlNode)migrated.ParametersRaw);
+            var result = DeviceAcquireOp.CaptureProfile([device], bag);
+            Check(string.IsNullOrEmpty(bag.Str("CameraSettings")) && bag.Int("BurstCount") == 1 &&
+                result.TriggerSelector == (mode == "继承设备" ? "FrameStart" : "FrameBurstStart") &&
+                result.ExposureUs == (mode == "继承设备" ? 0 : 1200), "Camera migration " + mode);
+        }
+        exposure.ResetCaptureField(exposure);
+        Check(!vm.AllParameterNodes.Single(n => n.Name == "ExposureUs").CaptureOverride &&
+            vm.Params.Single(p => p.Name == "ExposureUs").Value == "0" &&
+            vm.Params.Single(p => p.Name == "TriggerSelector").Value == "FrameBurstStart", "Individual reset");
+        changedDevice.ExposureUs = 321;
+        var reset = ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First().Operations.First();
+        Check(DeviceAcquireOp.CaptureProfile([changedDevice], ParamBag.FromYaml((YamlNode)reset.ParametersRaw)).ExposureUs == 321,
+            "Reset must follow device settings");
+        vm.AllParameterNodes.Single(n => n.Name == "TriggerSelector").Value = "FrameStart";
+        Console.WriteLine("Acquire selector Chinese labels, SDK keys and project round trip passed.");
         vm.Params.Single(p => p.Name == "BurstCount").Value = "2";
         vm.AddTool(new AiVisionStudio.Models.ToolNode { Label = ImageFrameMeanOp.DriverName });
         vm.Params.Single(p => p.Name == "FrameCount").Value = "3";
@@ -248,7 +505,7 @@ internal static class Program
         var two = ParamBag.FromYaml(new YamlMappingNode());
         bool Capture(Func<CancellationToken, Task<DeviceFrame>> acquire) =>
             NativeCaptureOp.RunBurst(ctx, device, 0, burst, System.Diagnostics.Stopwatch.GetTimestamp(), acquire);
-        static DeviceFrame Frame(int pixel) => new() { Image = new Mat(4, 4, MatType.CV_16UC1, Scalar.All(pixel)) };
+        static DeviceFrame Frame(int pixel) => new() { FrameNumber = (ulong)pixel / 100, Image = new Mat(4, 4, MatType.CV_16UC1, Scalar.All(pixel)) };
         foreach (bool queued in new[] { false, true })
         {
             var invalid = device.Copy();
@@ -292,6 +549,57 @@ internal static class Program
         Check(requests == 1 && triggers == 1 && reads == 2 && !streaming && setting == 1 &&
             images.Get(0).At<ushort>(0, 0) == 100 && images.Get(1).At<ushort>(0, 0) == 200 &&
             mean.Run(ctx, two) && images.Get(2).At<ushort>(0, 0) == 150, "Single trigger two-frame average");
+        foreach (string brand in new[] { "海康 MVS", DeviceProfile.OptProtocol })
+        foreach (string mode in new[] { "软触发", "硬触发" })
+        {
+            var cam = hik.Copy();
+            cam.Protocol = brand;
+            cam.TriggerMode = mode;
+            if (mode == "硬触发")
+            {
+                try
+                {
+                    NativeCaptureOp.RunBurst(ctx, cam, 0, burst, System.Diagnostics.Stopwatch.GetTimestamp(),
+                        _ => throw new Exception("Attempted hardware burst"));
+                    throw new Exception($"Accepted {brand} hardware burst");
+                }
+                catch (ArgumentException ex) when (ex.Message.Contains("硬触发")) { }
+                continue;
+            }
+            int shots = 0, received = 0, groups = 0;
+            Check(NativeCaptureOp.RunBurst(ctx, cam, 0, burst, System.Diagnostics.Stopwatch.GetTimestamp(), token =>
+            {
+                groups++;
+                return Task.FromResult(HikBurst.Capture(2, () => setting, n => setting = n,
+                    () => streaming = true, () => shots++,
+                    () => Frame(100 * ++received), () => streaming = false, token));
+            }) && groups == 1 && received == 2 && shots == 1 && setting == 1, "burst routing");
+        }
+        foreach (string fault in new[] { "gap", "duplicate", "lost", "trigger", "time" })
+        {
+            int n = 0;
+            try
+            {
+                using var invalid = RunHik(default, () =>
+                {
+                    var frame = Frame(++n * 100);
+                    frame.DeviceTimestamp = (ulong)n;
+                    if (n == 2)
+                        switch (fault)
+                        {
+                            case "gap": frame.FrameNumber++; break;
+                            case "duplicate": frame.FrameNumber--; break;
+                            case "lost": frame.LostPackets = 1; break;
+                            case "trigger": frame.TriggerIndex = 1; break;
+                            case "time": frame.DeviceTimestamp = 1; break;
+                        }
+                    return frame;
+                });
+                throw new Exception("accepted " + fault);
+            }
+            catch (InvalidDataException) { Check(!streaming && setting == 1, "bad group cleanup"); }
+        }
+        Console.WriteLine("Hik/OPT soft bursts and hardware rejection, gaps, duplicates, loss, trigger IDs and timestamps passed.");
         var partial = Frame(1);
         reads = 0;
         try

@@ -71,7 +71,9 @@ public partial class MainViewModel
         DeviceProfile signalDevice = null;
         CaptureSignalGate signals = null;
         CameraQueueSession queues = null;
+#if false // EI400H 已停用
         Ei400Session sorter = null;
+#endif
         string queueError = null;
         bool multiRunning = false;
         try
@@ -104,10 +106,12 @@ public partial class MainViewModel
             devices = ReadDevices();
             var queuedCameras = PlanFrameQueues(devices);
             var independentCall = IndependentQueueCall(devices, queuedCameras);
+#if false // EI400H 已停用
             var board = PlanEi400(devices, queuedCameras, independentCall);
             DeviceRuntime.PublishEi400(null);
             if (board != null && ConfirmEi400?.Invoke(board.Copy()) != true)
                 return Status = "未确认 EI400H 控制权，本次未启动。";
+#endif
             if (queuedCameras.Length != 0)
                 await WarmQueueModelsAsync(checkDevices, cancellation.Token);
             var sources = devices.Where(d => d.IsCaptureSignalSource).ToArray();
@@ -191,17 +195,20 @@ public partial class MainViewModel
                 if (!UseNativeKernel) DeviceRuntime.FinishInspectionCheck(devices, started: true);
                 InspectionProgress = 1;
             }
+#if false // EI400H 已停用
             if (board != null)
                 sorter = new Ei400Session(board, DeviceRuntime, cancellation.Token, cancellation.Cancel, ProjectDirectory, WriteRoot);
+#endif
             if (queuedCameras.Length > 0)
             {
                 Status = $"正在启动 {queuedCameras.Length} 台相机的硬触发图像队列";
                 var preparing = DeviceRuntime.StartFrameQueuesAsync(queuedCameras, cancellation.Token,
-                    cancellation.Cancel, message => Log(message, true), independentCall, sorter);
+                    cancellation.Cancel, message => Log(message, true), independentCall /*, sorter */);
                 queues = DeviceRuntime.FrameQueues;
                 await preparing;
                 cancellation.Token.ThrowIfCancellationRequested();
             }
+#if false // EI400H 已停用
             if (sorter != null)
             {
                 Status = $"正在核对 EI400H · {board.Host}";
@@ -210,6 +217,7 @@ public partial class MainViewModel
                 Log(DeviceRuntime.Ei400Status.Summary);
                 if (sorter.CaptureOnly) Log("原机触发，只读计数与存图。 " + DeviceRuntime.Ei400Status.ArchivePath);
             }
+#endif
             if (queuedCameras.Length > 0)
                 Log($"图像队列已就绪，等待外部触发：{string.Join("、", queuedCameras.Select(d => d.Name))}");
             if (checkDevices) SetCycleState(cancellation);
@@ -321,6 +329,7 @@ public partial class MainViewModel
         {
             DeviceRuntime.RunHealth?.Stop();
             DeviceRuntime.RunHealth = null;
+#if false // EI400H 已停用
             if (sorter != null)
             {
                 try
@@ -335,6 +344,7 @@ public partial class MainViewModel
                     Log(queueError, true);
                 }
             }
+#endif
             if (DeviceRuntime.FrameQueues is { } running)
             {
                 try { await DeviceRuntime.StopFrameQueuesAsync(); }
@@ -882,6 +892,16 @@ public sealed class HmiRuntimeBridge : IHmiRuntimeContext, IDisposable
     {
         if (_disposed) return null;
         if (string.IsNullOrWhiteSpace(reference)) return null;
+        if (reference.StartsWith("$io.di/", StringComparison.Ordinal) || reference.StartsWith("$io.do/", StringComparison.Ordinal))
+        {
+            bool output = reference[5] == 'o';
+            string name = reference[7..];
+            var p = _vm.ReadDevices().FirstOrDefault(d => d.Enabled && (d.Name == name || d.Id == name));
+            if (p == null || !DigitalIo.Supports(p)) return null;
+            var session = _vm.DeviceRuntime;
+            if (p.Protocol == "虚拟 I/O") return output ? session.ReadVirtualOutputs(p) : session.ReadVirtualInputs(p);
+            return session.IoStates.TryGetValue((p.Id, output), out var sample) && Environment.TickCount64 - sample.Time <= 5000 ? sample.Bits : null;
+        }
         if (reference == "$runState") return !IsRunning ? "已停止" :
             _vm.HmiFrameToken.IsCancellationRequested || _vm.HmiCycleToken.IsCancellationRequested ? "停止中" : "运行中";
         if (reference == "$recipe") return LoadRecipe() is JsonObject recipe ? JsonValueToObject(recipe["recipe"]) : null;

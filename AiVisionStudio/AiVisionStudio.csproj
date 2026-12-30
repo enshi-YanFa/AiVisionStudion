@@ -44,8 +44,9 @@
     <InternalsVisibleTo Include="FrameQueue" />
     <InternalsVisibleTo Include="InspectionStability" />
     <InternalsVisibleTo Include="ProductTrace" />
-    <InternalsVisibleTo Include="Ei400" />
+    <!-- <InternalsVisibleTo Include="Ei400" /> -->
     <InternalsVisibleTo Include="DotBoard" />
+    <InternalsVisibleTo Include="DigitalIoProbe" />
   </ItemGroup>
 
   <!-- Match the HDevelop XL installation; HALCON remains optional for other workstations. -->
@@ -75,10 +76,16 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- EI400H 已停用。保留模块源码，编译、界面资源和发布包均排除该板卡。 -->
+    <Compile Remove="Services\Ei400\**\*.cs;Views\Ei400*.cs" />
+    <Page Remove="Views\Ei400*.xaml" />
+    <None Remove="Drivers\EI400H\**\*;Examples\**\*EI400H*" />
+    <!--
     <None Update="Drivers\EI400H\PLT.dll;Drivers\EI400H\README.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Examples\陶瓷片筛选机\陶瓷片筛选机-EI400H四路外观分选.aivs;Examples\陶瓷片筛选机\EI400H分选与离线验收.md;Examples\陶瓷片筛选机\陶瓷片筛选机-EI400H五相机深度与尺寸.aivs;Examples\陶瓷片筛选机\陶瓷片筛选机-EI400H五路只存图.aivs;Examples\陶瓷片筛选机\EI400H五相机使用说明.md"
           CopyToPublishDirectory="PreserveNewest" />
+    -->
     <None Update="Drivers\SSZN\SR7Link.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

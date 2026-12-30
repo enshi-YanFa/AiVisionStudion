@@ -94,13 +94,15 @@ public sealed partial class DeviceRuntime : IDisposable
 
     internal static bool SameAreaConfiguration(DeviceProfile first, DeviceProfile second) =>
         second.Enabled && SameAreaCamera(first, second) &&
+#if false // EI400H 已停用
         first.KeepCameraParameters == second.KeepCameraParameters &&
+#endif
         (first.Protocol != DeviceProfile.OptProtocol || first.OptPacketSize == second.OptPacketSize &&
             first.OptPacketDelay == second.OptPacketDelay) &&
-        first.TriggerMode == second.TriggerMode && first.TriggerSelector == second.TriggerSelector &&
+        first.LineScan == second.LineScan && first.TriggerMode == second.TriggerMode && first.TriggerSelector == second.TriggerSelector &&
         first.TriggerSource == second.TriggerSource && first.TriggerActivation == second.TriggerActivation &&
         first.ExposureUs == second.ExposureUs && first.Gain == second.Gain &&
-        (first.Protocol != "海康 MVS" || first.Strobe == second.Strobe);
+        first.Adjustments == second.Adjustments && (first.Protocol != "海康 MVS" || first.Strobe == second.Strobe);
 
     internal bool IsHikCameraConnected(string deviceId) => !string.IsNullOrWhiteSpace(deviceId) &&
         _hikConnections.TryGetValue(deviceId, out var connection) && connection.Batch.IsCameraConnected;
@@ -206,8 +208,21 @@ public sealed partial class DeviceRuntime : IDisposable
                 RemoveHikConnection(camera);
     });
 
-    public ushort[] Read(DeviceProfile p){var data=_registers.GetOrAdd(p.Id,_=>new ushort[65536]);lock(data)return data.Skip(p.Register).Take(p.RegisterCount).ToArray();}
-    public void Write(DeviceProfile p,ushort value){var data=_registers.GetOrAdd(p.Id,_=>new ushort[65536]);lock(data)data[p.Register]=p.Protocol=="虚拟 I/O"?(ushort)(value==0?0:1):value;}
+    public ushort[] Read(DeviceProfile p){
+        if (p.Protocol == "虚拟 I/O")
+        {
+            if (p.Register < 0 || p.RegisterCount < 1 || p.Register > 16 - p.RegisterCount)
+                throw new ArgumentException("虚拟输入地址范围为 DI 0..15");
+            return ReadVirtualInputs(p).Skip(p.Register).Take(p.RegisterCount).Select(v => (ushort)(v ? 1 : 0)).ToArray();
+        }
+        var data=_registers.GetOrAdd(p.Id,_=>new ushort[65536]);lock(data)return data.Skip(p.Register).Take(p.RegisterCount).ToArray();}
+    public void Write(DeviceProfile p,ushort value){
+        if (p.Protocol == "虚拟 I/O")
+        {
+            SetVirtualInputs(p, new Dictionary<int,bool> { [p.Register] = value != 0 });
+            return;
+        }
+        var data=_registers.GetOrAdd(p.Id,_=>new ushort[65536]);lock(data)data[p.Register]=value;}
     public string Start(DeviceProfile p)
         => Start(p, null);
 
@@ -223,9 +238,11 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         var devices = profiles.ToDictionary(profile => profile.Id, StringComparer.Ordinal);
         if (FrameQueues == null) Volatile.Write(ref _lastQueueStatus, []);
+#if false // EI400H 已停用
         if (Ei400Status is { } lastBoard && (!devices.TryGetValue(lastBoard.DeviceId, out var board) ||
             !board.IsEi400 || !board.Enabled || board.Host != lastBoard.Host || board.Ei400?.Group != lastBoard.Group))
             PublishEi400(null);
+#endif
         bool listenerStopped = false;
         lock (_gate)
         {
@@ -346,7 +363,9 @@ public sealed partial class DeviceRuntime : IDisposable
     {
         StopFrameQueuesAsync().GetAwaiter().GetResult();
         _lastQueueStatus = [];
+#if false // EI400H 已停用
         PublishEi400(null);
+#endif
         _watched.Clear();
         _disconnects.Clear();
         // Dispose 先通知硬触发等待退出，再等待该相机的锁。

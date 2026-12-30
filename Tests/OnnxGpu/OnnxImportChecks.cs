@@ -53,11 +53,11 @@ internal static class OnnxImportChecks
                 {
                     for (int attempt = 0; attempt < 200; attempt++)
                     {
-                        var hint = Field("Defect Class IDs").ModelClassHint ?? "";
+                        var hint = Field("Defect Class IDs").FieldHint ?? "";
                         if (expected.All(hint.Contains)) return;
                         await Task.Delay(25);
                     }
-                    throw new Exception("模型提示不符合预期：" + Field("Defect Class IDs").ModelClassHint);
+                    throw new Exception("模型提示不符合预期：" + Field("Defect Class IDs").FieldHint);
                 }
                 VarPool Run(string state, int? count, int candidates = 2)
                 {

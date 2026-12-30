@@ -22,6 +22,7 @@ internal static partial class StudioIcons
         ["@Seal Inspection"] = new("seal", Mint, "check"),
         ["@Seal Pipeline"] = new("seal", Mint),
         ["@3D"] = new("cube", Sky),
+        ["@Inference"] = new("brain", Sky, "cube"),
         ["@Convertion"] = new("cloud", Sky, "swap"),
         ["@Guidance"] = new("robot", Orange),
         ["@Measurement"] = new("ruler", Mint),
@@ -352,6 +353,9 @@ internal static partial class StudioIcons
         ["SequentialProcessing"] = new("layers", Sky, "play"),
         ["3D XY Height Grid"] = new("grid", Sky, "up"),
         ["3D Level Height Grid"] = new("layers", Sky, "grid"),
+
+        // 3D|Inference
+        ["3D Point Cloud Inference"] = new("cloud", Pink, "cube"),
 
         // 3D|Geometry
         ["3D Boundary"] = new("contour", Aqua),

@@ -185,6 +185,7 @@ internal static class Program
     {
         CheckWorkerLifetime(false);
         CheckFaultCleanup();
+        CheckPipeline(2);
         CheckPipeline(6);
         CheckPipeline(24);
         Run(1);

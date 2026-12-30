@@ -13,7 +13,9 @@ public static class NativeDeviceConfiguration
         if(saved!=null)
         {
             var savedDevices = JsonSerializer.Deserialize<List<DeviceProfile>>(saved) ?? new();
+#if false // EI400H 已停用
             Ei400CameraGuard.Bind(savedDevices);
+#endif
             foreach (var device in savedDevices)
                 if (device.Protocol == "SDK 适配器" && device.NativeDriver == "SSZN SR7" && string.IsNullOrWhiteSpace(device.AssemblyPath))
                     ImportSsznParameters(device);

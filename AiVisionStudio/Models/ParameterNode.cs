@@ -44,7 +44,27 @@ public sealed class ParameterNode : INotifyPropertyChanged
     public string[] Path { get; init; } = [];
     public string PathLabel => string.Join(" / ", Path);
     public string ToolTip { get; init; }
-    public string LabelHint => string.IsNullOrWhiteSpace(ToolTip) ? PathLabel : ToolTip;
+    internal Action<ParameterNode> ResetCaptureField { get; init; }
+    private string _sectionTitle;
+    public string SectionTitle
+    {
+        get => _sectionTitle;
+        internal set { if (_sectionTitle != value) { _sectionTitle = value; Notify(); } }
+    }
+    private bool _captureOverride;
+    public bool CaptureOverride
+    {
+        get => _captureOverride;
+        internal set
+        {
+            if (_captureOverride == value) return;
+            _captureOverride = value;
+            Notify();
+            Notify(nameof(LabelHint));
+        }
+    }
+    public string LabelHint => (string.IsNullOrWhiteSpace(ToolTip) ? PathLabel : ToolTip) +
+        (ResetCaptureField == null ? "" : CaptureOverride ? "\n● 当前算子已单独设置，右键可恢复或复制。" : "\n右键可复制参数值。");
     public string Kind { get; init; } = "string";
     public ParamSpec Specification { get; init; }
     public ParameterNode Parent { get; init; }
@@ -131,19 +151,19 @@ public sealed class ParameterNode : INotifyPropertyChanged
         get => _fileNamePreview;
         set { if (_fileNamePreview != value) { _fileNamePreview = value; Notify(); } }
     }
-    private string _modelClassHint = "";
-    public string ModelClassHint
+    private string _fieldHint = "";
+    public string FieldHint
     {
-        get => _modelClassHint;
+        get => _fieldHint;
         set
         {
-            if (_modelClassHint == value) return;
-            _modelClassHint = value;
+            if (_fieldHint == value) return;
+            _fieldHint = value;
             Notify();
-            Notify(nameof(HasModelClassHint));
+            Notify(nameof(HasFieldHint));
         }
     }
-    public bool HasModelClassHint => !string.IsNullOrEmpty(ModelClassHint);
+    public bool HasFieldHint => !string.IsNullOrEmpty(FieldHint);
     private bool _isVisible = true;
     public bool IsVisible { get => _isVisible; set { if (_isVisible == value) return; _isVisible = value; Notify(); } }
     private bool _isEnabled = true;

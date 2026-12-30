@@ -38,6 +38,13 @@ public static partial class DeviceService
         p.Validate();
         if (!p.Enabled)
             throw new InvalidOperationException("设备已禁用");
+        if (DigitalIo.IsBoard(p.Protocol) || p.Category == "I/O" && DigitalIo.IsModbus(p.Protocol))
+        {
+            var io = new DigitalIo(runtime ?? throw new InvalidOperationException("没有工程设备会话"), p, directory);
+            bool outputs = DigitalIo.Count(p, false) == 0;
+            var bits = await io.ReadAsync(outputs, token).ConfigureAwait(false);
+            return $"{p.Name} 已应答，读取 {bits.Length} 路 {(outputs ? "DO" : "DI")}";
+        }
         if (p.MonitorsHeartbeat)
         {
             token.ThrowIfCancellationRequested();

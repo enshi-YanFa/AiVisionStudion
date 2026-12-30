@@ -190,12 +190,14 @@
             </DockPanel>
             <CheckBox Content="启用设备" Margin="148,5,0,5" IsChecked="{Binding Enabled, Mode=TwoWay}"
                       Click="OnDeviceEnabledClick" />
+            <!-- EI400H 已停用
             <GroupBox x:Name="Ei400Section" Header="EI400H  ·  高速分选" Style="{StaticResource DeviceSection}">
               <StackPanel>
                 <TextBlock x:Name="Ei400Summary" Margin="2,4,2,12" TextWrapping="Wrap" />
                 <Button Content="分选参数与离线试跑…" Click="OnEi400Edit" HorizontalAlignment="Left" />
               </StackPanel>
             </GroupBox>
+            -->
             <DockPanel x:Name="ImageSlotRow" Style="{StaticResource FieldRow}">
               <TextBlock Text="输出图像 / 点云槽位 (0–31)" Style="{StaticResource FieldLabel}" />
               <TextBox Style="{StaticResource FieldInput}" Text="{Binding ImageSlot, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
@@ -268,7 +270,7 @@
             </GroupBox>
             <GroupBox x:Name="AreaCameraSection" Header="{Binding Protocol}" Style="{StaticResource DeviceSection}">
               <StackPanel>
-                <TextBlock x:Name="KeepCameraNote" Visibility="Collapsed" Text="原机参数 · 只核对外部硬触发" Margin="0,0,0,6" />
+                <!-- <TextBlock x:Name="KeepCameraNote" Visibility="Collapsed" Text="原机参数 · 只核对外部硬触发" Margin="0,0,0,6" /> -->
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="相机序列号" Style="{StaticResource FieldLabel}" />
                   <TextBox x:Name="_cameraSerial" Style="{StaticResource FieldInput}" Text="{Binding SerialNumber, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" LostKeyboardFocus="OnCameraSerialEdited" />
@@ -279,19 +281,26 @@
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="触发模式" Style="{StaticResource FieldLabel}" />
-                  <ComboBox Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerModes, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  <ComboBox x:Name="_areaTriggerMode" SelectionChanged="OnAreaTriggerModeChanged" Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerModes, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="硬触发输入源" Style="{StaticResource FieldLabel}" />
-                  <ComboBox Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerSources, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerSource, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  <ComboBox x:Name="_TriggerSources" Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerSources, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerSource, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="触发选择器" Style="{StaticResource FieldLabel}" />
-                  <ComboBox Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerSelectors, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerSelector, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  <ComboBox x:Name="_TriggerSelectors" Style="{StaticResource FieldChoice}" SelectedValuePath="Key"
+                            TextSearch.TextPath="Value" SelectionChanged="OnTriggerSelectorChanged">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{Binding Value}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="硬触发有效边沿" Style="{StaticResource FieldLabel}" />
-                  <ComboBox Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerActivations, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerActivation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                  <ComboBox x:Name="_TriggerActivations" Style="{StaticResource FieldChoice}" ItemsSource="{Binding TriggerActivations, RelativeSource={RelativeSource AncestorType=Window}}" SelectedItem="{Binding TriggerActivation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
                 <DockPanel Style="{StaticResource FieldRow}">
                   <TextBlock Text="曝光 (μs，0保持)" Style="{StaticResource FieldLabel}" />
@@ -464,6 +473,86 @@
                   <TextBlock Text="端口" Style="{StaticResource FieldLabel}" />
                   <TextBox Style="{StaticResource FieldInput}" Text="{Binding Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
                 </DockPanel>
+              </StackPanel>
+            </GroupBox>
+            <GroupBox x:Name="IoSection" Header="数字 I/O" Style="{StaticResource DeviceSection}">
+              <StackPanel>
+                <StackPanel x:Name="IoBoard">
+                  <TextBlock TextWrapping="Wrap" Text="本地 x64 驱动放在程序目录 Drivers/IO。研华默认 Automation.BDaq4.dll，凌华默认 DASK64.dll，GPIO 默认 GpioAdapter.dll。设备号按厂商工具填写。" />
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="板卡设备号" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoBoardIndex, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="驱动 DLL 文件名" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoDriverPath, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <StackPanel x:Name="IoGpio">
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="GPIO 适配器完整类名" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoGpioType, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  </StackPanel>
+                </StackPanel>
+                <StackPanel x:Name="IoRange">
+                  <TextBlock TextWrapping="Wrap" Text="零起始位地址。每组 0..16 路，0 禁用该组。研华通道号 = 端口号 × 8 + 位号。" />
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="DI 起始地址" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoInputBase, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="DI 点数" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoInputs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="DO 起始地址" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoOutputBase, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="DO 点数" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoOutputs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                  <CheckBox x:Name="IoCoils" Content="DI 读取线圈（默认读离散输入）" IsChecked="{Binding IoReadCoils}" />
+                </StackPanel>
+                <StackPanel x:Name="IoCamera">
+                  <TextBlock TextWrapping="Wrap" Text="按逻辑通道顺序填写，逗号分隔。输入示例 Line0,Line2，输出示例 Line1=UserOutput0。先确认相机型号支持的线路、方向和电压。仅硬触发拍照可留空。" />
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="DI 输入线路" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoCameraInputs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="DO 输出映射" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoCameraOutputs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <Button Content="查询相机线路与当前状态" Click="OnQueryIoLines" Margin="0,4" />
+                  <Button Content="设置相机输出源…" Click="OnSetIoRoutes" Margin="0,4" />
+                </StackPanel>
+                <StackPanel x:Name="IoPolarity">
+                  <TextBlock TextWrapping="Wrap" Text="反相按逻辑通道编号填写，例如 0,2。留空表示不反相。调试显示与流程均使用反相后的逻辑值。" />
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="DI 反相通道" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoInvertInputs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                  <DockPanel Style="{StaticResource FieldRow}">
+                    <TextBlock Text="DO 反相通道" Style="{StaticResource FieldLabel}" />
+                    <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoInvertOutputs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                  </DockPanel>
+                </StackPanel>
+                <CheckBox x:Name="IoLoop" Content="虚拟回环 · 写 DO 同步到同号 DI" IsChecked="{Binding IoLoopback}" />
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="等待轮询间隔 (ms)" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoPollMs, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="DI 别名（逗号分隔）" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoInputNames, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                <DockPanel Style="{StaticResource FieldRow}">
+                  <TextBlock Text="DO 别名（逗号分隔）" Style="{StaticResource FieldLabel}" />
+                  <TextBox Style="{StaticResource FieldInput}" Text="{Binding IoOutputNames, UpdateSourceTrigger=PropertyChanged, ValidatesOnExceptions=True}" />
+                </DockPanel>
+                <Button Content="打开 I/O 监控与调试" Click="OnIoMonitor" Margin="0,6" />
+                <TextBlock Text="应用配置后可在流程的读取、写入、等待 IO 算子中选择此设备。脉冲时长设为 0 表示保持输出。" TextWrapping="Wrap" Foreground="{DynamicResource TextDim}" />
               </StackPanel>
             </GroupBox>
             <GroupBox x:Name="RegistersSection" Header="寄存器 / 点位" Style="{StaticResource DeviceSection}">

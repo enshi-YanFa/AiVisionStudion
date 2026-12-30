@@ -26,6 +26,10 @@ public static partial class HikMvsService
         {
             var nodes = device.Parameters;
             selector = profile.TriggerSelector;
+            // 部分相机只有 FrameBurstStart。仅在实际帧数回读为 1 时允许替代 FrameStart。
+            if (selector == "FrameStart" && nodes.GetEnumValue("TriggerSelector", out var actual) == MvError.MV_OK &&
+                actual?.CurEnumEntry?.Symbolic == "FrameBurstStart" && SingleFrameTrigger(device, "FrameBurstStart"))
+                selector = "FrameBurstStart";
             VerifyMode(nodes);
 
             // 只锁存设备当前时间，不复位时钟、不打开 Chunk、不改动相机输出。

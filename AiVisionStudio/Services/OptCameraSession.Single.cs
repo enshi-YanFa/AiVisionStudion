@@ -71,8 +71,15 @@ internal sealed partial class OptCameraSession
         if (EnumValue("TriggerMode") != "On" || EnumValue("TriggerSource") != "Software")
             throw new IOException("奥普特相机未确认软触发模式，已停止采集。");
         var selector = EnumValue("TriggerSelector");
-        if (selector != profile.TriggerSelector ||
-            selector != "FrameStart" && !(selector == "FrameBurstStart" && Integer("AcquisitionBurstFrameCount")?.nVal == 1))
+        // 仅支持多帧节点的机型由触发配置器切换为每次一帧，手动单拍也必须核验实际帧数。
+        bool single = selector switch
+        {
+            null or "FrameStart" => profile.TriggerSelector == "FrameStart",
+            "FrameBurstStart" => profile.TriggerSelector is ("FrameStart" or "FrameBurstStart") &&
+                Integer("AcquisitionBurstFrameCount")?.nVal == 1,
+            _ => false
+        };
+        if (!single)
             throw new IOException("奥普特单次采集需要 FrameStart 或每次仅一帧的 FrameBurstStart，请核对相机触发设置。");
     }
 

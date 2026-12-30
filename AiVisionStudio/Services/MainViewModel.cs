@@ -1363,6 +1363,8 @@ public partial class MainViewModel : INotifyPropertyChanged
         var acquire = _selectedOp.Driver == "ES Device Acquire";
         var deviceKey = GetChild(values, "Device")?.ToString();
         var camera = acquire ? ReadDevices().FirstOrDefault(d => d.Id == deviceKey || d.Name == deviceKey) : null;
+        _captureDevice = camera;
+        string[] cameraFields = ["TriggerMode", "TriggerSelector", "TriggerSource", "TriggerActivation", "ExposureUs"];
         if (acquire)
             seen.UnionWith(["Action", "Request", "Value"]); // Older acquisition steps also stored exchange parameters.
         if (def != null)
@@ -1378,9 +1380,22 @@ public partial class MainViewModel : INotifyPropertyChanged
                 if ((_selectedOp.Driver, spec.Name) is ("ONNX Segmentation", "Inference Device") or ("Seal 2D Inference", "Device")
                     && node is YamlScalarNode device && SealInferenceSession.IsGpu(device.Value))
                     node = new YamlScalarNode("GPU");
+                if (acquire && spec.Field == "advance")
+                {
+                    if (camera?.IsAreaCamera != true || camera.IsLineScan) continue;
+                    node ??= new YamlScalarNode(spec.Name switch
+                    {
+                        "TimeoutMs" => camera.TimeoutMs.ToString(),
+                        "ExposureAuto" or "GainAuto" => "保持",
+                        "Gain" => camera.Gain?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
+                        _ => ""
+                    });
+                }
                 if (acquire && spec.Field == "basic")
                 {
                     if (camera?.IsAreaCamera != true)
+                        continue;
+                    if (camera.IsLineScan && cameraFields.Contains(spec.Name))
                         continue;
                     node ??= new YamlScalarNode(spec.Name switch
                     {
@@ -1696,6 +1711,11 @@ public partial class MainViewModel : INotifyPropertyChanged
             var error = _invalidParameters.First();
             var operation = Programs.SelectMany(p => p.Operations).FirstOrDefault(o => o.Uuid == error.Key.Uuid);
             Status = $"参数 {operation?.Name}/{error.Key.Name}：{error.Value.Error}";
+            return false;
+        }
+        if (SelectedOperation?.Driver == "ES Device Acquire" && AllParameterNodes.FirstOrDefault(n => n.HasError) is { } captureError)
+        {
+            Status = captureError.Error;
             return false;
         }
         var invalid = Params.FirstOrDefault(p => p.HasError);

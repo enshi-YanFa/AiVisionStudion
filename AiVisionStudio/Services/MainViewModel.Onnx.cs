@@ -35,7 +35,7 @@ public partial class MainViewModel
         if (_disposed || _disposeRequested || SelectedOperation?.Driver != "ONNX Segmentation") return;
         var target = AllParameterNodes.FirstOrDefault(n => n.Name == "Defect Class IDs");
         if (target == null) return;
-        target.ModelClassHint = string.Join(Environment.NewLine,
+        target.FieldHint = string.Join(Environment.NewLine,
             new[] { _onnxInput.Text, _onnxLabels.Text }.Where(s => !string.IsNullOrEmpty(s)));
 
         // 旧工程没有 ID 字段，界面按原先的“全部前景类别”回显，打开工程本身不改写配方。

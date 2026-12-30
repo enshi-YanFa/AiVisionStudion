@@ -15,6 +15,16 @@ public static class HikFrameWait
     public const int NoData = unchecked((int)0x80000007);
     public const int PollIntervalMs = 100;
 
+    // 时间戳为 0 的机型不提供设备时钟。已获得有效基准后不再接受缺失的时间戳。
+    internal static void ValidateFrame(uint lost, ulong timestamp, ulong previous, ulong triggerFloor, int position = 1)
+    {
+        if (lost != 0)
+            throw new InvalidDataException($"海康第 {position} 帧丢包 {lost}，本次采集已丢弃");
+        var floor = Math.Max(previous, triggerFloor);
+        if (floor != 0 && timestamp <= floor)
+            throw new InvalidDataException($"海康第 {position} 帧时间戳异常（当前 {timestamp}，须晚于 {floor}），本次采集已丢弃");
+    }
+
     /// <summary>等待同一台相机的前一个操作释放句柄；停止等待不抛取消异常。</summary>
     public static bool EnterCamera(SemaphoreSlim gate, CancellationToken token)
     {

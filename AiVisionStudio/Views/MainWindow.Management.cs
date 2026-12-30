@@ -139,6 +139,7 @@ public partial class MainWindow
     private DeviceConfigWindow _devicesWindow;
     private void OnDevices(object sender,RoutedEventArgs e) => ShowDeviceConfiguration();
 
+#if false // EI400H 已停用
     private Ei400Window _ei400Monitor;
     private void OnEi400(object sender, RoutedEventArgs e)
     {
@@ -164,6 +165,7 @@ public partial class MainWindow
         if (_ei400Monitor.WindowState == WindowState.Minimized) _ei400Monitor.WindowState = WindowState.Normal;
         _ei400Monitor.Activate();
     }
+#endif
 
     /// <summary>设备菜单与采集步骤共用草稿窗口；跳转只选择设备和参数区域。</summary>
     private void ShowDeviceConfiguration(string controllerId = null)

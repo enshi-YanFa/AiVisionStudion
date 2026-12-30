@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../AiVisionStudio/Examples/虚拟IO到位触发与完成脉冲.aivs" Link="demo.aivs" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../AiVisionStudio/AiVisionStudio.csproj" />
+  </ItemGroup>
+  <Target Name="CopyMockBoard" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TargetDir)Drivers/IO/" />
+  </Target>
+</Project>

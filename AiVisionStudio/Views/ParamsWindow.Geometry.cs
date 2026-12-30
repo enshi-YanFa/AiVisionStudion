@@ -75,6 +75,12 @@ public partial class ParamsWindow
         try
         {
             if(!_vm.CanEdit)throw new InvalidOperationException("请先停止运行");
+            if (IsFrameMean && kind=="rect2d")
+            {
+                CancelRoiEditing();
+                StartFrameDrawing(false);
+                return true;
+            }
             var cloud=_vm.SelectedOperation?.Driver=="CreateROI";
             if(!cloud&&_vm.SelectedOperation?.Driver!="Basic Create ROI")throw new InvalidOperationException("请先添加创建 ROI 工具");
             if(!(cloud?CloudRoiKinds:ImageRoiKinds).Any(k=>k.Kind==kind))throw new ArgumentException("不支持的 ROI 类型");
@@ -148,12 +154,72 @@ public partial class ParamsWindow
             }
             if(_renderedPreviewIndex.HasValue&&_renderedPreviewIndex!=PreviewIndex())
             {CancelRoiEditing();RefreshPreview();return;}
+            if (IsFrameMean && !_vm.HasParameterErrors && !Preview.IsCreatingGeometry)
+            {
+                if (Preview.IsDrawingGeometry) CancelRoiEditing();
+                Preview.ShowGeometrySelection(_showOverlays ? FrameSelection() : null);
+            }
             RefreshEditedRoi();
         },System.Windows.Threading.DispatcherPriority.Background);
     }
+    private bool IsFrameMean => _vm.SelectedOperation?.Driver == Algorithm.Impl.ImageFrameMeanOp.DriverName;
+
+    private ImageGeometrySelection FrameSelection()
+    {
+        var p=ParamBag.FromYaml(_vm.SelectedOperation.ParametersRaw as YamlNode,null,_vm.HmiContext);
+        if (!p.Bool("FrameROI")) return null;
+        double x=p.Int("FrameX"), y=p.Int("FrameY");
+        return new ImageGeometrySelection("rect2d",new Point(x,y),
+            new Point(x+p.Int("FrameWidth",256),y+p.Int("FrameHeight",256)));
+    }
+
+    private void StartFrameDrawing(bool edit)
+    {
+        _previewIndex=-1; // Follow IM In if the input slot changes after drawing.
+        _previewIsCloud=false;
+        RefreshPreview();
+        if (!Preview.HasImage) throw new InvalidOperationException("请先加载首帧图像");
+        _roiOperation=_vm.SelectedOperation.Uuid;
+        void Commit(ImageGeometrySelection rect)
+        {
+            if (_vm.SelectedOperation?.Uuid!=_roiOperation) throw new InvalidOperationException("请重新选择工具");
+            _committingRoi=true;
+            try
+            {
+                _vm.SetFrameRegion(new OpenCvSharp.Rect((int)Math.Min(rect.Start.X,rect.End.X),
+                    (int)Math.Min(rect.Start.Y,rect.End.Y),(int)rect.Width,(int)rect.Height));
+                TestStatus.Text="已更新选框，可在左侧选择 ROI 用途";
+            }
+            finally { _committingRoi=false; }
+        }
+        if (edit) Preview.BeginGeometryEdit(FrameSelection(),Commit,true);
+        else Preview.BeginGeometryDraw("rect2d",Commit,true);
+        TestStatus.Text="拖动绘制或调整矩形，Esc 退出编辑";
+    }
+
+    private void FrameMenu(ContextMenu menu)
+    {
+        void Add(string label, Action action)
+        {
+            var item=new MenuItem{ Header=label, IsEnabled=_vm.CanEdit };
+            item.Click+=(_,_)=>{
+                try { CancelRoiEditing(); action(); }
+                catch(Exception ex) { TestStatus.Text=ex.Message; }
+            };
+            menu.Items.Add(item);
+        }
+        Add("绘制帧平均 ROI",()=>BeginNewRoiDrawing("rect2d"));
+        if (FrameSelection()!=null)
+        {
+            Add("调整帧平均 ROI",()=>StartFrameDrawing(true));
+            Add("清除 ROI，恢复全图",()=>{ _vm.SetFrameRegion(null); RefreshPreview(); });
+        }
+    }
+
     private void OnDrawGeometryMenu(object sender,RoutedEventArgs e)
     {
         var menu=new ContextMenu{PlacementTarget=sender as FrameworkElement};
+        if (IsFrameMean) FrameMenu(menu);
         if(_vm.SelectedOperation?.Driver is "Basic Create ROI" or "CreateROI")
         {
             foreach(var shape in _vm.SelectedOperation.Driver=="CreateROI"?CloudRoiKinds:ImageRoiKinds)
@@ -177,7 +243,7 @@ public partial class ParamsWindow
         if(menu.Items.Count==0)menu.Items.Add(new MenuItem{Header="请先启用区域参数，或添加创建 ROI 工具",IsEnabled=false});
         if(Preview.IsDrawingGeometry||Preview.IsDrawingCloudGeometry)
         {
-            var done=new MenuItem{Header="结束 ROI 编辑"};done.Click+=(_,_)=>CancelRoiEditing();menu.Items.Add(done);
+            var done=new MenuItem{Header="结束 ROI 编辑"};done.Click+=(_,_)=>{CancelRoiEditing(); if(IsFrameMean) RefreshPreview();};menu.Items.Add(done);
         }
         menu.IsOpen=true;
     }

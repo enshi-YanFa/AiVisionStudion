@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace AiVisionStudio.Algorithm.Impl;
 
-public sealed class ImageFrameMeanOp : IOperator
+public sealed partial class ImageFrameMeanOp : IOperator
 {
     public const string DriverName = "2D Image Frame Mean";
     public string Driver => DriverName;
@@ -20,11 +20,20 @@ public sealed class ImageFrameMeanOp : IOperator
             throw new ArgumentException("图像槽位应在 IM0~IM31 之间");
         if (inputs.Distinct().Count() != count || inputs.Contains(output))
             throw new ArgumentException("帧平均的输入和输出图像槽位不能重复");
+        if (p.Bool("CorrectLighting") && p.Str("LightingMode","动态背景") == "标准平场")
+        {
+            int w = p.Int("WhiteSlot",30), b = p.Int("DarkSlot",31);
+            if (w is < 0 or > 31 || b is < 0 or > 31 || w == b || inputs.Contains(w) ||
+                inputs.Contains(b) || w == output || b == output)
+                throw new ArgumentException("白场、暗场、输入和输出必须使用互不重复的 IM0~31");
+        }
         return (inputs, output);
     }
 
     public bool Run(OpContext ctx, ParamBag p)
     {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var times = new StageTimes();
         p.Context ??= ctx;
         var (inputs, output) = Layout(p);
         ctx.Images.CheckWrite?.Invoke(output);
@@ -38,38 +47,13 @@ public sealed class ImageFrameMeanOp : IOperator
                 throw new ArgumentException($"IM{inputs[i]} 与 IM{inputs[0]} 的尺寸、通道数或像素类型不一致");
 
         var result = new Mat();
+        int valid;
         try
         {
+            Interlocked.Increment(ref running);
+            try { valid = Process(ctx, p, images, result, times); }
+            finally { Interlocked.Decrement(ref running); }
             ctx.CancellationToken.ThrowIfCancellationRequested();
-            if (images.Length == 2)
-                Cv2.AddWeighted(first, 0.5, images[1], 0.5, 0, result);
-            else
-            {
-                using var sum = new Mat();
-                first.ConvertTo(sum, MatType.CV_64F);
-                foreach (var image in images.Skip(1))
-                {
-                    ctx.CancellationToken.ThrowIfCancellationRequested();
-                    Cv2.Add(sum, image, sum, dtype: MatType.CV_64F);
-                }
-                sum.ConvertTo(result, first.Type(), 1.0 / images.Length);
-            }
-            ctx.CancellationToken.ThrowIfCancellationRequested();
-            if (p.Bool("SuppressHighlights") || p.Bool("CorrectLighting") || p.Bool("EnhanceDefects"))
-            {
-                if (result.Type() != MatType.CV_8UC1 && result.Type() != MatType.CV_16UC1)
-                    throw new ArgumentException("帧平均的增强选项仅支持 8 位或 16 位灰度图");
-                int scale = result.Type() == MatType.CV_8UC1 ? 1 : 257;
-                if (p.Bool("SuppressHighlights")) Compress(ctx, p, result, result, scale);
-                if (p.Bool("CorrectLighting")) Correct(ctx, p, result, result, scale);
-                if (p.Bool("EnhanceDefects"))
-                {
-                    // Every tile must read the same unmodified pixels, including overlapping borders.
-                    using var source = result.Clone();
-                    Enhance(ctx, p, source, result, scale);
-                }
-                ctx.CancellationToken.ThrowIfCancellationRequested();
-            }
             ctx.SetImage(output, result);
         }
         catch
@@ -78,11 +62,16 @@ public sealed class ImageFrameMeanOp : IOperator
             throw;
         }
         ctx.PublishImageOutput(result);
-        ctx.Vars.Set("FrameCount", images.Length);
+        times.Mark(10);
+        var detail = times.Publish(ctx);
+        ctx.Vars.Set("FrameCount", valid);
+        ctx.Vars.Set("ValidCount", valid);
+        ctx.Vars.Set("RejectedCount", images.Length - valid);
+        ctx.Vars.Set("ElapsedMs", timer.Elapsed.TotalMilliseconds);
         ctx.Vars.Set("IM Out", output);
         ctx.Vars.Set("Width", result.Width);
         ctx.Vars.Set("Height", result.Height);
-        ctx.Log($"帧平均完成：{images.Length} 张 → IM{output}，{result.Width} × {result.Height}", false);
+        ctx.Log($"帧平均完成：有效 {valid}/{images.Length} 张，{timer.Elapsed.TotalMilliseconds:F2} ms → IM{output}，{result.Width} × {result.Height}，分项(ms)：{detail}", false);
         return true;
     }
 
@@ -92,21 +81,6 @@ public sealed class ImageFrameMeanOp : IOperator
         if (!double.IsFinite(value) || value < min || value > max)
             throw new ArgumentException($"{key} 应在 {min}~{max} 之间");
         return value;
-    }
-
-    private static void Compress(OpContext ctx, ParamBag p, Mat src, Mat dst, int scale)
-    {
-        double threshold = Number(p, "Threshold", 220, 1, 254) * scale;
-        double strength = Number(p, "Compression", 50, 0, 100) / 100;
-        using var mask = new Mat();
-        Cv2.InRange(src, Scalar.All(255 * scale), Scalar.All(255 * scale), mask);
-        ctx.Vars.Set("SaturatedPercent", 100.0 * Cv2.CountNonZero(mask) / src.Total());
-        Cv2.InRange(src, Scalar.All(threshold), Scalar.All(255 * scale), mask);
-        ctx.Vars.Set("HighlightPercent", 100.0 * Cv2.CountNonZero(mask) / src.Total());
-        // Unsigned subtraction clamps to zero below the threshold.
-        using var excess = new Mat();
-        Cv2.Subtract(src, Scalar.All(threshold), excess);
-        Cv2.AddWeighted(src, 1, excess, -strength, 0, dst);
     }
 
     private static void Correct(OpContext ctx, ParamBag p, Mat src, Mat dst, int scale)
@@ -127,12 +101,21 @@ public sealed class ImageFrameMeanOp : IOperator
         Cv2.Max(gain, target / limit, gain);
         Cv2.Divide(target, gain, gain);
         gain.ConvertTo(gain, MatType.CV_32F, blend, 1 - blend);
-        using var full = new Mat();
+        var full = Buffers(ctx).A;
         Cv2.Resize(gain, full, src.Size());
-        Cv2.Multiply(src, full, dst, dtype: src.Depth());
+        int width=src.Width,height=src.Height,depth=src.Depth();
+        Parallel.For(0,(height+63)/64,Options(ctx,p),i=>
+        {
+            var rect=new Rect(0,i*64,width,Math.Min(64,height-i*64));
+            using var pixels=new Mat(dst,rect);
+            using var map=new Mat(full,rect);
+            if(scale==1 && System.Runtime.Intrinsics.X86.Avx2.IsSupported && System.Runtime.Intrinsics.X86.Sse41.IsSupported)
+                ApplyGain(pixels,map);
+            else Cv2.Multiply(pixels,map,pixels,dtype:depth);
+        });
     }
 
-    private static void Enhance(OpContext ctx, ParamBag p, Mat src, Mat dst, int scale)
+    private static void Enhance(OpContext ctx, ParamBag p, Mat src, Mat dst, int scale, Rect area, Rect full)
     {
         int[] sizes = [p.Int("Small", 5), p.Int("Medium", 15), p.Int("Large", 31)];
         if (sizes.Any(k => k is < 3 or > 151 || k % 2 == 0) || sizes[0] >= sizes[1] || sizes[1] >= sizes[2])
@@ -146,19 +129,30 @@ public sealed class ImageFrameMeanOp : IOperator
         {
             roi = new Rect(p.Int("X"), p.Int("Y"), p.Int("Width", 256), p.Int("Height", 256));
             if (roi.X < 0 || roi.Y < 0 || roi.Width <= 0 || roi.Height <= 0 ||
-                roi.X > src.Width - roi.Width || roi.Y > src.Height - roi.Height)
+                roi.X > full.Width - roi.Width || roi.Y > full.Height - roi.Height)
                 throw new ArgumentException("缺陷增强区域超出输入图像范围");
+            roi = roi.Intersect(area);
+            if (roi.Width<=0 || roi.Height<=0) return;
+            roi.X-=area.X;
+            roi.Y-=area.Y;
         }
-        src.CopyTo(dst);
+
 
         // Opening and closing each use two kernel passes. Include both radii around every tile.
-        using var region = new Mat(src, roi);
-        const int tileWidth = 1024, tileHeight = 512;
+        using var viewOfRoi = new Mat(src, roi);
+        var region = Buffers(ctx).Snapshot;
+        viewOfRoi.CopyTo(region);
+        bool fast=scale==1 && System.Runtime.Intrinsics.X86.Avx2.IsSupported && noise==Math.Truncate(noise);
+        int tileWidth = 1024, tileHeight = sizes[^1] > 63 ? 1024 : 512;
         int columns = (roi.Width + tileWidth - 1) / tileWidth;
         int rows = (roi.Height + tileHeight - 1) / tileHeight;
         int halo = sizes[^1] - 1;
-        var options = new ParallelOptions { CancellationToken = ctx.CancellationToken, MaxDegreeOfParallelism = 8 };
-        Parallel.For(0, columns * rows, options, index =>
+        var options = Options(ctx, p);
+        using var small = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(sizes[0], sizes[0]));
+        using var medium = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(sizes[1], sizes[1]));
+        using var large = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(sizes[2], sizes[2]));
+        Mat[] kernels = [small, medium, large];
+        Parallel.For(0, columns * rows, options, () => new Tile(), (index, _, tile) =>
         {
             int x = index % columns * tileWidth, y = index / columns * tileHeight;
             int w = Math.Min(tileWidth, roi.Width - x), h = Math.Min(tileHeight, roi.Height - y);
@@ -167,22 +161,33 @@ public sealed class ImageFrameMeanOp : IOperator
                 Math.Min(roi.Height, y + h + halo) - top);
             var core = new Rect(x - left, y - top, w, h);
             var target = new Rect(roi.X + x, roi.Y + y, w, h);
-            using var view = new Mat(region, expanded);
-            using var input = view.Clone(); // isolate the ROI from surrounding pixels
+            using var input = new Mat(region, expanded);
             using var original = new Mat(input, core);
             using var output = new Mat(dst, target);
 
-            using var response = new Mat();
-            using var sum = new Mat();
-            using var signed = new Mat(original.Size(), MatType.CV_32F, Scalar.All(0));
-            foreach (bool bright in new[] { true, false })
+            var response=tile.Response;
+            var sum=tile.Sum;
+            var signed=tile.Signed;
+            signed.Create(original.Size(),MatType.CV_32F);
+            signed.SetTo(Scalar.All(0));
+            for (int pass=0;pass<2;pass++)
             {
+                bool bright=pass==0;
                 bool enabled = bright ? mode != "暗缺陷" : mode != "亮缺陷";
                 if (!enabled) continue;
-                for (int i = 0; i < sizes.Length; i++)
+                if (fast)
+                {
+                    for (int i=0;i<3;i++)
+                    {
+                        ctx.CancellationToken.ThrowIfCancellationRequested();
+                        FastResponse(region,new Rect(x,y,w,h),sizes[i]/2,kernels[i],bright,response,tile.Bands[i]);
+                    }
+                    CombineResponses(tile.Bands,sum,w,h,(byte)noise);
+                }
+                else for (int i = 0; i < sizes.Length; i++)
                 {
                     ctx.CancellationToken.ThrowIfCancellationRequested();
-                    using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(sizes[i], sizes[i]));
+                    var kernel = kernels[i];
                     Cv2.MorphologyEx(input, response, bright ? MorphTypes.TopHat : MorphTypes.BlackHat, kernel);
                     using var center = new Mat(response, core);
                     Cv2.Subtract(center, Scalar.All(noise), center);
@@ -192,6 +197,7 @@ public sealed class ImageFrameMeanOp : IOperator
                 Cv2.AddWeighted(signed, 1, sum, (bright ? strength : -strength) / sizes.Length, 0, signed);
             }
             Cv2.Add(original, signed, output, dtype: src.Depth());
-        });
+            return tile;
+        },tile=>tile.Dispose());
     }
 }

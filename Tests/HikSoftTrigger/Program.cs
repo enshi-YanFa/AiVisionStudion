@@ -84,7 +84,7 @@ internal static class Program
             using var next = camera.Call();
             Check(next.FrameId == 4 && camera.Triggers == 3 && !camera.Closed, "Single capture after burst");
         }
-        foreach (var fault in new[] { "loss2", "duplicate", "stale2", "cancel2" })
+        foreach (var fault in new[] { "loss2", "duplicate", "stale2", "cancel2", "trigger2" })
         {
             using var camera = new Camera { Fault = fault };
             if (fault == "cancel2")
@@ -92,7 +92,7 @@ internal static class Program
                 using var result = camera.Call(burst: 2);
                 Check(result.IsCanceled && result.Image == null, "Canceled burst exposed a partial group");
             }
-            else if (fault == "loss2") Reject<InvalidDataException>(() => camera.Call(burst: 2));
+            else if (fault is "loss2" or "trigger2") Reject<InvalidDataException>(() => camera.Call(burst: 2));
             else Reject<IOException>(() => camera.Call(burst: 2));
             Check(camera.Closed && camera.Triggers == 1 && camera.Frees == 2 && camera.BurstSetting == 1,
                 "Failed burst leaked a frame or did not restore the count on " + fault);
@@ -150,6 +150,7 @@ internal static class Program
             using var frame = camera.Call(manual: mode == "硬触发");
             Check(frame.Image != null && camera.Triggers == 0 && camera.Frees == 1, $"Changed {mode} capture");
         }
+#if false // EI400H 已停用
         using (var camera = new Camera(mode: "硬触发"))
         {
             camera.KeepParameters();
@@ -172,6 +173,24 @@ internal static class Program
                 "Protected camera changed input or streamed after trigger source mismatch");
         }
         Console.WriteLine("Protected MVS mock: cold configure, reconnect, stream start, two frames, trigger mismatch, zero node writes and zero software trigger.");
+#endif
+        using (var camera = new Camera(mode: "硬触发") { BurstSetting = 2 })
+        {
+            Reject<InvalidOperationException>(() => camera.Call());
+            Check(camera.Starts == 0 && camera.Triggers == 0 && camera.Polls == 0 && camera.Closed,
+                "Hardware trigger with a multi-frame count started a stream");
+        }
+        using (var camera = new Camera(mode: "硬触发"))
+        {
+            Reject<InvalidOperationException>(() => camera.Call(burst: 2));
+            Check(camera.Starts == 0 && camera.Polls == 0 && camera.Closed, "Hardware burst should not reach the SDK");
+        }
+        using (var camera = new Camera(mode: "连续"))
+        {
+            camera.Profile.LineScan.Enabled = true;
+            using var line = camera.Call(manual: true);
+            Check(line.Image != null && camera.Triggers == 0 && camera.NodeWrites == 0, "Line scan armed a manual trigger");
+        }
         foreach (string fault in new[] { "loss", "truncated" })
         {
             using var camera = new Camera(mode: "硬触发");
@@ -240,6 +259,7 @@ internal static class Program
             if (mode == "软触发") Set("_soft", Activator.CreateInstance(Nested("SoftTriggerSession"), device, Profile));
         }
 
+#if false // EI400H 已停用
         public void KeepParameters()
         {
             Profile.TriggerSource = Source;
@@ -255,6 +275,7 @@ internal static class Program
                 .Invoke(null, new object[] { device, Profile });
             Check(warning == null && NodeWrites == 0 && ConfigurationReads == 4, "Protected MVS cold configure");
         }
+#endif
 
         public DeviceFrame Call(bool connect = false, bool manual = false, bool queueStart = false, int burst = 1)
         {
@@ -347,6 +368,7 @@ internal static class Program
                     args[1] = Stub.Make<IFrameOut>((key, _) => key switch
                     {
                         "get_Image" => image, "get_LostPacket" => Fault == "loss" || Fault == "loss2" && burstIndex == 2 ? 1u : 0u,
+                        "get_TriggerIndex" => (uint)(Triggers + (Fault == "trigger2" && burstIndex == 2 ? 1 : 0)),
                         "get_FrameLen" => Fault == "truncated" ? 1UL : (ulong)pixels.Total(),
                         "get_FrameNum" => Fault == "duplicate" ? 1u : Fault == "skip" ? 5u : (uint)Polls,
                         "get_DevTimeStamp" => Stamp((ulong)(clock - 999 + (burstIndex > 1 && Fault != "stale2" ? 1000 : 0))),

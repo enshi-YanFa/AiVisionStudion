@@ -29,6 +29,7 @@ internal static class DeviceDiagnostics
             "SDK 适配器" => "请检查驱动路径和设备配置",
             "串口" or "Modbus RTU 主站" or "Modbus RTU 从站" => $"请检查 {device.ComPort} 和串口占用",
             "TCP 服务器" or "Modbus TCP 服务器" => $"请检查本机地址和监听端口 {device.Host}:{device.Port}",
+            _ when DigitalIo.IsBoard(device.Protocol) => $"请检查 x64 板卡运行库、设备号 {device.IoBoardIndex} 和通道范围",
             _ => $"请检查设备供电、网线和地址 {device.Host}:{device.Port}"
         };
         return $"{device.Name}：{reason}。{hint}。";

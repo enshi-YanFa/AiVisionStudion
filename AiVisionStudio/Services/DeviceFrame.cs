@@ -21,7 +21,8 @@ public sealed class DeviceFrame : IDisposable
     public ulong? FrameId { get; internal set; }
     public ulong? DeviceTimestamp { get; internal set; }
     internal QueueDelivery Delivery { get; set; }
-    internal uint FrameNumber => (uint)(FrameId ?? 0);
+    internal ulong FrameNumber { get => FrameId ?? 0; set => FrameId = value; }
+    internal uint TriggerIndex { get; set; }
     internal long TimestampFrequency { get; set; }
     internal uint LostPackets { get; set; }
     internal AcquisitionTiming? Timing { get; set; }

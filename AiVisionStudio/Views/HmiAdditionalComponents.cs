@@ -324,13 +324,17 @@ internal static class HmiAdditionalComponents
             var references = HmiVisuals.References(e);
             for (var row = 0; row < 2; row++)
             {
-                object source = !host.IsDesignMode && row < references.Length && references[row].Length > 0 ? runtime?.Read(references[row]) : e.GetNode($"option.dataset[{row}]");
+                string ioName = e.GetString("option.ioDevice", "");
+                object source = !host.IsDesignMode && !string.IsNullOrWhiteSpace(ioName)
+                    ? runtime?.Read((row == 0 ? "$io.di/" : "$io.do/") + ioName)
+                    : !host.IsDesignMode && row < references.Length && references[row].Length > 0 ? runtime?.Read(references[row]) : e.GetNode($"option.dataset[{row}]");
                 var values = HmiVisuals.Unwrap(source) as IEnumerable; var bits = values?.Cast<object>().ToArray();
                 for (var col = 0; col < 16; col++)
                 {
-                    var known = bits != null && col < bits.Length;
-                    lamps[row, col].Fill = !known ? HmiVisuals.Brush("#555555") : HmiVisuals.Brush(e.GetString(HmiVisuals.Boolean(bits[col]) ? "option.round.selectColor" : "option.round.defaultColor", "#ffffff"));
-                    lamps[row, col].ToolTip = $"{(row == 0 ? "DI" : "DO")} {15 - col}: " + (!known ? "暂无数据" : HmiVisuals.Boolean(bits[col]) ? "1" : "0");
+                    int bit = !host.IsDesignMode && !string.IsNullOrWhiteSpace(ioName) ? 15 - col : col;
+                    var known = bits != null && bit < bits.Length;
+                    lamps[row, col].Fill = !known ? HmiVisuals.Brush("#555555") : HmiVisuals.Brush(e.GetString(HmiVisuals.Boolean(bits[bit]) ? "option.round.selectColor" : "option.round.defaultColor", "#ffffff"));
+                    lamps[row, col].ToolTip = $"{(row == 0 ? "DI" : "DO")} {15 - col}: " + (!known ? "暂无数据" : HmiVisuals.Boolean(bits[bit]) ? "1" : "0");
                 }
             }
         });

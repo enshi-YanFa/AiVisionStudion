@@ -424,6 +424,17 @@
                             </DockPanel>
                             </StackPanel>
                             <local:ImageView x:Name="Preview" Grid.Row="1" />
+                            <Border x:Name="BurstNavigation" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Center"
+                                    VerticalAlignment="Bottom" Background="{StaticResource InputBg}" CornerRadius="5" Padding="4,2" Margin="0,0,0,12">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="PreviousFrame" Content="◀" FontSize="12" Click="OnStepFrame" Style="{StaticResource ToolIconButton}" ToolTip="上一张" AutomationProperties.Name="上一张" />
+                                    <Button x:Name="FramePosition" Click="OnChooseFrame" Width="98" Style="{StaticResource ToolIconButton}" ToolTip="点击选择本次测试的图像" />
+                                    <Button x:Name="NextFrame" Content="▶" FontSize="12" Click="OnStepFrame" Style="{StaticResource ToolIconButton}" ToolTip="下一张" AutomationProperties.Name="下一张" />
+                                    <Border BorderThickness="1,0,0,0" BorderBrush="{StaticResource Border}" Margin="6,5,3,5" Padding="9,0,3,0">
+                                        <TextBlock x:Name="BurstSlot" MinWidth="32" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
                             <Border x:Name="ShapeTools" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top"
                                     Margin="34,6,0,6" Background="{StaticResource Panel}" CornerRadius="5"
                                     BorderBrush="{StaticResource Border}" BorderThickness="1" Visibility="Collapsed">

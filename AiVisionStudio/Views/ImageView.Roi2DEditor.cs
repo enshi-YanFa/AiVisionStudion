@@ -30,13 +30,14 @@ public partial class ImageView
     public string LastGeometryError { get; private set; } = "";
     public IReadOnlyList<Point> GeometryControlPoints => _editableGeometry == null ? Array.Empty<Point>() : Handles(_adjustmentPreview ?? _editableGeometry);
 
-    public void BeginGeometryDraw(string kind, Action<ImageGeometrySelection> commit)
+    private bool _axisAligned;
+    public void BeginGeometryDraw(string kind, Action<ImageGeometrySelection> commit, bool axisAligned=false)
     {
         if (!HasImage) throw new InvalidOperationException("请先加载 2D 图像，再绘制区域。");
         if (kind is not ("point2d" or "segment2d" or "rect2d" or "circle2d" or "ellipse2d" or "ring2d" or "polygon2d"))
             throw new ArgumentException("暂不支持绘制：" + kind);
         ArgumentNullException.ThrowIfNull(commit);
-        CancelGeometryDraw(); MeasurementEnabled = false;
+        CancelGeometryDraw(); MeasurementEnabled = false; _axisAligned=axisAligned;
         _drawingKind = kind; _geometryCommit = commit;
         Cursor = Cursors.Cross; Focusable = true; Focus();
         SetGeometryHint(kind switch
@@ -49,12 +50,12 @@ public partial class ImageView
         });
     }
 
-    public void BeginGeometryEdit(ImageGeometrySelection geometry, Action<ImageGeometrySelection> commit)
+    public void BeginGeometryEdit(ImageGeometrySelection geometry, Action<ImageGeometrySelection> commit, bool axisAligned=false)
     {
         if (!HasImage) throw new InvalidOperationException("请先加载 2D 图像，再调整区域。");
         ArgumentNullException.ThrowIfNull(commit);
         geometry = ValidateGeometry(geometry);
-        CancelGeometryDraw(); MeasurementEnabled = false;
+        CancelGeometryDraw(); MeasurementEnabled = false; _axisAligned=axisAligned;
         _editableGeometry = geometry; _geometryCommit = commit;
         Focusable = true; Focus(); Cursor = Cursors.Arrow;
         DrawGeometry(geometry, true); SetEditHint();
@@ -72,6 +73,7 @@ public partial class ImageView
     public void CancelGeometryDraw()
     {
         if (_drawingStart!=null || _adjustmentPreview!=null) GeometryDraftChanged?.Invoke(null);
+        _axisAligned=false;
         _drawingKind = null; _drawingStart = null; _geometryCommit = null;
         _polygonVertices.Clear(); _ringDraft = null; _ringInnerPhase = false;
         _editableGeometry = null; _adjustmentOriginal = null; _adjustmentPreview = null; _displayGeometry = null;
@@ -186,6 +188,11 @@ public partial class ImageView
     {
         try
         {
+            if (_axisAligned)
+            {
+                Point Snap(Point point) => ClampGeometryPoint(new Point(Math.Round(point.X),Math.Round(point.Y)));
+                geometry = geometry with { Start=Snap(geometry.Start), End=Snap(geometry.End), Rotation=0 };
+            }
             geometry = ValidateGeometry(geometry);
             _geometryCommit?.Invoke(geometry);
             _editableGeometry = geometry; _drawingKind = null; _drawingStart = null;
@@ -250,7 +257,8 @@ public partial class ImageView
     private Point ClampGeometryPoint(Point p)
     {
         if (!double.IsFinite(p.X) || !double.IsFinite(p.Y)) throw new ArgumentException("ROI 坐标必须是有限值。");
-        return new(Math.Clamp(p.X, 0, _bitmap.PixelWidth - 1), Math.Clamp(p.Y, 0, _bitmap.PixelHeight - 1));
+        int margin = _axisAligned ? 0 : 1;
+        return new(Math.Clamp(p.X, 0, _bitmap.PixelWidth - margin), Math.Clamp(p.Y, 0, _bitmap.PixelHeight - margin));
     }
     private static Point RotateGeometryPoint(Point p, Point center, double degrees)
     {
@@ -266,7 +274,7 @@ public partial class ImageView
         if (g.Kind == "polygon2d") return g.Points;
         var center = g.Center; double x = g.Width / 2, y = g.Height / 2;
         return new[] { new Point(center.X - x, center.Y - y), new Point(center.X + x, center.Y - y), new Point(center.X + x, center.Y + y), new Point(center.X - x, center.Y + y), new Point(center.X, center.Y - y - 28 / GeometryScale) }
-            .Select(p => RotateGeometryPoint(p, center, g.Rotation)).ToArray();
+            .Take(_axisAligned ? 4 : 5).Select(p => RotateGeometryPoint(p, center, g.Rotation)).ToArray();
     }
     private static bool ContainsGeometry(ImageGeometrySelection g, Point point, double tolerance)
     {
@@ -293,6 +301,11 @@ public partial class ImageView
         if (handle < 0 || g.Kind == "point2d" || g.Kind is "circle2d" or "ring2d" && handle == 0)
         {
             var delta = point - from;
+            if (_axisAligned && g.Width<=_bitmap.PixelWidth && g.Height<=_bitmap.PixelHeight)
+            {
+                delta.X=Math.Clamp(delta.X,-Math.Min(g.Start.X,g.End.X),_bitmap.PixelWidth-Math.Max(g.Start.X,g.End.X));
+                delta.Y=Math.Clamp(delta.Y,-Math.Min(g.Start.Y,g.End.Y),_bitmap.PixelHeight-Math.Max(g.Start.Y,g.End.Y));
+            }
             return g with { Start = g.Start + delta, End = g.End + delta, Points = g.Points.Select(p => p + delta).ToArray() };
         }
         if (g.Kind == "segment2d") return handle == 0 ? g with { Start = point } : g with { End = point };
@@ -346,7 +359,7 @@ public partial class ImageView
     }
     private void SetGeometryHint(string text) { InfoBar.Visibility = Visibility.Visible; InfoText.Text = text; }
     private void SetGeometryError(string text) { LastGeometryError = text; SetGeometryHint(text + " · Esc 退出"); }
-    private void SetEditHint() => SetGeometryHint("拖动轮廓内侧移动 · 拖动橙色控制点调整 · 矩形/椭圆上方控制点旋转 · Esc 退出");
+    private void SetEditHint() => SetGeometryHint(_axisAligned ? "拖动框内移动 · 拖动四角调整大小 · Esc 退出" : "拖动轮廓内侧移动 · 拖动橙色控制点调整 · 矩形/椭圆上方控制点旋转 · Esc 退出");
     private bool TryGeometryPoint(Point viewportPoint, out Point point)
     {
         point = default; if (!HasImage || !Mat.Matrix.HasInverse) return false;

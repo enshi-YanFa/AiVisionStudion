@@ -16,8 +16,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public const string OptProtocol = "奥普特 OPT";
     internal bool IsAreaCamera => Protocol is "海康 MVS" or OptProtocol;
     internal bool CanAcquire => IsAreaCamera || Protocol is "图像文件" or "点云 PCD" or "USB / DirectShow" or "深视3D" or "SDK 适配器";
-    public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信", Ei400Settings.Category];
-    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", "串口", "SDK 适配器", Ei400Settings.Protocol, .. PlcSdkBridge.ProtocolTypes.Keys];
+    public static readonly string[] Categories = ["相机", "I/O", "Modbus", "PLC", "通信" /*, Ei400Settings.Category */];
+    public static readonly string[] Protocols = ["海康 MVS", OptProtocol, "深视3D", "USB / DirectShow", "图像文件", "点云 PCD", "TCP 客户端", "TCP 服务器", "UDP", "Modbus TCP", "Modbus TCP 服务器", "Modbus RTU 主站", "Modbus RTU 从站", "虚拟 I/O", DigitalIo.Bdaq, DigitalIo.Pci7230, DigitalIo.Pci7250, DigitalIo.Gpio, "串口", "SDK 适配器", /* Ei400Settings.Protocol, */ .. PlcSdkBridge.ProtocolTypes.Keys];
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     private string _name = "设备1", _category = "相机", _protocol = "图像文件";
     public string Name
@@ -81,14 +81,22 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         get; set;
     }
     public string SerialNumber { get; set; } = "";
+#if false // EI400H 已停用
     [JsonIgnore]
     public bool KeepCameraParameters { get; internal set; }
+#endif
     public int OptPacketSize { get; set; }
     public long OptPacketDelay { get; set; } = -1;
+    public LineScanSettings LineScan { get; set; } = new();
+    internal bool IsLineScan => IsAreaCamera && LineScan?.Enabled == true;
     private string _triggerMode = "连续";
+    // 工程始终保存普通采集模式；线扫运行状态由帧、行两个开关推导。
+    [JsonPropertyName("TriggerMode")]
+    public string SavedTriggerMode { get => _triggerMode; set => TriggerMode = value; }
+    [JsonIgnore]
     public string TriggerMode
     {
-        get => _triggerMode;
+        get => IsLineScan ? LineScan.Mode : _triggerMode;
         set
         {
             if (_triggerMode == value) return;
@@ -135,6 +143,15 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     public double SsznEncoderMmPerPulse { get; set; }
 
 
+    internal static IReadOnlyDictionary<string, string> TriggerSelectorLabels { get; } = new Dictionary<string, string>
+    {
+        ["FrameStart"] = "单帧触发",
+        ["FrameBurstStart"] = "多帧触发",
+        ["LineStart"] = "行触发"
+    };
+    // 仅设备配置窗口的手动连接允许保留未就绪的连接，采集及启动检查必须严格校验。
+    internal bool InspectTriggerOnConnect { get; set; }
+    [JsonIgnore] internal TriggerProbe TriggerProbe { get; } = new();
     public string TriggerSelector { get; set; } = "FrameStart";
 
     // FrameStart：整帧触发
@@ -173,6 +190,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     internal long CaptureStarted { get; set; }
     internal TimeSpan CaptureRemaining => TimeSpan.FromMilliseconds(CaptureBudgetMs) - System.Diagnostics.Stopwatch.GetElapsedTime(CaptureStarted);
     public double? Gain { get; set; }
+    internal CameraAdjustments Adjustments { get; set; } = new();
     public int UnitId { get; set; } = 1;
     public int Register
     {
@@ -206,13 +224,31 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             (UsesRegisterHeartbeat ? HeartbeatRegister == other.HeartbeatRegister :
              HeartbeatText == other.HeartbeatText && Terminator == other.Terminator && TriggerCycleByTcp == other.TriggerCycleByTcp &&
              (Protocol != "UDP" || NativeDriver == "Udp" || HeartbeatUdpListenPort == other.HeartbeatUdpListenPort))));
+#if false // EI400H 已停用
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Ei400Settings Ei400 { get; set; }
     internal bool IsEi400 => Protocol == Ei400Settings.Protocol;
+#endif
     public string AssemblyPath { get; set; } = "";
     public string TypeName { get; set; } = "";
     public string OptionsJson { get; set; } = "{}";
     public string NativeDriver { get; set; } = "";
+    public int IoInputBase { get; set; }
+    public int IoOutputBase { get; set; }
+    public int IoInputs { get; set; } = 16;
+    public int IoOutputs { get; set; } = 16;
+    public bool IoReadCoils { get; set; }
+    public int IoPollMs { get; set; } = 20;
+    public bool IoLoopback { get; set; }
+    public string IoInputNames { get; set; } = "";
+    public string IoOutputNames { get; set; } = "";
+    public int IoBoardIndex { get; set; }
+    public string IoDriverPath { get; set; } = "";
+    public string IoGpioType { get; set; } = "";
+    public string IoInvertInputs { get; set; } = "";
+    public string IoInvertOutputs { get; set; } = "";
+    public string IoCameraInputs { get; set; } = "";
+    public string IoCameraOutputs { get; set; } = "";
     public string NativeParametersJson { get; set; } = "{}";
     public event PropertyChangedEventHandler PropertyChanged;
     private void Changed([CallerMemberName] string property = null) => PropertyChanged?.Invoke(this, new(property));
@@ -222,8 +258,11 @@ public sealed class DeviceProfile : INotifyPropertyChanged
         var snapshot = (DeviceProfile)MemberwiseClone();
         snapshot.Strobe = Strobe with { };
         snapshot.Light = Light?.Copy();
+#if false // EI400H 已停用
         snapshot.Ei400 = Ei400?.Copy();
+#endif
         snapshot.PropertyChanged = null;
+        snapshot.LineScan = LineScan == null ? new() : LineScan with { };
         return snapshot;
     }
     /// <summary>执行公共约束和当前协议约束；具体 GenICam 枚举由相机 SDK 校验。</summary>
@@ -244,18 +283,21 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             (InspectionDeadlineMs <= 0 || ReplyDeadlineMs < InspectionDeadlineMs || ReplyDeadlineMs > 3600000))
             throw new ArgumentException("检测和回传时限须同时为 0，或满足 0 < 检测时限 ≤ 回传时限 ≤ 3600000 ms");
 
+        if (DigitalIo.Supports(this)) DigitalIo.Validate(this);
         ValidateCamera();
         ValidateSszn();
         ValidateTransport();
         if (Protocol == "串口") Light?.Validate();
         ValidateHeartbeat();
         ValidateAdapter();
+#if false // EI400H 已停用
         if (IsEi400)
         {
             if (Ei400 == null || Category != Ei400Settings.Category)
                 throw new ArgumentException("请在运动控制分类中配置 EI400H。");
             Ei400.Validate(Host, Enabled);
         }
+#endif
     }
 
     private void ValidateHeartbeat()
@@ -337,10 +379,13 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     /// <summary>检查采集输入和面阵触发的必要字段，不假设所有相机支持同一选择器。</summary>
     private void ValidateCamera()
     {
+#if false // EI400H 已停用
         Ei400CameraGuard.Validate(this, Enabled);
+#endif
         if (FrameQueueEnabled && IsAreaCamera)
         {
-            if (TriggerMode != "硬触发" || (TriggerSelector != "FrameStart" && !Ei400CameraGuard.SingleBurst(this)) || TriggerSource == "Software")
+            // EI400H 已停用，队列不再接受 Ei400CameraGuard.SingleBurst(this) 例外。
+            if (IsLineScan || TriggerMode != "硬触发" || TriggerSelector != "FrameStart" || TriggerSource == "Software")
                 throw new ArgumentException($"{Name}：图像队列需要外部硬触发和 FrameStart。");
             if (FrameQueueCapacity is < 1 or > 256 || FrameQueueWarningDepth < 0 || FrameQueueWarningDepth > FrameQueueCapacity)
                 throw new ArgumentException($"{Name}：图像队列容量须为 1–256 张，预警张数须在 0 到容量之间。");
@@ -361,13 +406,14 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             throw new ArgumentException("奥普特 GigE 包长须在 -1 到 65535 之间，包间隔不得小于 -1。");
         if (Gain is double gain && !double.IsFinite(gain))
             throw new ArgumentException("相机增益须为有限值");
+        if (Protocol == "海康 MVS") Strobe.Validate(this);
+        if (IsLineScan) { LineScan.Validate(); return; }
         if (TriggerMode is not ("连续" or "软触发" or "硬触发"))
             throw new ArgumentException("相机触发模式须为连续、软触发或硬触发");
-        if (string.IsNullOrWhiteSpace(TriggerSelector))
-            throw new ArgumentException("请选择触发选择器（面阵通常使用 FrameStart 或 FrameBurstStart）");
+        if (TriggerMode != "连续" && string.IsNullOrWhiteSpace(TriggerSelector))
+            throw new ArgumentException("请选择单帧触发、多帧触发或行触发");
         if (TriggerMode == "硬触发" && (string.IsNullOrWhiteSpace(TriggerSource) || string.IsNullOrWhiteSpace(TriggerActivation)))
             throw new ArgumentException("硬触发须指定输入源和有效边沿");
-        if (Protocol == "海康 MVS") Strobe.Validate(this);
     }
 
     /// <summary>检查网络、寄存器和串口范围，不在配置验证阶段连接外部设备。</summary>

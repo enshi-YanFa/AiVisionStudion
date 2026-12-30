@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using AiVisionStudio.Services;
 
 namespace AiVisionStudio.Algorithm.Impl;
@@ -10,6 +9,9 @@ public sealed class NativeCaptureOp : IOperator
     private sealed record Captured(Channel Channel, DeviceFrame Frame);
 
     public string Driver => "Capture";
+
+    internal static bool CanRunOnBranch(DeviceProfile device, int channels) =>
+        channels == 1 && device.IsAreaCamera && !device.IsLineScan && ExecutionEngine.OnBranchWorker;
 
     /// <summary>并行等待各相机；全部采集完成后转移缓冲区所有权。</summary>
     public bool Run(OpContext context, ParamBag parameters)
@@ -58,22 +60,27 @@ public sealed class NativeCaptureOp : IOperator
         Func<CancellationToken, Task<DeviceFrame>> acquire = null)
     {
         var (count, delay) = Settings(parameters);
+        if (count > 1 && channels.Any(c => c.Device.IsLineScan))
+            throw new ArgumentException("独立线扫每次输出一幅完整图像，请将采集数量设为 1");
         if (count > 1 && channels.Any(c => !c.Device.IsAreaCamera))
             throw new ArgumentException("连拍仅支持海康和奥普特面阵相机");
         if (count > 1 && channels.Any(c => c.Device.FrameQueueEnabled))
             throw new ArgumentException("连拍不支持队列取图，请改为直接采集并使用软触发或连续模式");
         if (count > 1 && channels.Any(c => c.Device.TriggerMode == "硬触发"))
-            throw new ArgumentException("连拍请使用软触发或连续模式，硬触发需相机配置多帧触发");
+            throw new ArgumentException("硬触发仅支持单帧采集，连拍请使用软触发或连续模式");
         if (count > 1)
         {
             foreach (var channel in channels)
             {
                 var device = channel.Device;
-                if (device.TriggerMode != "软触发" || device.TriggerSelector == "FrameStart") continue;
-                if (device.Protocol != "海康 MVS" || device.TriggerSelector != "FrameBurstStart")
-                    throw new ArgumentException("软触发连拍支持 FrameStart，海康相机还支持 FrameBurstStart");
+                if (device.TriggerMode == "连续" ||
+                    device.TriggerMode == "软触发" && device.TriggerSelector == "FrameStart") continue;
+                if (device.TriggerMode != "软触发" || device.TriggerSelector != "FrameBurstStart")
+                    throw new ArgumentException("一次触发采集多张请使用多帧触发，行触发不支持整组连拍");
+                // 单设备编辑器在相机控制帧间隔时保留上一次软件等待值，但不应用。
+                if (singleDevice) delay = 0;
                 if (delay != 0)
-                    throw new ArgumentException("FrameBurstStart 的帧间隔由相机控制，请将帧间等待设为 0 ms");
+                    throw new ArgumentException("多帧触发的帧间隔由相机控制，请将帧间等待设为 0 ms");
             }
         }
         var outputs = channels.SelectMany(c => Slots(c.Slot, count).Select(slot => c with { Slot = slot })).ToArray();
@@ -93,16 +100,28 @@ public sealed class NativeCaptureOp : IOperator
             double elapsed = CaptureBudget.ConfirmFrameReady(firstDeadline.Device, requestedAt, System.Diagnostics.Stopwatch.GetTimestamp());
             batch.CancelAfter((int)Math.Ceiling(firstDeadline.Device.CaptureBudgetMs - elapsed));
         }
-        var acquired = new ConcurrentBag<Captured>();
+        // A channel owns a contiguous slice in trigger order. Readers only inspect
+        // the slots after all producers finish, including on timeout or cancellation.
+        var completed = new Captured[outputs.Length];
         try
         {
-            var tasks = channels.Select(channel => AcquireChannelAsync(channel, context, batch, acquired, requestedAt, count, delay, acquire)).ToArray();
-            Task.WhenAll(tasks).GetAwaiter().GetResult();
+            if (channels.Count == 1)
+            {
+                AcquireChannelAsync(channels[0], context, batch, completed, 0, requestedAt, count, delay, acquire)
+                    .GetAwaiter().GetResult();
+            }
+            else
+            {
+                // Never block on camera A before camera B has been dispatched.
+                var tasks = new Task[channels.Count];
+                for (int i=0; i<channels.Count; i++)
+                    tasks[i]=AcquireChannelAsync(channels[i], context, batch, completed, i*count, requestedAt, count, delay, acquire);
+                Task.WhenAll(tasks).GetAwaiter().GetResult();
+            }
             if (context.CancellationToken.IsCancellationRequested)
                 return false;
 
-            var completed = acquired.OrderBy(entry => entry.Channel.Index).ThenBy(entry => entry.Channel.Slot).ToArray();
-            if (Array.Find(completed, entry => entry.Frame.FailureMessage != null) is { } failed)
+            if (Array.Find(completed, entry => entry?.Frame.FailureMessage != null) is { } failed)
             {
                 context.Log($"通道 {failed.Channel.Index}（{failed.Channel.Device.Name}）：{failed.Frame.FailureMessage}", true);
                 return false;
@@ -113,7 +132,7 @@ public sealed class NativeCaptureOp : IOperator
                     throw new TimeoutException($"{firstDeadline.Device.Name} 取图超出 {firstDeadline.Device.CaptureBudgetMs} ms 预算");
                 CaptureBudget.ConfirmFrameReady(firstDeadline.Device, requestedAt, System.Diagnostics.Stopwatch.GetTimestamp());
             }
-            if (completed.Length != outputs.Length || completed.Any(entry => entry.Frame.IsCanceled)) return false;
+            if (completed.Any(entry => entry == null || entry.Frame.IsCanceled)) return false;
             long readyAt;
             try
             {
@@ -152,8 +171,8 @@ public sealed class NativeCaptureOp : IOperator
         finally
         {
             // 已发布的 Mat 已置空；未发布或失败的帧在此统一归还。
-            foreach (var entry in acquired)
-                entry.Frame.Dispose();
+            foreach (var entry in completed)
+                entry?.Frame.Dispose();
         }
     }
 
@@ -239,14 +258,14 @@ public sealed class NativeCaptureOp : IOperator
 
     /// <summary>区分用户停止、同批失败取消和真正超时；面阵硬触发等待信号直到停止。</summary>
     private static async Task AcquireChannelAsync(Channel channel, OpContext context,
-        CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt, int count, int delay,
+        CancellationTokenSource batch, Captured[] completed, int offset, long requestedAt, int count, int delay,
         Func<CancellationToken, Task<DeviceFrame>> acquire)
     {
         if (count > 1 && channel.Device.TriggerMode == "软触发" && channel.Device.TriggerSelector == "FrameBurstStart")
         {
             var snapshot = channel.Device.Copy();
             snapshot.HikBurstCount = count;
-            await AcquireOneAsync(channel with { Device = snapshot }, context, batch, acquired, requestedAt, true, acquire)
+            await AcquireOneAsync(channel with { Device = snapshot }, context, batch, completed, offset, requestedAt, count, acquire)
                 .ConfigureAwait(false);
             return;
         }
@@ -258,13 +277,13 @@ public sealed class NativeCaptureOp : IOperator
                 catch (OperationCanceledException) when (batch.IsCancellationRequested) { return; }
             }
             if (batch.IsCancellationRequested) return;
-            await AcquireOneAsync(channel with { Slot = channel.Slot + i }, context, batch, acquired,
-                requestedAt, count > 1, acquire).ConfigureAwait(false);
+            await AcquireOneAsync(channel with { Slot = channel.Slot + i }, context, batch, completed, offset+i,
+                requestedAt, count, acquire).ConfigureAwait(false);
         }
     }
 
     private static async Task AcquireOneAsync(Channel channel, OpContext context,
-        CancellationTokenSource batch, ConcurrentBag<Captured> acquired, long requestedAt, bool burst,
+        CancellationTokenSource batch, Captured[] completed, int offset, long requestedAt, int count,
         Func<CancellationToken, Task<DeviceFrame>> acquire)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(batch.Token);
@@ -273,9 +292,11 @@ public sealed class NativeCaptureOp : IOperator
             timeout.CancelAfter(channel.TimeoutMs);
         try
         {
+            bool inline = CanRunOnBranch(channel.Device, completed.Length / count);
             var frame = await (acquire?.Invoke(timeout.Token) ??
-                DeviceService.AcquireAsync(channel.Device, context.ProjectDir, timeout.Token, context.DeviceRuntime, requestedAt)).ConfigureAwait(false);
-            acquired.Add(new Captured(channel, frame));
+                DeviceService.AcquireAsync(channel.Device, context.ProjectDir, timeout.Token, context.DeviceRuntime,
+                    requestedAt, onCaptureWorker: inline)).ConfigureAwait(false);
+            completed[offset] = new Captured(channel, frame);
             if (frame.FailureMessage != null)
             {
                 batch.Cancel();
@@ -287,16 +308,17 @@ public sealed class NativeCaptureOp : IOperator
                     return;
                 throw new TimeoutException($"通道 {channel.Index} 采集超时：{channel.Device.Name}（{channel.TimeoutMs} ms）");
             }
-            if (frame.Image == null && (burst || frame.Cloud == null) || frame.Image?.Empty() == true || frame.Cloud?.Count == 0)
+            if (frame.Image == null && (count > 1 || frame.Cloud == null) || frame.Image?.Empty() == true || frame.Cloud?.Count == 0)
                 throw new InvalidOperationException("采集设备未返回有效帧：" + channel.Device.Name);
             var extra = frame.AdditionalFrames;
-            if (extra.Length != channel.Device.HikBurstCount - 1 ||
+            bool grouped = count > 1 && channel.Device.TriggerMode == "软触发" && channel.Device.TriggerSelector == "FrameBurstStart";
+            if (extra.Length != (grouped ? count-1 : 0) ||
                 extra.Any(f => f?.Image == null || f.Image.Empty() || f.IsCanceled || f.FailureMessage != null))
-                throw new InvalidOperationException($"{channel.Device.Name} 未收齐 {channel.Device.HikBurstCount} 张有效图像");
+                throw new InvalidOperationException($"{channel.Device.Name} 未收齐 {(grouped ? count : 1)} 张有效图像");
             // The batch now owns each buffer individually, including on failure of another channel.
             frame.AdditionalFrames = [];
             for (int i = 0; i < extra.Length; i++)
-                acquired.Add(new Captured(channel with { Slot = channel.Slot + i + 1 }, extra[i]));
+                completed[offset+i+1] = new Captured(channel with { Slot = channel.Slot + i + 1 }, extra[i]);
         }
         catch (OperationCanceledException) when (batch.IsCancellationRequested) { }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)

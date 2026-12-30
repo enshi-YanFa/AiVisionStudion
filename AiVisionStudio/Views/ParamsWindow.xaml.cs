@@ -267,6 +267,7 @@ public partial class ParamsWindow : Window
             return;
         }
         // Native tool Save accepts parameters into the current project; project Save writes the file.
+        if (IsFrameMean) RefreshPreview();
         TestStatus.Text = _vm.IsDirty ? "已应用，工程待保存" : "参数已应用";
         TestStatus.ToolTip = "参数已应用到内存。使用主窗口的保存按钮写入工程文件。";
     }
@@ -322,8 +323,20 @@ public partial class ParamsWindow : Window
         MatchDiagnosis.Visibility = Visibility.Collapsed;
         try
         {
+            ClearBurstPreview();
+            var tested = _vm.SelectedOperation;
             await _vm.TestSelectedAsync();
             if (_closed) return;
+            if (tested == _vm.SelectedOperation && tested is { Driver: "ES Device Acquire", State: OpState.Ok })
+            {
+                _previewIndex = null;
+                _previewIsCloud = null;
+                _previewEditedInput = false;
+                if (_vm.LastOpOutputs.TryGetValue(tested.Uuid, out var outputs) &&
+                    outputs.Get("IM Out") is int start && outputs.Get("BurstCount") is int count)
+                    SetBurstPreview(start, count);
+                RefreshPreview();
+            }
             if (IsMatchTool)
             {
                 OutputTitle.Text = ShapeSelected ? "输出参数 · 基于形状" : "输出参数 · 基于灰度";
@@ -338,7 +351,7 @@ public partial class ParamsWindow : Window
                     MatchDiagnosis.Visibility = Visibility.Visible;
                 }
             }
-            if (MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation?.Driver) || IsPairTool(_vm.SelectedOperation?.Driver) || BoxActive)
+            if (IsFrameMean || MainViewModel.IsDeepLearningInspection(_vm.SelectedOperation?.Driver) || IsPairTool(_vm.SelectedOperation?.Driver) || BoxActive)
             {
                 RememberTestedFrame();
                 // Testing ends ROI/input inspection. Display this run's result, or its input when inference failed.
@@ -389,7 +402,11 @@ public partial class ParamsWindow : Window
             e.Handled = true;
             return;
         }
-        if ((e.Key==Key.Escape||Preview.IsKeyboardFocusWithin) && ((Preview.IsDrawingGeometry && Preview.HandleGeometryKey(e.Key)) || (Preview.IsDrawingCloudGeometry && Preview.HandleCloudGeometryKey(e.Key)))) { e.Handled = true; }
+        if ((e.Key==Key.Escape||Preview.IsKeyboardFocusWithin) && ((Preview.IsDrawingGeometry && Preview.HandleGeometryKey(e.Key)) || (Preview.IsDrawingCloudGeometry && Preview.HandleCloudGeometryKey(e.Key))))
+        {
+            if (IsFrameMean && e.Key==Key.Escape) RefreshPreview();
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape) { Close(); e.Handled = true; }
         else if (e.Key == Key.F1) { try{ManualCatalog.Open(ManualCatalog.UrlFor(_vm.SelectedOperation?.Driver));}catch(Exception ex){TestStatus.Text=ex.Message;}e.Handled=true; }
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.Enter)
@@ -433,6 +450,7 @@ public partial class ParamsWindow : Window
             void Update()
             {
                 CancelRoiEditing();
+                if (e.PropertyName == nameof(MainViewModel.SelectedOperation)) ClearBurstPreview();
                 _renderedPreviewIndex = _renderedInputIndex = null;
                 _previewEditedInput = false;
                 _previewIndex = null;
@@ -468,6 +486,7 @@ public partial class ParamsWindow : Window
         if (_closed || _vm == null || Preview == null || _vm.ToolWindowKind is not ("image" or "list_image")) return;
         ClearPairPreview();
         var index = PreviewIndex();
+        UpdateBurstPreview(index);
         Preview.ViewIndex = index;
         _renderedPreviewIndex=index;
         var input = _vm.SelectedPreviewInput();
@@ -523,6 +542,8 @@ public partial class ParamsWindow : Window
                 ImageWorkspace.PaneFrameSource(pane, _vm.Clouds));
         else if (hasImage) Preview.ShowMat(mat);
         else Preview.Clear();
+        if (IsFrameMean && hasImage && !cloudMode && !hasProfile && !_vm.HasParameterErrors)
+            Preview.ShowGeometrySelection(showOverlays ? FrameSelection() : null);
         Preview.SetSourceLabel(index < 0 ? title : showResult ? "" : _vm.GetImageSourceLabel(index));
         bool liveBox = BoxActive && !_boxTested && BoxLive.IsChecked==true && _vm.CanEdit && index==input.Slot;
         if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x =>
@@ -545,6 +566,74 @@ public partial class ParamsWindow : Window
     {
         _showOverlays = !_showOverlays;
         RefreshPreview();
+    }
+
+    // 仅借用本次测试的帧引用。槽位被后续操作重写后，不再将其标为同一批次。
+    private int _burstStart;
+    private OpenCvSharp.Mat[] _burstFrames = [];
+
+    internal void SetBurstPreview(int start, int count)
+    {
+        ClearBurstPreview();
+        if (count is < 2 or > 32 || start < 0 || start > 32 - count) return;
+        _burstStart = start;
+        _burstFrames = Enumerable.Range(start, count).Select(_vm.Images.Get).ToArray();
+    }
+
+    private void ClearBurstPreview()
+    {
+        _burstFrames = [];
+        BurstNavigation.Visibility = Visibility.Collapsed;
+    }
+
+    private bool CurrentBurst()
+    {
+        if (_burstFrames.Length < 2 || _vm.IsRunning ||
+            _vm.SelectedOperation is not { Driver: "ES Device Acquire", State: OpState.Ok }) return false;
+        for (int i = 0; i < _burstFrames.Length; i++)
+            if (_burstFrames[i] is not { IsDisposed: false } frame ||
+                !ReferenceEquals(frame, _vm.Images.Get(_burstStart + i))) return false;
+        return true;
+    }
+
+    private void UpdateBurstPreview(int slot)
+    {
+        if (!CurrentBurst()) { ClearBurstPreview(); return; }
+        int position = slot - _burstStart;
+        bool visible = position >= 0 && position < _burstFrames.Length && _previewIsCloud != true;
+        BurstNavigation.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible) return;
+        FramePosition.Content = $"第 {position + 1} / {_burstFrames.Length} 张";
+        BurstSlot.Text = $"IM{slot}";
+        PreviousFrame.IsEnabled = position > 0;
+        NextFrame.IsEnabled = position < _burstFrames.Length - 1;
+    }
+
+    private void ShowBurstFrame(int index)
+    {
+        if (!CurrentBurst()) { ClearBurstPreview(); return; }
+        if (index < _burstStart || index >= _burstStart + _burstFrames.Length) return;
+        CancelRoiEditing();
+        _previewIndex = index;
+        _previewIsCloud = false;
+        RefreshPreview();
+    }
+
+    private void OnStepFrame(object sender, RoutedEventArgs e) =>
+        ShowBurstFrame(PreviewIndex() + (sender == PreviousFrame ? -1 : 1));
+
+    private void OnChooseFrame(object sender, RoutedEventArgs e)
+    {
+        if (!CurrentBurst()) { ClearBurstPreview(); return; }
+        var menu = new ContextMenu();
+        for (int i = 0; i < _burstFrames.Length; i++)
+        {
+            int slot = _burstStart + i;
+            var choice = new MenuItem { Header = $"第 {i + 1} 张   IM{slot}", IsChecked = PreviewIndex() == slot };
+            choice.Click += (_, _) => ShowBurstFrame(slot);
+            menu.Items.Add(choice);
+        }
+        OpenMenu(menu, sender);
     }
 
     private void OnPreviewMenu(object sender, RoutedEventArgs e)

@@ -425,7 +425,22 @@ internal sealed class Program(bool detect, bool measure, bool direct)
         Fault("disabled acquisition");
         position.Operations[0].Enabled = true;
         vm.WriteRoot = Path.Combine(dir, "受限位置");
-        Fault("storage denied");
+        if (measure)
+            Fault("storage denied");
+        else
+        {
+            // 四路工程用固定目录的生产存图控件，须在读取 PLC、触发采集之前拒绝越界路径。
+            var entry = vm.SelectedProgram;
+            int reads = plc.Reads;
+            plc.Value = 1;
+            vm.RunAll(TimeSpan.FromSeconds(30));
+            Check(plc.Reads == reads && vm.Status.Contains("输出路径超出验证目录") && RecordCount() == completed,
+                $"Expected archive rejection before FC03: {vm.Status}");
+            Check(vm.SelectedOperation?.Driver == "Production Archive", "Preflight did not select the invalid archive");
+            vm.SelectedProgram = entry;
+            vm.SelectedOperation = null;
+            Console.WriteLine("PASS storage denied before PLC polling, no completed record");
+        }
         vm.WriteRoot = dir;
         Inspect(8, 1600, 500);
         Console.WriteLine($"PASS {plc.Reads} Modbus reads, {completed} completed parts, {completed * Cameras} verified images");

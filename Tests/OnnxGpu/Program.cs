@@ -131,6 +131,7 @@ internal static class Program
             if (args.Length == 0)
             {
                 ConfidenceChecks.Run();
+                PointCloudChecks.Run();
                 await OnnxImportChecks.RunAsync();
                 return;
             }

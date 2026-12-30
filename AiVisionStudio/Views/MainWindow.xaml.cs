@@ -55,7 +55,9 @@ public partial class MainWindow : Window
         _vm.ProjectFileReady += OnProjectFileReady;
         _vm.ConfirmCaptureResume = ConfirmCaptureResumeAsync;
         _vm.ConfirmInspectionFault = (message, token) => ConfirmCaptureResumeAsync(token, message);
+#if false // EI400H 已停用
         _vm.ConfirmEi400 = board => Ei400Window.Confirm(this, board, board.Ei400.Sort ? "启动视觉分选" : "启动只读监视");
+#endif
         _vm.NotifyInspectionOffline = ShowInspectionMessage;
         ImageSlotSelector.ItemsSource = Enumerable.Range(0, 32).Select(index => "IM" + index);
         ImageSlotSelector.SelectedIndex = 0;
@@ -534,11 +536,13 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
+#if false // EI400H 已停用
         if (ReplayHost.Content != null)
         {
             if (e.Key == Key.Escape) { _vm.StopCommand.Execute(null); e.Handled = true; }
             return;
         }
+#endif
         var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var editingText = Keyboard.FocusedElement is TextBox;
         if(control&&e.Key==Key.F1&&_vm.RunCommand.CanExecute(null))_vm.RunCommand.Execute(null);
@@ -1072,6 +1076,7 @@ public partial class MainWindow : Window
                 StorageAlert.Visibility = StorageAlert.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 var opt = _vm.DeviceRuntime.OptSummary();
                 var queues = _vm.DeviceRuntime.GetQueueStatus();
+#if false // EI400H 已停用
                 var board = _vm.DeviceRuntime.Ei400Status;
                 Ei400Text.Visibility = board == null ? Visibility.Collapsed : Visibility.Visible;
                 if (board != null)
@@ -1081,6 +1086,7 @@ public partial class MainWindow : Window
                     Ei400Text.ToolTip = board.Summary;
                     Ei400Text.SetResourceReference(TextBlock.ForegroundProperty, board.Error != null ? "Warn" : "Accent");
                 }
+#endif
                 FrameQueueText.Visibility = queues.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 if (queues.Length > 0)
                 {

@@ -30,7 +30,7 @@ public sealed record HikStrobeSettings
         if (Mode == Keep) return;
         if (Mode is not (On or Off) || !Lines.Contains(Line))
             throw new ArgumentException("请选择频闪模式和输出线路");
-        if (camera.TriggerMode == "硬触发" && string.Equals(Line, camera.TriggerSource, StringComparison.OrdinalIgnoreCase))
+        if (CameraLines.UsesTriggerInput(camera, Line))
             throw new ArgumentException($"频闪输出与硬触发输入不能共用 {Line}");
         if (Mode == Off) return;
         if (!Sources.Contains(Source)) throw new ArgumentException("请选择频闪信号源");
