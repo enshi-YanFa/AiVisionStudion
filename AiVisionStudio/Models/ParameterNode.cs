@@ -6,12 +6,13 @@ using AiVisionStudio.Services;
 
 namespace AiVisionStudio.Models;
 
-public sealed class ParameterGroup
+public class ParameterGroup
 {
     public double? HeightWeight { get; init; }
     public string Title { get; init; }
     public string Field { get; init; }
     public ObservableCollection<ParameterNode> Items { get; } = new();
+    public IEnumerable<ParameterNode> DisplayItems => Items.Where(node => !node.IsDisplayChild);
     public ObservableCollection<ParameterNode> AdvancedItems { get; } = new();
 }
 
@@ -67,6 +68,9 @@ public sealed class ParameterNode : INotifyPropertyChanged
     public string Kind { get; init; } = "string";
     public ParamSpec Specification { get; init; }
     public ParameterNode Parent { get; init; }
+    // Visual grouping only. Parent and Children describe the serialized parameter structure.
+    internal bool IsDisplayChild { get; set; }
+    public List<ParameterNode> DisplayChildren { get; internal set; }
     public ObservableCollection<ParameterNode> Children { get; } = new();
     public ObservableCollection<OptionItem> Options { get; } = new();
     public bool IsArray { get; init; }

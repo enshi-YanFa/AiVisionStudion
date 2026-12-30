@@ -83,7 +83,8 @@ internal sealed class IoMonitorWindow : Window
                 var lamp = new TextBlock { Text = "—", Width = 52, VerticalAlignment = VerticalAlignment.Center };
                 lamps[(output, i)] = lamp;
                 row.Children.Add(lamp);
-                row.Children.Add(new TextBlock { Text = $"{prefix}{i:00}   {names.ElementAtOrDefault(i)}",
+                string title = $"{prefix}{i:00}   {io.ChannelLabel(output, i)}   {names.ElementAtOrDefault(i)}";
+                row.Children.Add(new TextBlock { Text = title, ToolTip = title,
                     TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             }
         }
@@ -177,12 +178,15 @@ internal sealed class IoMonitorWindow : Window
             {
                 bool old = (await io.ReadAsync(output, token))[index];
                 bool next = pulse || !old;
-                if (pulse && old) throw new InvalidOperationException("请先将该点位切换到低电平");
-                string action = $"{profile.Name}  {(output ? "DO" : "DI")}{index:00}  →  {(pulse ? $"高电平 {ms} ms" : next ? "ON" : "OFF")}";
+                if (pulse && old) throw new InvalidOperationException("请先将该点位切换到逻辑 OFF");
+                string action = $"{profile.Name}  {(output ? "DO" : "DI")}{index:00}  {io.ChannelLabel(output, index)}  →  {(pulse ? $"逻辑 ON {ms} ms" : next ? "ON" : "OFF")}";
                 if (!Virtual && MessageBox.Show(this, action + "\n将改变现场输出，确认执行？", "手动调试",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 Check();
                 if (output && !vm.CanEdit) throw new InvalidOperationException("运行中禁止调试输出");
+                if (!Virtual && (await io.ReadAsync(true, token))[index] != old)
+                    throw new InvalidOperationException("确认期间输出已变化，请刷新后重试");
+                Check();
                 var values = new Dictionary<int,bool> { [index] = next };
                 if (output) await io.WriteAsync(values, ms, token);
                 else if (Virtual)

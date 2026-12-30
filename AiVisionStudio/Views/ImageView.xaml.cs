@@ -338,6 +338,27 @@ public partial class ImageView : UserControl
         _pixelBoundaryAdorner?.InvalidateVisual();
     }
 
+    internal void LinkViewport(ImageView other, Func<bool> enabled = null)
+    {
+        Mat.Changed += (_, _) =>
+        {
+            if (enabled?.Invoke() == false || other.Mat.Matrix == Mat.Matrix) return;
+            other._userMoved = true;
+            other.Mat.Matrix = Mat.Matrix;
+        };
+    }
+
+    internal void ActualPixels()
+    {
+        if (_bitmap == null) return;
+        var dpi = VisualTreeHelper.GetDpi(Host);
+        var matrix = Mat.Matrix;
+        matrix.ScaleAt(1 / (dpi.DpiScaleX * matrix.M11), 1 / (dpi.DpiScaleY * matrix.M22),
+            Host.ActualWidth / 2, Host.ActualHeight / 2);
+        _userMoved = true;
+        Mat.Matrix = matrix;
+    }
+
     public void FitView()
     {
         if (Cloud3D.Visibility == Visibility.Visible)

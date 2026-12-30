@@ -40,8 +40,10 @@ internal static class FrameBenchmark
             vm.NewProject();
             vm.AddTool(new ToolNode{ Label=ImageFrameMeanOp.DriverName });
             void Set(string key,string value) => vm.Params.Single(p=>p.Name==key).Value=value;
-            if (align) Set("Align","true");
-            if (fast) Set("AlignmentMode","金字塔快速配准");
+            Set("Fusion","普通平均");
+            Set("Align",align ? "true" : "false");
+            Set("Quality","false");
+            Set("AlignmentMode",fast ? "金字塔快速配准" : "原始全图配准");
             if (usage!="") { vm.SetFrameRegion(roi); Set("FrameUse",usage); }
             var program=ProjectFile.Parse(ProjectFile.Serialize(vm.Programs)).First();
             vm.Dispose();

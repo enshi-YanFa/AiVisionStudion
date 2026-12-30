@@ -32,15 +32,20 @@ internal static class Program
             app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
                 { Source = new Uri("/AiVisionStudio;component/" + path, UriKind.Relative) });
 
+        if (args is ["--pair-test", var pairFolder, var pairSource])
+        {
+            PairTest.Run(pairFolder,pairSource);
+            return;
+        }
         if (args is ["--burst-only"])
         {
             TestHikFrameIntegrity();
             TestHikStreamReuse();
             TestFrameMean(new DeviceProfile { Name="奥普特1", Protocol=DeviceProfile.OptProtocol, ImageSlot=3,
                 SerialNumber=Guid.NewGuid().ToString("N"), TriggerMode="软触发" });
-            var cameras = new MainViewModel();
-            try { TestMultiCamera(cameras); }
-            finally { cameras.Dispose(); }
+            var burstVm = new MainViewModel();
+            try { TestMultiCamera(burstVm); }
+            finally { burstVm.Dispose(); }
             return;
         }
         if (args is ["--dual-frame-bench", var folder])
@@ -468,6 +473,7 @@ internal static class Program
         Console.WriteLine("Acquire selector Chinese labels, SDK keys and project round trip passed.");
         vm.Params.Single(p => p.Name == "BurstCount").Value = "2";
         vm.AddTool(new AiVisionStudio.Models.ToolNode { Label = ImageFrameMeanOp.DriverName });
+        vm.Params.Single(p => p.Name == "Fusion").Value = "普通平均";
         vm.Params.Single(p => p.Name == "FrameCount").Value = "3";
         Check(vm.Params.Single(p => p.Name == "IM Out").Value == "3", "Default output collided with third frame");
         vm.Params.Single(p => p.Name == "IM In3").Value = "4";

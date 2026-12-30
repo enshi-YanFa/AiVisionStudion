@@ -42,7 +42,7 @@ public partial class ParamsWindow : Window
         _vm.ParameterGroups.CollectionChanged += OnParameterGroupsChanged;
         Preview.SaveRequested += (_, raw) => SavePreview(raw);
         ConfigureLayout();
-        if (IsMatchTool) { Width = 1080; Height = 700; }
+        if (IsMatchTool || IsFrameMean) { Width = 1080; Height = 700; }
         SizeChanged+=(_,_)=>AdaptLayout();
         Loaded += (_, _) =>
         {
@@ -59,6 +59,7 @@ public partial class ParamsWindow : Window
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.ParameterGroups.CollectionChanged -= OnParameterGroupsChanged;
             if (_deviceInput != null) _deviceInput.PropertyChanged -= OnDeviceInputChanged;
+            HideFrameSplit();
             Preview.Clear();
         };
         PreviewKeyDown += OnKeyDown;
@@ -84,6 +85,7 @@ public partial class ParamsWindow : Window
     private void ConfigureLayout()
     {
         BindControllerShortcut();
+        CompareFramesButton.Visibility = IsFrameMean ? Visibility.Visible : Visibility.Collapsed;
         var kind = _vm.ToolWindowKind;
         bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
         var script = kind == "script";
@@ -92,9 +94,14 @@ public partial class ParamsWindow : Window
         var groups = new ObservableCollection<ParameterGroup>();
         foreach (var original in _vm.ParameterGroups)
         {
+            if (IsFrameMean && original.Field == "basic")
+            {
+                AddFrameGroups(original, groups);
+                continue;
+            }
             var group = new ParameterGroup
             {
-                Title = original.Title, Field = original.Field,
+                Title = IsFrameMean && original.Field == "input" ? "输入输出" : original.Title, Field = original.Field,
                 HeightWeight = archive ? (original.Field == "input" ? 48 : 52) : null
             };
             foreach (var node in original.Items.Where(node => !list || node.Kind != "list")) group.Items.Add(node);
@@ -102,7 +109,11 @@ public partial class ParamsWindow : Window
             if (group.Items.Count > 0 || group.AdvancedItems.Count > 0) groups.Add(group);
         }
         ParameterGroupItems.ItemsSource = groups;
+        var previousTab = IsFrameMean ? (CompactGroups.SelectedItem as ParameterGroup)?.Field : null;
         CompactGroups.ItemsSource=groups;
+        if (IsFrameMean)
+            CompactGroups.SelectedItem = groups.FirstOrDefault(g=>g.Field==previousTab &&
+                (g.Field!="registration" || !IsReconstruction)) ?? groups.First();
         ConfigureMatchPanel(groups);
         FormBody.Visibility = script ? Visibility.Collapsed : Visibility.Visible;
         ScriptHost.Visibility = script ? Visibility.Visible : Visibility.Collapsed;
@@ -173,7 +184,9 @@ public partial class ParamsWindow : Window
         MainDivider.Width=narrow?double.NaN:5;MainDivider.Height=narrow?5:double.NaN;MainDivider.HorizontalAlignment=HorizontalAlignment.Stretch;MainDivider.VerticalAlignment=VerticalAlignment.Stretch;
         MainDivider.ResizeDirection=narrow?GridResizeDirection.Rows:GridResizeDirection.Columns;
         PreviewHeight.MinHeight=narrow?70:100;OutputHeight.MinHeight=90;
-        ParameterGroupItems.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;CompactGroups.Visibility=narrow?Visibility.Visible:Visibility.Collapsed;
+        bool tabs = narrow || IsFrameMean;
+        ParameterGroupItems.Visibility=tabs?Visibility.Collapsed:Visibility.Visible;
+        CompactGroups.Visibility=tabs?Visibility.Visible:Visibility.Collapsed;
         if (IsMatchTool) ParameterGroupItems.Visibility = CompactGroups.Visibility = Visibility.Collapsed;
     }
 
@@ -272,6 +285,18 @@ public partial class ParamsWindow : Window
             }
             TestStatus.Text = _vm.SelectedResult;
             TestStatus.ToolTip = _vm.Status;
+            if (IsFrameMean && tested == _vm.SelectedOperation && tested.State == OpState.Ok &&
+                _vm.LastOpOutputs.TryGetValue(tested.Uuid, out var result) && result.Get("DuplicateCount") is int repeated && repeated > 0)
+            {
+                TestStatus.Text = "检测到重复帧";
+                TestStatus.ToolTip = "请确认输入图像来自不同的曝光。重复图像无法通过融合增加细节。";
+            }
+            if (IsFrameMean && tested == _vm.SelectedOperation && tested.State == OpState.Ok &&
+                _vm.LastOpOutputs.TryGetValue(tested.Uuid,out var fusion) && fusion.Get("FallbackFrame") is int frame && frame>0)
+            {
+                TestStatus.Text = $"未融合 · 第 {frame} 帧";
+                TestStatus.ToolTip = fusion.Get("Message");
+            }
         }
         catch (Exception ex)
         {
@@ -345,6 +370,15 @@ public partial class ParamsWindow : Window
 
     private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.SelectedResult) && IsFrameMean && !_committingRoi &&
+            _vm.SelectedOperation.State == OpState.None && Dispatcher.CheckAccess())
+        {
+            TestStatus.Text="参数已修改，请重新测试";
+            TestStatus.ToolTip=TestStatus.Text;
+            _previewIndex=null;
+            _previewIsCloud=null;
+            QueuePreviewRefresh();
+        }
         if (e.PropertyName == nameof(MainViewModel.ToolWindowKind))
         {
             QueueLayout();
@@ -355,7 +389,7 @@ public partial class ParamsWindow : Window
             void Update()
             {
                 CancelRoiEditing();
-                if (e.PropertyName == nameof(MainViewModel.SelectedOperation)) ClearBurstPreview();
+                if (e.PropertyName == nameof(MainViewModel.SelectedOperation)) { HideFrameSplit(); ClearBurstPreview(); }
                 _renderedPreviewIndex = _renderedInputIndex = null;
                 _previewEditedInput = false;
                 _previewIndex = null;
@@ -378,7 +412,7 @@ public partial class ParamsWindow : Window
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(QueuePreviewRefresh); return; }
         if (PreviewPane.Visibility != Visibility.Visible) return;
-        if (e is ImageUpdateEventArgs update && update.Slot != PreviewIndex()) return;
+        if (e is ImageUpdateEventArgs update && update.Slot != PreviewIndex() && !(IsFrameMean && update.Slot==InputIndex())) return;
         RefreshPreview();
     }
 
@@ -445,7 +479,12 @@ public partial class ParamsWindow : Window
         else if (hasImage) Preview.ShowMat(mat);
         else Preview.Clear();
         if (IsFrameMean && hasImage && !cloudMode && !hasProfile && !_vm.HasParameterErrors)
-            Preview.ShowGeometrySelection(showOverlays ? FrameSelection() : null);
+        {
+            Preview.ShowGeometrySelection(showOverlays && (!IsReconstruction || index==input.Slot) ? FrameSelection() : null);
+            if (index==input.Slot) PreviewFrameCrop();
+            else if (!automatic || !ShowFrameResult(index,mat)) HideFrameSplit();
+        }
+        else HideFrameSplit();
         Preview.SetSourceLabel(index < 0 ? title : showResult ? "" : _vm.GetImageSourceLabel(index));
         if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x => x.ViewIndex < 0 || x.ViewIndex == index) : null);
         EmptyPreview.Visibility = hasImage || hasCloud || hasProfile ? Visibility.Collapsed : Visibility.Visible;
@@ -458,7 +497,11 @@ public partial class ParamsWindow : Window
         _previewRefresh = Dispatcher.InvokeAsync(() => { _previewRefresh = null; RefreshPreview(); }, System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    private void OnFit(object sender, RoutedEventArgs e) => Preview.FitView();
+    private void OnFit(object sender, RoutedEventArgs e)
+    {
+        Preview.FitView();
+        if (_frameSide?.HasImage == true) _frameSide.FitView();
+    }
 
     private void OnToggleOverlays(object sender, RoutedEventArgs e)
     {

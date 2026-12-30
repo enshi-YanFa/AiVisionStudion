@@ -72,7 +72,7 @@ public partial class MainViewModel
                 if (listMembers.Contains(item.Name))
                     continue;
                 var spec = schema?.Params.FirstOrDefault(p => p.Name == item.Name);
-                if (schema?.Driver == "2D Image Frame Mean" && spec == null && item.Name.StartsWith("IM In", StringComparison.Ordinal))
+                if (ImageFrameMeanOp.HasFrameInputs(schema?.Driver) && spec == null && item.Name.StartsWith("IM In", StringComparison.Ordinal))
                     spec = new ParamSpec { Name = item.Name, DisplayName = "输入图像 " + item.Name[5..], Field = "input", Type = "im" };
                 if (schema?.Driver == "Parallel Call" && ParallelCallSettings.IsTarget(item.Name))
                 {
@@ -89,11 +89,42 @@ public partial class MainViewModel
                 var destination = actualField == "advance" ? group.AdvancedItems : group.Items;
                 destination.Add(BuildParameterNode(item.Name, [item.Name], ReadItem(item), spec, null));
             }
+            if (schema?.Driver == ImageFrameMeanOp.DriverName && field == "basic")
+                GroupFrameMeanParameters(group);
             if (group.Items.Count > 0 || group.AdvancedItems.Count > 0)
                 ParameterGroups.Add(group);
         }
         SynchronizeParameterTree();
         RefreshScriptEditor();
+    }
+
+    private void ResetFrameResult()
+    {
+        var op=SelectedOperation;
+        op.State=op.Enabled ? OpState.None : OpState.Disabled;
+        op.ErrorMessage=null;
+        op.ElapsedMs=0;
+        _engine.Context.OpOutputs.Remove(op.Uuid);
+        _nativeRawOutputs.Remove(op.Uuid);
+        RefreshSelectedOutputs();
+    }
+
+    private static void GroupFrameMeanParameters(ParameterGroup group)
+    {
+        var nodes = group.Items.ToDictionary(node => node.Name);
+        foreach (var node in group.Items)
+        {
+            if (node.Specification?.Depends is not { ValueKind: JsonValueKind.Object } rules) continue;
+            // A mode or nested switch also depends on its outer switch. Pick the most specific control.
+            var parent = rules.EnumerateObject()
+                .Select(rule => nodes.GetValueOrDefault(rule.Name))
+                .Where(control => control != null)
+                .MaxBy(control => control.Specification?.Depends is { ValueKind: JsonValueKind.Object } outer
+                    ? outer.EnumerateObject().Count() : 0);
+            if (parent == null) continue;
+            (parent.DisplayChildren ??= []).Add(node);
+            node.IsDisplayChild = true;
+        }
     }
 
     // Device discovery can initialize the GPU driver. Share a background query between rebuilt editors.
@@ -173,7 +204,20 @@ public partial class MainViewModel
         };
         node.SetValueWithoutCommit(value is YamlScalarNode scalar ? scalar.Value ?? "" : "");
         var translateOptions = !(spec?.Raw is { } optionMetadata && optionMetadata.TryGetProperty("translate", out var translate) && translate.ValueKind == JsonValueKind.False);
-        if (driver == "ES Device Acquire" && name == "TriggerSelector")
+        if (driver == ImageFrameMeanOp.DriverName && name == "Fusion")
+        {
+            foreach (var option in spec.Items)
+            {
+                if (option == "多曝光融合" && node.Value != option) continue;
+                node.Options.Add(new OptionItem { Value = option, Label = option switch
+                {
+                    "加权平均" or "中值融合" => "高级 · " + option,
+                    "多曝光融合" => "旧配方 · " + option,
+                    _ => option
+                } });
+            }
+        }
+        else if (driver == "ES Device Acquire" && name == "TriggerSelector")
         {
             foreach (var option in spec?.Items ?? [])
                 node.Options.Add(new OptionItem { Value = option, Label = DeviceProfile.TriggerSelectorLabels.GetValueOrDefault(option, option) });
@@ -515,6 +559,13 @@ public partial class MainViewModel
             : null;
         var nodes = parallelItem == null ? AllParameterNodes :
             Walk(ParameterGroups.SelectMany(g => g.Items).Where(n => n.Name == parallelItem.Name));
+        bool reconstruction = SelectedOperation.Driver == ImageFrameMeanOp.DriverName &&
+            GetChild(values,"Fusion")?.ToString() == ImageFrameMeanOp.ReconstructionMode;
+        bool pair = SelectedOperation.Driver == ImageFrameMeanOp.DriverName &&
+            GetChild(values,"Fusion")?.ToString()==ImageFrameMeanOp.DefectMode;
+        string pairOutput = pair ? GetChild(values,"PairOutput")?.ToString() ?? "增强图像" : null;
+        bool highlights = SelectedOperation.Driver == ImageFrameMeanOp.DriverName &&
+            GetChild(values,"Fusion")?.ToString() == ImageFrameMeanOp.HighlightMode;
         foreach (var node in nodes)
         {
             var data = AtPath(values, node.Path);
@@ -529,6 +580,32 @@ public partial class MainViewModel
                 node.Error = node.Path.Length == 1 ? Params.FirstOrDefault(p => p.Name == node.Name)?.Error ?? "" : "";
             }
             node.IsVisible = (node.Parent?.IsVisible ?? true) && MatchDependencies(values, node.Specification?.Depends, node);
+            if (SelectedOperation.Driver == ImageFrameMeanOp.DriverName)
+            {
+                if (node.Name == "Fusion")
+                    node.SectionTitle = reconstruction ? "顶部 ROI 框选工件 · 输出选区 2× 重建图" :
+                        highlights ? "输入 1 放亮图，其余输入放暗图" : "融合与输出";
+                if (pair && pairOutput!="增强图像")
+                {
+                    if (node.Name is "PairGain" or "OutputSharpen" or "SharpenAmount" or "SharpenRadius" or "SharpenThreshold"
+                        or "OutputContrast" or "OutputClipLimit" or "OutputGrid") node.IsVisible=false;
+                    if (pairOutput=="融合原图" && node.Name is ("PairRadius" or "PairNoise")) node.IsVisible=false;
+                    if (pairOutput=="缺陷响应图" && node.Name=="Quality") node.IsVisible=false;
+                }
+                if (node.Name == "HighlightStart") node.SectionTitle = highlights ? "修复范围（灰度 0～255）" : null;
+                if (node.Name == "RepairStrength") node.SectionTitle = highlights ? "修复效果" : null;
+                if (node.Name == "ShowWeights") node.SectionTitle = highlights ? "调试 · 白色表示暗图贡献大" : null;
+                if (node.Name == "MaxDelta" && highlights) node.IsVisible = false;
+                var alignment=GetChild(values,"AlignmentMode")?.ToString();
+                bool geometric=ImageFrameMeanOp.IsGeometric(alignment);
+                if (node.Name=="MaxRotation") node.IsVisible &= geometric;
+                if (node.Name=="MaxScaleChange") node.IsVisible &= geometric && alignment!="平移＋旋转";
+                if (node.Name=="SubPixel") node.IsVisible &= !geometric;
+                if (reconstruction && node.Name is not ("Fusion" or "FrameCount" or "IM Out" or "Workers"
+                    or "TrackScore" or "RebuildIterations" or "OutputSharpen" or "SharpenAmount" or "SharpenRadius" or "SharpenThreshold"
+                    or "OutputContrast" or "OutputClipLimit" or "OutputGrid")
+                    && !node.Name.StartsWith("IM In",StringComparison.Ordinal)) node.IsVisible = false;
+            }
             if (areaSensors != null && node.Path is [var channelName, "Exposure" or "Gain"])
                 node.IsVisible &= areaSensors.Contains(AtPath(values, [channelName, "Sensor"])?.ToString());
             var bindPath = BindingPath(node);
@@ -541,6 +618,7 @@ public partial class MainViewModel
                     node.CanBind = bindNames.EnumerateArray().Any(x => x.GetString() == node.Path[1]);
             node.IsBound = ReadBoolean(binding, "_binded") || ReadBoolean(binding, "_global");
             node.IsEnabled = CanEdit && !(node.Parent?.IsBound ?? false) && (node.Parent?.IsEnabled ?? true);
+            if (pair && node.Name=="FrameCount" && node.Value=="2") node.IsEnabled=false;
             node.BindingLabel = node.IsBound ? DescribeBinding(binding) : "绑定参数";
         }
         if (SelectedOperation.Driver == "ES Device Acquire")

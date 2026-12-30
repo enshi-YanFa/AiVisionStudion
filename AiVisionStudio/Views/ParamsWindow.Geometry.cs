@@ -149,7 +149,8 @@ public partial class ParamsWindow
             if (IsFrameMean && !_vm.HasParameterErrors && !Preview.IsCreatingGeometry)
             {
                 if (Preview.IsDrawingGeometry) CancelRoiEditing();
-                Preview.ShowGeometrySelection(_showOverlays ? FrameSelection() : null);
+                Preview.ShowGeometrySelection(_showOverlays && (!IsReconstruction || PreviewIndex()==input) ? FrameSelection() : null);
+                if (PreviewIndex()==input) PreviewFrameCrop();
             }
             RefreshEditedRoi();
         },System.Windows.Threading.DispatcherPriority.Background);
@@ -180,7 +181,8 @@ public partial class ParamsWindow
             {
                 _vm.SetFrameRegion(new OpenCvSharp.Rect((int)Math.Min(rect.Start.X,rect.End.X),
                     (int)Math.Min(rect.Start.Y,rect.End.Y),(int)rect.Width,(int)rect.Height));
-                TestStatus.Text="已更新选框，可在左侧选择 ROI 用途";
+                TestStatus.Text=IsReconstruction ? "已更新重建区域" : "已更新选框，可在左侧选择 ROI 用途";
+                PreviewFrameCrop();
             }
             finally { _committingRoi=false; }
         }
@@ -200,11 +202,12 @@ public partial class ParamsWindow
             };
             menu.Items.Add(item);
         }
-        Add("绘制帧平均 ROI",()=>BeginNewRoiDrawing("rect2d"));
+        Add(IsReconstruction ? "绘制工件重建区域" : "绘制帧平均 ROI",()=>BeginNewRoiDrawing("rect2d"));
         if (FrameSelection()!=null)
         {
             Add("调整帧平均 ROI",()=>StartFrameDrawing(true));
-            Add("清除 ROI，恢复全图",()=>{ _vm.SetFrameRegion(null); RefreshPreview(); });
+            Add("查看首帧 ROI",()=>{ CancelRoiEditing(); _previewIndex=-1; _previewIsCloud=false; RefreshPreview(); });
+            Add(IsReconstruction ? "清除重建区域" : "清除 ROI，恢复全图",()=>{ _vm.SetFrameRegion(null); RefreshPreview(); });
         }
     }
 

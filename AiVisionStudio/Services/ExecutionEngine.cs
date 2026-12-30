@@ -21,6 +21,8 @@ public static partial class OperatorRegistry
         Register(new DeviceAcquireOp());
         Register(new NativeCaptureOp());
         Register(new ImageFrameMeanOp());
+        foreach (var driver in ImageFrameMeanOp.Filter.Drivers)
+            Register(new ImageFrameMeanOp.Filter(driver));
         Register(new DeviceExchangeOp());
         Register(new SsznParameterOp());
         Register(new SaveImageOp());

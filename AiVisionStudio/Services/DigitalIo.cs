@@ -101,6 +101,21 @@ internal sealed class DigitalIo
         catch { runtime.IoStates.TryRemove(key, out _); throw; }
     }
 
+    internal string ChannelLabel(bool output, int index)
+    {
+        if (profile.Protocol == "虚拟 I/O") return "";
+        int address = (output ? profile.IoOutputBase : profile.IoInputBase) + index;
+        string label = profile.Protocol switch
+        {
+            Bdaq => $"P{address / 8}.{address % 8}",
+            Pci7230 or Pci7250 => $"P0.{index}",
+            Gpio => $"GPIO {address}",
+            "Modbus TCP" => $"{(output || profile.IoReadCoils ? "线圈" : "离散输入")} {address}",
+            _ => Addresses(output ? profile.IoCameraOutputs : profile.IoCameraInputs)[index]
+        };
+        return (output ? invertOutputs : invertInputs).Contains(index) ? label + " · 反相" : label;
+    }
+
     private Task SendAsync(IReadOnlyDictionary<int,bool> logical, CancellationToken token)
         => driver.WriteAsync(invertOutputs.Count == 0 ? logical :
             logical.ToDictionary(v => v.Key, v => v.Value ^ invertOutputs.Contains(v.Key)), token);

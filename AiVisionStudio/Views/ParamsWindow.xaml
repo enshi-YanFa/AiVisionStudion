@@ -7,6 +7,82 @@
         WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="CanResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Microsoft YaHei UI"
         FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style x:Key="FramePreset" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="{StaticResource PanelHead}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTip" Value="应用同曝光双帧预设，开启亚像素对齐，重置增强和后处理参数。保留图像槽位和 ROI。"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" CornerRadius="5" Padding="10,8" BorderThickness="1"
+                                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".7"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="FrameProfiles">
+            <StackPanel Margin="2,9,2,3">
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock DockPanel.Dock="Right" x:Name="AlignState" Text="对齐已关闭" Foreground="{StaticResource TextDim}" FontSize="12" VerticalAlignment="Center"/>
+                    <TextBlock Text="双帧缺陷增强" FontWeight="SemiBold" FontSize="15" Foreground="{StaticResource Text}"/>
+                </DockPanel>
+                <UniformGrid Columns="2">
+                    <Button Name="Metal" Tag="5.5" Style="{StaticResource FramePreset}" Margin="0,0,4,0" Click="OnFramePreset">
+                        <StackPanel>
+                            <TextBlock FontWeight="SemiBold" Text="抑制底纹   5.5 σ"/>
+                            <TextBlock FontSize="11" Margin="0,4,0,0" Foreground="{StaticResource TextDim}" Text="减少金属纹理干扰"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Name="Fine" Tag="1.5" Style="{StaticResource FramePreset}" Margin="4,0,0,0" Click="OnFramePreset">
+                        <StackPanel>
+                            <TextBlock FontWeight="SemiBold" Text="微小缺陷   1.5 σ"/>
+                            <TextBlock FontSize="11" Margin="0,4,0,0" Foreground="{StaticResource TextDim}" Text="突出浅划痕和小亮点"/>
+                        </StackPanel>
+                    </Button>
+                </UniformGrid>
+                <TextBlock Name="Hint" Margin="0,7,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextDim}"
+                           Text="点击预设切换到同曝光双帧增强，保留图像槽位和 ROI。"/>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Alignment.BoolValue}" Value="True">
+                    <Setter TargetName="AlignState" Property="Text" Value="自动对齐已开启"/>
+                    <Setter TargetName="AlignState" Property="Foreground" Value="{StaticResource Accent}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Mode.Value}" Value="双帧缺陷增强">
+                    <Setter TargetName="Hint" Property="Text" Value="使用两张同曝光灰度图。门限越高，增强的弱纹理越少。"/>
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Mode.Value}" Value="双帧缺陷增强"/>
+                        <Condition Binding="{Binding Output.Value}" Value="增强图像"/>
+                        <Condition Binding="{Binding Noise.Value}" Value="5.5"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Metal" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter TargetName="Metal" Property="Background" Value="{StaticResource AccentSoft}"/>
+                    <Setter TargetName="Metal" Property="Foreground" Value="{StaticResource Accent}"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Mode.Value}" Value="双帧缺陷增强"/>
+                        <Condition Binding="{Binding Output.Value}" Value="增强图像"/>
+                        <Condition Binding="{Binding Noise.Value}" Value="1.5"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Fine" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter TargetName="Fine" Property="Background" Value="{StaticResource AccentSoft}"/>
+                    <Setter TargetName="Fine" Property="Foreground" Value="{StaticResource Accent}"/>
+                </MultiDataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Window.Resources>
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="7" />
     </shell:WindowChrome.WindowChrome>
@@ -17,6 +93,9 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding ToolTitle}" Margin="16,0,8,0" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Button x:Name="CompareFramesButton" Content="原图对比" Visibility="Collapsed"
+                            Style="{StaticResource ToolActionButton}" Width="96" Margin="0,0,8,0"
+                            ToolTip="比较首帧与上次合成结果，支持同步缩放和平移" Click="OnCompareFrames"/>
                     <Button x:Name="ControllerParametersButton" Content="相机参数…" Visibility="Collapsed"
                             IsEnabled="{Binding CanEdit}" Style="{StaticResource ToolActionButton}" Width="95" Margin="0,0,8,0"
                             ToolTip="在线读取和修改所选深视相机的参数" Click="OnControllerParameters"/>
@@ -48,7 +127,7 @@
                                                     <Button Content="显示全部结果" Click="OnShowAllResults" Tag="True" Padding="8,3" FontSize="11" ToolTip="开启当前工具的结果显示选项，点击测试后刷新"/>
                                                     <Button Content="隐藏全部结果" Click="OnShowAllResults" Tag="False" Padding="8,3" FontSize="11" Margin="6,0,0,0"/>
                                                 </StackPanel>
-                                                <ItemsControl ItemsSource="{Binding Items}">
+                                                <ItemsControl ItemsSource="{Binding DisplayItems}">
                                                     <ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor /></DataTemplate></ItemsControl.ItemTemplate>
                                                 </ItemsControl>
                                                 <Expander x:Name="AdvancedSection" Header="高级参数" Style="{StaticResource ToolAdvancedSection}" IsExpanded="False">
@@ -87,15 +166,30 @@
                                             </ControlTemplate>
                                         </Setter.Value>
                                     </Setter>
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding Field}" Value="registration"/>
+                                                <Condition Binding="{Binding Items[0].IsVisible}" Value="False"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
                                 </Style>
                             </TabControl.ItemContainerStyle>
                             <TabControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" Padding="8,3"/></DataTemplate></TabControl.ItemTemplate>
                             <TabControl.ContentTemplate><DataTemplate>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="9,3">
-                                    <ItemsControl ItemsSource="{Binding Items}"><ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                                    <ContentControl x:Name="PresetHeader" Visibility="Collapsed" HorizontalContentAlignment="Stretch"/>
+                                    <ItemsControl ItemsSource="{Binding DisplayItems}"><ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                                     <Expander Header="高级参数" IsExpanded="False" Style="{StaticResource ToolAdvancedSection}" x:Name="CompactAdvanced"><ItemsControl ItemsSource="{Binding AdvancedItems}"><ItemsControl.ItemTemplate><DataTemplate><local:ParameterEditor/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Expander>
                                 </StackPanel></ScrollViewer>
                                 <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Field}" Value="frameSetup">
+                                        <Setter TargetName="PresetHeader" Property="ContentTemplate" Value="{StaticResource FrameProfiles}"/>
+                                        <Setter TargetName="PresetHeader" Property="Content" Value="{Binding}"/>
+                                        <Setter TargetName="PresetHeader" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding AdvancedItems.Count}" Value="0"><Setter TargetName="CompactAdvanced" Property="Visibility" Value="Collapsed"/></DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate></TabControl.ContentTemplate>
@@ -361,7 +455,19 @@
                                     <TextBlock x:Name="PreviewSlot" Text="" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" FontSize="11" />
                                 </StackPanel>
                             </DockPanel>
-                            <local:ImageView x:Name="Preview" Grid.Row="1" />
+                            <Grid x:Name="FrameViews" Grid.Row="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition x:Name="FrameRightColumn" Width="0"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                                <Grid Grid.ColumnSpan="2" x:Name="FrameHeadings" Visibility="Collapsed" Background="{StaticResource PanelHead}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="FrameLeftTitle" Margin="10,6" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Text}"/>
+                                    <TextBlock x:Name="FrameRightTitle" Grid.Column="1" Margin="10,6" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Accent}"/>
+                                </Grid>
+                                <local:ImageView x:Name="Preview" Grid.Row="1"/>
+                            </Grid>
                             <Border x:Name="BurstNavigation" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Center"
                                     VerticalAlignment="Bottom" Background="{StaticResource InputBg}" CornerRadius="5" Padding="4,2" Margin="0,0,0,12">
                                 <StackPanel Orientation="Horizontal">
