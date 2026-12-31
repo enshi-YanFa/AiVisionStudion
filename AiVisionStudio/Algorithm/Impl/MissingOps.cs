@@ -158,7 +158,7 @@ public class ShapeModelOp : IOperator
         if(deviation.Val0<1e-6)throw new ArgumentException("模板区域没有灰度变化，请框选包含边缘或纹理的目标");
         ctx.CancellationToken.ThrowIfCancellationRequested();
         Cv2.ImEncode(".bmp", roi, out var buf);
-        File.WriteAllBytes(file, buf);
+        File.WriteAllBytes(file, TemplateOrigin.WithCropOffset(buf, new Point2d(rect.X, rect.Y)));
 
         ctx.Vars.Set("ShapeModel.File", file);
         ctx.Vars.Set("Model File",file);

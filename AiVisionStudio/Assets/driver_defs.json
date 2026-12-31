@@ -145106,42 +145106,21 @@
     "window": "basic",
     "driver": "Basic Position Fix",
     "params": [
+      {"field": "input", "type": "bool", "name": "Use Custom Reference Point", "display_name": "自定义参考点", "default": false},
       {
-        "field": "basic",
+        "field": "input",
         "type": "group",
         "grouptype": "fiducialpoint2d",
-        "children": {
-          "Point": {
-            "type": "group",
-            "children": {
-              "X": {
-                "type": "float"
-              },
-              "Y": {
-                "type": "float"
-              }
-            }
-          },
-          "Angle": {
-            "type": "float"
-          },
-          "ScaleX": {
-            "type": "float"
-          },
-          "ScaleY": {
-            "type": "float"
-          }
-        },
         "name": "Base Point",
-        "default": {
-          "Point": {
-            "X": 0.0,
-            "Y": 0.0
-          },
-          "Angle": 0.0,
-          "ScaleX": 1.0,
-          "ScaleY": 1.0
-        }
+        "display_name": "参考点",
+        "depends": {"Use Custom Reference Point": true},
+        "children": {
+          "Point": {"type": "group", "children": {"X": {"type": "float"}, "Y": {"type": "float"}}},
+          "Angle": {"type": "float"},
+          "ScaleX": {"type": "float", "default": 1.0},
+          "ScaleY": {"type": "float", "default": 1.0}
+        },
+        "default": {"Point": {"X": 0.0, "Y": 0.0}, "Angle": 0.0, "ScaleX": 1.0, "ScaleY": 1.0}
       },
       {
         "field": "basic",
@@ -145183,15 +145162,6 @@
     ],
     "outputs": [{"name": "Points Information", "type": "group"}],
     "parameter_values": {
-      "Base Point": {
-        "Point": {
-          "X": 0.0,
-          "Y": 0.0
-        },
-        "Angle": 0.0,
-        "ScaleX": 1.0,
-        "ScaleY": 1.0
-      },
       "Run Point": {
         "Point": {
           "X": 0.0,
@@ -145203,7 +145173,13 @@
       }
     },
     "parameter_bind": {
-      "Base Point": {"_binded": false, "Point": {"X": {"_binded": false}, "Y": {"_binded": false}}, "Angle": {"_binded": false}},
+      "Base Point": {
+        "_binded": false,
+        "Point": {"X": {"_binded": false}, "Y": {"_binded": false}},
+        "Angle": {"_binded": false},
+        "ScaleX": {"_binded": false},
+        "ScaleY": {"_binded": false}
+      },
       "Run Point": {
         "_binded": false,
         "Point": {
@@ -149533,7 +149509,10 @@
       }
     ],
     "outputs": [
-      {"name": "FiducialPoint", "type": "group"},
+      {"name": "FiducialPoint", "type": "group", "display_name": "运行点"},
+      {"name": "FiducialPoint Array", "type": "array", "display_name": "运行点列表"},
+      {"name": "Reference Point", "type": "group", "display_name": "模板参考点"},
+      {"name": "Reference Point Status", "type": "string", "display_name": "模板参考点状态"},
       {"name": "Center", "type": "point2d"},
       {"name": "ShapeMatch.X", "type": "float"},
       {"name": "ShapeMatch.Y", "type": "float"}

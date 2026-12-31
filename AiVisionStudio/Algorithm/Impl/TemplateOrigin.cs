@@ -7,7 +7,31 @@ namespace AiVisionStudio.Algorithm.Impl;
 public static class TemplateOrigin
 {
     private static ReadOnlySpan<byte> Signature => "AIV_ORIGIN_1"u8;
+    private static ReadOnlySpan<byte> CropSignature => "AIV_CROP_1"u8;
     private static bool HasOrigin(byte[] data) => data.Length >= 16 + Signature.Length && data.AsSpan().EndsWith(Signature);
+
+    public static Point2d? ReadCropOffset(byte[] data)
+    {
+        int end = HasOrigin(data) ? data.Length - 16 - Signature.Length : data.Length;
+        var payload = data.AsSpan(0, end);
+        if (payload.Length < 8 + CropSignature.Length || !payload.EndsWith(CropSignature)) return null;
+        var values = payload[(end - 8 - CropSignature.Length)..];
+        int x = BinaryPrimitives.ReadInt32LittleEndian(values);
+        int y = BinaryPrimitives.ReadInt32LittleEndian(values[4..]);
+        return x >= 0 && y >= 0 ? new Point2d(x, y) : null;
+    }
+
+    public static byte[] WithCropOffset(byte[] image, Point2d? offset)
+    {
+        if (offset is not {} point) return image;
+        int length = image.Length;
+        var result = new byte[length + 8 + CropSignature.Length];
+        image.CopyTo(result, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(length), checked((int)point.X));
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(length + 4), checked((int)point.Y));
+        CropSignature.CopyTo(result.AsSpan(length + 8));
+        return result;
+    }
 
     public static Point2d? Read(byte[] data, int width, int height)
     {

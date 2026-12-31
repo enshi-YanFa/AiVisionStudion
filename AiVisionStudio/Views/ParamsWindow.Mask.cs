@@ -245,7 +245,7 @@ public partial class ParamsWindow
         ResetMaskPath();
     }
 
-    private static byte[] EncodeTemplate(Mat gray, Mat mask, Point2d? origin)
+    private static byte[] EncodeTemplate(Mat gray, Mat mask, Point2d? origin, Point2d? cropOffset)
     {
         byte[] bytes;
         if (mask == null || Cv2.CountNonZero(mask) == mask.Total())
@@ -256,7 +256,7 @@ public partial class ParamsWindow
             Cv2.Merge(new[] { gray, gray, gray, mask }, packed);
             Cv2.ImEncode(".png", packed, out bytes);
         }
-        return TemplateOrigin.Write(bytes, origin);
+        return TemplateOrigin.Write(TemplateOrigin.WithCropOffset(bytes, cropOffset), origin);
     }
 
     private void SaveMask(object sender, RoutedEventArgs e)
@@ -286,7 +286,9 @@ public partial class ParamsWindow
                 using var target = new Mat(_draftMask, _draftRect);
                 _maskPixels.CopyTo(target, _selectionMask);
             }
-            else StoreTemplate(EncodeTemplate(_maskGray, _maskPixels, TemplateOrigin.Read(_previewBytes, _maskGray.Width, _maskGray.Height)));
+            else StoreTemplate(EncodeTemplate(_maskGray, _maskPixels,
+                TemplateOrigin.Read(_previewBytes, _maskGray.Width, _maskGray.Height),
+                TemplateOrigin.ReadCropOffset(_previewBytes)));
             CancelMask(sender,e);
             TestStatus.Text = _modelFrame == null ? "掩膜已保存，请重新测试" : "掩膜已应用，确认创建后保存";
         }

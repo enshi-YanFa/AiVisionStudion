@@ -134,7 +134,7 @@ public sealed class DeviceProfile : INotifyPropertyChanged
     /// <summary>完整批次等待上限；硬触发可设为 0，持续等待直到用户停止。</summary>
     public int SsznBatchTimeoutMs { get; set; } = 10000;
     /// <summary>一批点云的采样点数上限，限制未受控的内存分配。</summary>
-    public int SsznMaxPoints { get; set; } = 16000000;
+    public int SsznMaxPoints { get; set; } = 40_000_000;
     /// <summary>0 维持单批模式。非零时，一次采集需要收齐指定行数的连续外部批次。</summary>
     public int SsznScanRows { get; set; }
     public double SsznOriginX { get; set; }
@@ -368,8 +368,8 @@ public sealed class DeviceProfile : INotifyPropertyChanged
             throw new ArgumentException("请选择立即启动一批、软件触发一批或外部 I/O 触发一批");
         if (SsznBatchTimeoutMs is < 0 or > 3600000 || SsznBatchTimeoutMs == 0 && SsznBatchStartMode != "硬触发")
             throw new ArgumentException("深视批次等待须为 1..3600000 毫秒，仅外部 I/O 触发一批可设为 0 以持续等待");
-        if (SsznMaxPoints is < 1 or > 16000000)
-            throw new ArgumentException("深视单批最大点数须为 1..16000000");
+        if (SsznMaxPoints is < 1 or > SsznPointCloudConverter.MaximumPoints)
+            throw new ArgumentException($"深视单批最大点数须为 1..{SsznPointCloudConverter.MaximumPoints}");
         if (!double.IsFinite(SsznYPitchMm) || SsznYPitchMm <= 0)
             throw new ArgumentException("深视 Y 行距须为正的有限值（mm），请按实际运动标定");
         if (!double.IsFinite(SsznOriginX) || !double.IsFinite(SsznOriginY))

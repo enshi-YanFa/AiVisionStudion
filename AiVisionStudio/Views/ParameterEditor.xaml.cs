@@ -16,6 +16,22 @@ public partial class ParameterEditor : UserControl
         new PropertyMetadata(false, (sender, _) => ((ParameterEditor)sender).UpdateEditor()));
     public bool Compact { get => (bool)GetValue(CompactProperty); set => SetValue(CompactProperty, value); }
 
+    internal void FocusNumberAtEndOnFirstClick()
+    {
+        NumericText.PreviewMouseLeftButtonDown += (_, args) =>
+        {
+            if (NumericText.IsKeyboardFocused || NumericText.IsReadOnly || args.ClickCount != 1) return;
+            if (!NumericText.Focus()) return;
+            args.Handled = true;
+            // Focus can reformat the value through the numeric multi-binding.
+            NumericText.Dispatcher.InvokeAsync(() =>
+            {
+                if (NumericText.IsKeyboardFocused)
+                    NumericText.Select(NumericText.Text.Length, 0);
+            }, System.Windows.Threading.DispatcherPriority.Input);
+        };
+    }
+
     public ParameterEditor()
     {
         InitializeComponent();

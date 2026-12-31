@@ -25,7 +25,7 @@ public sealed record SsznBatchData(
 /// <summary>将深视有序高度数据转换为框架毫米点云，保留缺测拓扑而不生成虚假的零高度点。</summary>
 public static class SsznPointCloudConverter
 {
-    public const int MaximumPoints = 16_000_000;
+    public const int MaximumPoints = 52_000_000;
     public const int InvalidHeightBoundary = 1_000_000_000;
     public const double HeightScaleMm = 0.00001;
 

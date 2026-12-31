@@ -53,6 +53,7 @@ public sealed class StructuredParameterEditor : UserControl
             for (var i = 0; i < Math.Min(2, _node.Children.Count); i++)
             {
                 var editor = new ParameterEditor { Compact = true, DataContext = _node.Children[i] };
+                if (i == 1) editor.FocusNumberAtEndOnFirstClick();
                 Grid.SetColumn(editor, i == 0 ? 0 : 2); grid.Children.Add(editor);
             }
         }

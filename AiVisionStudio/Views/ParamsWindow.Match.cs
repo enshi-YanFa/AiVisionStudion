@@ -449,7 +449,7 @@ public partial class ParamsWindow
         if (_draftOrigin is {} p && p.X >= rect.X && p.X < rect.Right && p.Y >= rect.Y && p.Y < rect.Bottom)
             origin = new Point2d(p.X - rect.X, p.Y - rect.Y);
         MaskButton.IsEnabled = _modelFile.CanEditValue;
-        _previewBytes = EncodeTemplate(gray, mask, origin);
+        _previewBytes = EncodeTemplate(gray, mask, origin, new Point2d(rect.X, rect.Y));
         RefreshThumbnail();
     }
 

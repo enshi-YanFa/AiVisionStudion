@@ -6,6 +6,9 @@ namespace AiVisionStudio.Services;
 /// <summary>整批采集临时设置。恢复以连接时控制器的实际值为准，包括刚由流程算子写入的参数。</summary>
 internal sealed class SsznBatchSettings(ISsznParameterSession session)
 {
+    internal const int MinimumRows = 50;
+    internal const int MaximumRows = ushort.MaxValue;
+
     private readonly List<(int Category, int Item, byte Value)> _restore = [];
 
     public int Prepare(bool useEncoder)
@@ -13,8 +16,8 @@ internal sealed class SsznBatchSettings(ISsznParameterSession session)
         if (Read(0x30, 0, 1)[0] != 0)
             throw new InvalidOperationException("请先将当前配方设为3D模式；2.5D模式不能当作毫米点云采集");
         var rows = BinaryPrimitives.ReadUInt16LittleEndian(Read(0, 0x0a, 2));
-        if (rows is < 50 or > 15000)
-            throw new InvalidOperationException("深视一次回调要求批处理行数为50..15000，请设置实际扫描行数");
+        if (rows < MinimumRows)
+            throw new InvalidOperationException($"深视批处理行数为 {rows}，至少需要 {MinimumRows} 行，请设置实际扫描行数");
         if (useEncoder && Read(0x30, 8, 1)[0] != 0)
             throw new NotSupportedException("当前采集适配使用32位编码器，请把编码器数据类型设为32bit，或使用已标定的固定行距");
 

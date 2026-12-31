@@ -553,6 +553,22 @@ public class ShapeMatchOp : IOperator
         }
         // Only output coordinates move. Search, rectangles and contours stay centered.
         var origin = TemplateOrigin.Read(bytes, model.Width, model.Height);
+        Dictionary<string, object> referencePose = null;
+        ctx.Vars.Set("Reference Point", null);
+        ctx.Vars.Set("Reference Point Status", "模板缺少原图坐标，请在示教图中重新框选并保存模板");
+        if (TemplateOrigin.ReadCropOffset(bytes) is {} crop)
+        {
+            var reference = origin ?? new Point2d(model.Width / 2d, model.Height / 2d);
+            referencePose = new Dictionary<string, object>
+            {
+                ["Point"] = DetectionOverlay2D.XY(crop.X + reference.X, crop.Y + reference.Y),
+                ["Angle"] = 0d,
+                ["ScaleX"] = 1d,
+                ["ScaleY"] = 1d
+            };
+            ctx.Vars.Set("Reference Point", referencePose);
+            ctx.Vars.Set("Reference Point Status", "可用");
+        }
         Point2d Locate(TemplateSearch.Hit hit)
         {
             if (origin is not {} point) return new(hit.X, hit.Y);
@@ -582,7 +598,9 @@ public class ShapeMatchOp : IOperator
             var center = Locate(hit);
             var xy = DetectionOverlay2D.XY(center.X, center.Y);
             matched.Add(new Dictionary<string,object> { ["Center"] = xy, ["Score"] = hit.Score, ["Angle"] = hit.Angle, ["Scale"] = hit.Scale });
-            fiducials.Add(new Dictionary<string,object> { ["Point"] = xy, ["Angle"] = hit.Angle, ["ScaleX"] = hit.Scale, ["ScaleY"] = hit.Scale, ["Score"] = hit.Score });
+            var pose = new Dictionary<string,object> { ["Point"] = xy, ["Angle"] = hit.Angle, ["ScaleX"] = hit.Scale, ["ScaleY"] = hit.Scale, ["Score"] = hit.Score };
+            if (referencePose != null) pose["Reference Point"] = referencePose;
+            fiducials.Add(pose);
             DetectionOverlay2D.Marker(ctx, p, Driver, "Display Center Point", center);
             if (p.Bool("Display Rect Region"))
                 DetectionOverlay2D.Add(ctx, p, Driver, "rect2d", DetectionOverlay2D.Rect(new RotatedRect(
