@@ -762,6 +762,9 @@ public partial class MainViewModel
             var binding = AtPath(GetChild(SelectedOperation.ParametersRaw as YamlMappingNode, "bind"), bindPath) as YamlMappingNode;
             var declared = AtPath(defaults, bindPath) as YamlMappingNode;
             node.CanBind = IsScriptInputName(node) || node.Kind == "bind" || GetChild(binding, "_binded") != null || GetChild(binding, "_global") != null || GetChild(declared, "_binded") != null;
+            if (SelectedOperation.Driver == "Write I/O" && node.Path is ["Value", var outputLine] &&
+                outputLine.StartsWith("DO ", StringComparison.Ordinal))
+                node.CanBind = true;
             for (var ancestor = node.Parent; !node.CanBind && ancestor != null; ancestor = ancestor.Parent)
                 if (ancestor.Kind == "list" && ancestor.Specification?.Raw is { } listMetadata && listMetadata.TryGetProperty("bind", out var bindNames)
                     && bindNames.ValueKind == JsonValueKind.Array && node.Path.Length == 2)
