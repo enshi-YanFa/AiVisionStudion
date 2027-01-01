@@ -33,6 +33,8 @@ public static class TemplateOrigin
         return result;
     }
 
+    internal static byte[] WithoutOrigin(byte[] data) => HasOrigin(data) ? Write(data, null) : data;
+
     public static Point2d? Read(byte[] data, int width, int height)
     {
         if (!HasOrigin(data)) return null;

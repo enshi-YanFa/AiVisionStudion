@@ -205,8 +205,8 @@ public static class SsznPointCloudConverter
         if (batch.RowsPerBatch != 0)
         {
             int rows = batch.RowsPerBatch;
-            if (!useEncoder || rows is < 50 or > 15000 || batch.Height < 2 * rows || batch.Height > 65535 ||
-                batch.Height % rows != 0 || (long)batch.Width * rows > maximumPoints)
+            if (!useEncoder || !SsznScanAssembler.ValidRowCounts(rows, batch.Height) ||
+                (long)batch.Width * rows > maximumPoints)
                 return "深视拼接数据的单批尺寸或编码器配置无效";
             maximumPoints = SsznScanAssembler.MaximumScanPoints;
         }

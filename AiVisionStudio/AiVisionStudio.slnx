@@ -7,4 +7,5 @@
     <Platform Solution="*|x64" Project="x64" />
   </Project>
   <Project Path="../SealInspection.Kernel/SealInspection.Kernel.csproj" />
+  <Project Path="../TemplateMatch.Kernel/TemplateMatch.Kernel.csproj" />
 </Solution>

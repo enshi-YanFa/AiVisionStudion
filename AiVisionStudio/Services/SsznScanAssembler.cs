@@ -10,11 +10,15 @@ internal sealed class SsznScanAssembler
     private int _received, _direction, _lastNumber;
     private SsznBatchData _scan;
 
+    internal static bool ValidRowCounts(int rows, int total) =>
+        rows is >= SsznBatchSettings.MinimumRows and <= SsznBatchSettings.MaximumRows &&
+        total <= 65535 && total >= 2 * rows && total % rows == 0;
+
     internal SsznScanAssembler(DeviceProfile profile, int rows)
     {
         profile.Validate();
         _total = profile.SsznScanRows;
-        if (rows is < 50 or > 15000 || _total < 2 * rows || _total % rows != 0)
+        if (!ValidRowCounts(rows, _total))
             throw new InvalidDataException($"深视扫描总行数 {_total} 必须是控制器单批 {rows} 行的整数倍，至少两批");
         _rows = rows;
         _limit = profile.SsznMaxPoints;

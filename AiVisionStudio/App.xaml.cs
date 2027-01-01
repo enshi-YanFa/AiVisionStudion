@@ -310,7 +310,12 @@ public partial class App : Application
             await Dispatcher.Yield(DispatcherPriority.Render);
             await Task.Run(() => Models.DriverCatalog.Load(Path.Combine(AppContext.BaseDirectory, "Assets", "driver_defs.json")))
                 .WaitAsync(TimeSpan.FromSeconds(20));
-            var matchWarmup = Task.Run(Services.TemplateMatchWarmup.Run);
+            var matchWarmup = Task.Run(() =>
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                Services.TemplateMatchWarmup.Run();
+                return timer.Elapsed.TotalMilliseconds;
+            });
             StartupLog("创建主窗口");
             splash.SetProgress(1, 3, "创建主窗口");
             await Dispatcher.Yield(DispatcherPriority.Render);
@@ -321,7 +326,7 @@ public partial class App : Application
 #endif
             MainWindow = main;
             splash.SetProgress(2, 3, "预热模板匹配");
-            try { await matchWarmup; }
+            try { StartupLog($"模板匹配启动预热耗时 {await matchWarmup:F1} ms"); }
             catch (Exception error) { StartupLog("模板匹配预热失败：" + error.Message); }
             main.Show();
             _activationWait = ThreadPool.RegisterWaitForSingleObject(_activation,

@@ -270,7 +270,7 @@ public partial class ImageView
         if (g.Kind == "point2d") return [g.Start];
         if (g.Kind == "segment2d") return [g.Start, g.End];
         if (g.Kind == "circle2d") return [g.Start, new(g.Start.X + g.Radius, g.Start.Y)];
-        if (g.Kind == "ring2d") return [g.Start, new(g.Start.X + g.Radius, g.Start.Y), new(g.Start.X, g.Start.Y + g.InnerRadius)];
+        if (g.Kind == "ring2d") return [g.Start, new(g.Start.X + g.Radius, g.Start.Y), new(g.InnerCenter.X, g.InnerCenter.Y + g.InnerRadius)];
         if (g.Kind == "polygon2d") return g.Points;
         var center = g.Center; double x = g.Width / 2, y = g.Height / 2;
         return new[] { new Point(center.X - x, center.Y - y), new Point(center.X + x, center.Y - y), new Point(center.X + x, center.Y + y), new Point(center.X - x, center.Y + y), new Point(center.X, center.Y - y - 28 / GeometryScale) }
@@ -279,7 +279,7 @@ public partial class ImageView
     private static bool ContainsGeometry(ImageGeometrySelection g, Point point, double tolerance)
     {
         if (g.Kind == "point2d") return (point - g.Start).Length <= tolerance;
-        if (g.Kind is "circle2d" or "ring2d") { double distance = (point - g.Start).Length; return distance <= g.Radius + tolerance && (g.Kind != "ring2d" || distance >= g.InnerRadius - tolerance); }
+        if (g.Kind is "circle2d" or "ring2d") { double distance = (point - g.Start).Length; return distance <= g.Radius + tolerance && (g.Kind != "ring2d" || (point-g.InnerCenter).Length >= g.InnerRadius - tolerance); }
         if (g.Kind == "segment2d")
         {
             var d = g.End - g.Start; double t = Math.Clamp(Vector.Multiply(point - g.Start, d) / Math.Max(.000001, d.LengthSquared), 0, 1);
@@ -309,7 +309,7 @@ public partial class ImageView
             return g with { Start = g.Start + delta, End = g.End + delta, Points = g.Points.Select(p => p + delta).ToArray() };
         }
         if (g.Kind == "segment2d") return handle == 0 ? g with { Start = point } : g with { End = point };
-        if (g.Kind is "circle2d" or "ring2d") return handle == 1 ? g with { End = point } : g with { InnerRadius = (point - g.Start).Length };
+        if (g.Kind is "circle2d" or "ring2d") return handle == 1 ? g with { End = point } : g with { InnerRadius = (point - g.InnerCenter).Length };
         if (g.Kind == "polygon2d") { var points = g.Points.ToArray(); points[handle] = point; return g with { Points = points, Start = points[0], End = points[^1] }; }
         if (handle == 4)
         {
@@ -344,6 +344,12 @@ public partial class ImageView
             data["Rotation"] = geometry.Rotation + (geometry.Kind == "ellipse2d" && geometry.Height > geometry.Width ? 90 : 0);
         }
         var overlays = new List<NativeOverlay3D> { new() { Type = geometry.Kind, Values = data } };
+        if (geometry.Kind=="ring2d" && geometry.InnerOffset.LengthSquared>0)
+        {
+            overlays[0].Type="circle2d";
+            overlays.Add(new() { Type="circle2d", Values=new(data) {
+                ["Center"]=XY(geometry.InnerCenter.X,geometry.InnerCenter.Y), ["Radius"]=geometry.InnerRadius } });
+        }
         if (handles)
             foreach (var point in Handles(geometry)) overlays.Add(HandleOverlay(point));
         Geometry2D.SetOverlays(overlays, _bitmap.PixelWidth, _bitmap.PixelHeight);

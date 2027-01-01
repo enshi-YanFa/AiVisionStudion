@@ -26,11 +26,17 @@ public partial class ParamsWindow
     private (ParameterNode Field, string Value)[] _originalFeatures = [];
     private string ModelPath => Path.GetFullPath(_modelFile.Value, _vm.ProjectDirectory);
 
-    private void OnTemplateViewportChanged(object sender, SizeChangedEventArgs e)
+    private TemplateSearch.Training TrainPreview(Mat gray, Mat valid, byte[] template = null)
     {
-        var height = TemplateViewport.ActualHeight;
-        TemplatePreviewArea.Height = Math.Max(TemplatePreviewArea.MinHeight,
-            Math.Min(height * .55, height - TemplateOptions.ActualHeight - 1));
+        string Value(string name) => _featureFields.FirstOrDefault(n => n.Name == name)?.Value;
+        int Read(string name, int fallback = 0) => int.TryParse(Value(name), out int n) ? n : fallback;
+        double sigma = double.TryParse(Value("Shape Sigma"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double n) ? n : 4;
+        string filter=Value("Shape Filter") ?? "Adaptive";
+        double? saved=filter=="Adaptive" ? TemplateRegion.Read(template ?? _previewBytes)?.CompositeSigma : null;
+        return TemplateSearch.Train(gray, valid, Read("Edge Threshold"), Read("Min Contour Length", 10),
+            _featureFields.FirstOrDefault(n => n.Name == "Silhouette Only")?.BoolValue ?? true,
+            Read("Edge Low"), OutlineMode, saved.HasValue ? "Gaussian" : filter, saved ?? sigma);
     }
 
     private void ConfigureMatchPanel(IEnumerable<ParameterGroup> groups)
@@ -38,11 +44,12 @@ public partial class ParamsWindow
         MatchPanel.Visibility = IsMatchTool ? Visibility.Visible : Visibility.Collapsed;
         if (!IsMatchTool) return;
         var fields = groups.SelectMany(g => g.Items.Concat(g.AdvancedItems)).ToArray();
+        TrainPolarity.ItemsSource = fields.Where(n => n.Name == "Polarity");
         MatchInput.ItemsSource = fields.Where(n => n.Name == "IM In");
         ModelFileEditor.ItemsSource = fields.Where(n => n.Name == "Model File");
-        SearchFields.ItemsSource = fields.Where(n => n.Name is "Use Region" or "Region");
+        SearchFields.ItemsSource = fields.Where(n => n.Name is "Use Region" or "Region" or "Position Fix" or "Points Information");
         ResultFields.ItemsSource = fields.Where(n => n.Name is "Match Order" or "Check Count" or "Count Lower" or "Count Upper");
-        ScaleFields.ItemsSource = fields.Where(n => n.Name is "Scale Search" or "Scale Minimum" or "Scale Maximum" or "Scale Increment");
+        ScaleFields.ItemsSource = fields.Where(n => n.Name is "Scale Search" or "Fixed Scale" or "Scale Minimum" or "Scale Maximum" or "Scale Increment" or "Joint Scale Search" or "Separate Y Scale" or "Y Scale Minimum" or "Y Scale Maximum");
         DisplayFields.ItemsSource = groups.Where(g => g.Field == "render").SelectMany(g => g.Items.Concat(g.AdvancedItems));
         var file = fields.FirstOrDefault(n => n.Name == "Model File");
         if (file == _modelFile) return;
@@ -51,17 +58,21 @@ public partial class ParamsWindow
         if (file == null) return;
         _matchFields = fields;
         _method = fields.FirstOrDefault(n => n.Name == "Match Method");
-        _featureFields = fields.Where(n => n.Name is "Silhouette Only" or "Outline Mode" or "Edge Low" or "Edge Threshold" or "Min Contour Length").ToArray();
+        _featureFields = fields.Where(n => n.Name is "Silhouette Only" or "Outline Mode" or "Shape Filter" or "Shape Sigma" or "Edge Low" or "Edge Threshold" or "Min Contour Length").ToArray();
         RefreshFeatureFields();
         foreach (var node in _featureFields) node.PropertyChanged += OnFeatureChanged;
+        foreach (var node in fields.Where(n=>n.Name=="Fixed Angle Enabled")) node.PropertyChanged += AngleModeChanged;
         RefreshMethod();
         file.PropertyChanged += ModelChanged;
         UpdateModel();
-        MatchTabs.SelectedIndex = file.IsBound || !string.IsNullOrWhiteSpace(file.Value) ? 1 : 0;
+        MatchTabs.SelectedItem = TrainingSettings;
     }
 
     private void ReleaseTemplate()
     {
+        foreach (var node in _matchFields.Where(n=>n.Name=="Fixed Angle Enabled")) node.PropertyChanged -= AngleModeChanged;
+        _draftTest?.Cancel();
+        _tuning?.Cancel();
         ReleaseMask();
         ClearDraft();
         foreach (var node in _featureFields) node.PropertyChanged -= OnFeatureChanged;
@@ -72,7 +83,7 @@ public partial class ParamsWindow
 
     private void ChangeMethod(object sender, RoutedEventArgs e)
     {
-        if (_method == null || sender is not System.Windows.Controls.RadioButton { Tag: string value } || value == _method.Value) return;
+        if (_method == null || MethodSelector.SelectedValue is not string value || value == _method.Value) return;
         _method.Value = value;
         RefreshMethod();
         RefreshThumbnail();
@@ -80,19 +91,33 @@ public partial class ParamsWindow
         if (_vm.SelectedOutputs.Count > 0) OutputTitle.Text = "上次测试结果 · 匹配方式已切换，请重新测试";
     }
 
+    private void AngleModeChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ParameterNode.Value)) RefreshMethod();
+    }
+
     private void RefreshMethod()
     {
-        ShapeMode.IsChecked = ShapeSelected;
-        GrayMode.IsChecked = !ShapeSelected;
+        MethodSelector.SelectedValue = _method?.Value;
         EdgeView.Content = ShapeSelected ? "特征轮廓" : "灰度特征";
-        FeatureSection.Visibility = ShapeSelected ? Visibility.Visible : Visibility.Collapsed;
-        string[] names = ShapeSelected
-            ? ["Shape Min Score", "Shape Num Matches", "Shape Max Overlap", "Shape Start Angle", "Shape End Angle", "Shape Angle Step", "Polarity"]
-            : ["Min Score", "Num Matches", "Max Overlap", "Gray Start Angle", "Gray End Angle", "Gray Angle Step"];
-        ScoreFields.ItemsSource = names.Prepend("Search Profile").Join(_matchFields, k => k, n => n.Name, (_, n) => n).ToArray();
-        string[] advanced = ["Limit Levels", "Num Levels", "Sub Pixel",
-            "Match Timeout", "Position Fix", "Points Information"];
-        if (ShapeSelected) advanced = ["Search Contrast", "Feature Grain", "Partial Match", "Allow Border", "Visible Percent", .. advanced];
+        TrainPolarity.Visibility = PresenceSection.Visibility = FeatureSection.Visibility = ShapeSelected ? Visibility.Visible : Visibility.Collapsed;
+        ParameterNode[] Fields(params string[] keys) => keys.Join(_matchFields,k=>k,n=>n.Name,(_,n)=>n).ToArray();
+        string key = ShapeSelected ? "Shape " : "";
+        string angle = ShapeSelected ? "Shape " : "Gray ";
+        ProfileFields.ItemsSource = Fields("Search Profile");
+        ScoreFields.ItemsSource = ShapeSelected
+            ? Fields("Shape Num Matches","Shape Min Score")
+            : Fields("Num Matches","Min Score");
+        LimitFields.ItemsSource = ShapeSelected
+            ? Fields("Use Coarse Score","Shape Coarse Score","Score Clutter","Match Timeout")
+            : Fields("Match Timeout");
+        AngleFields.ItemsSource = _matchFields.Any(n=>n.Name=="Fixed Angle Enabled" && n.BoolValue)
+            ? Fields("Fixed Angle Enabled","Fixed Angle")
+            : Fields("Fixed Angle Enabled",angle+"Start Angle",angle+"End Angle",angle+"Angle Step");
+        OverlapFields.ItemsSource = Fields(key+"Max Overlap","Angle Overlap");
+        string[] advanced = ["Limit Levels", "Num Levels", "Sub Pixel"];
+        if (ShapeSelected) advanced = ["Verify Inner Features", "Shape Retry", "Search Contrast", "Feature Grain", "Partial Match", "Allow Border", "Visible Percent", .. advanced];
+        PresenceFields.ItemsSource = _matchFields.Where(n => n.Name.StartsWith("Presence ", StringComparison.Ordinal));
         OtherFields.ItemsSource = advanced.Join(_matchFields, k => k, n => n.Name, (_, n) => n).ToArray();
     }
 
@@ -100,7 +125,7 @@ public partial class ParamsWindow
 
     private void RefreshFeatureFields()
     {
-        string[] names = ["Edge Threshold", "Edge Low", "Min Contour Length"];
+        string[] names = ["Outline Mode", "Shape Filter", "Shape Sigma", "Edge Threshold", "Edge Low", "Min Contour Length"];
         FeatureFields.ItemsSource = names
             .Join(_featureFields, n => n, f => f.Name, (_, f) => f).ToArray();
     }
@@ -121,7 +146,13 @@ public partial class ParamsWindow
     {
         if (_previewBytes == null) return;
         try { ModelHint.ToolTip = null; ShowModel(_previewBytes); }
-        catch (Exception ex) { ModelThumbnail.Source = null; ModelHint.Text = ex.Message; ConfirmModel.IsEnabled = false; }
+        catch (Exception ex)
+        {
+            ModelThumbnail.Source = null;
+            ModelHint.Text = ex.Message;
+            MatchState.Text = "训练参数无效";
+            ConfirmModel.IsEnabled = TestButton.IsEnabled = false;
+        }
     }
 
     private void ModelChanged(object sender, PropertyChangedEventArgs e)
@@ -197,6 +228,8 @@ public partial class ParamsWindow
     {
         _previewBytes = bytes;
         string info = "";
+        double selectedSigma = 0;
+        string innerTip=null;
         bool hasEdges = true;
         OpenCvSharp.Point[][] qualityPaths = null;
         using var gray = Cv2.ImDecode(bytes, ImreadModes.Grayscale);
@@ -204,15 +237,22 @@ public partial class ParamsWindow
         if (gray.Empty()) throw new InvalidDataException("无法读取模板图像");
         if (ShapeSelected)
         {
-            int Read(string name, int fallback) => int.TryParse(_featureFields.FirstOrDefault(n => n.Name == name)?.Value, out int v) ? v : fallback;
-            var outline = _featureFields.FirstOrDefault(n => n.Name == "Silhouette Only")?.BoolValue ?? true;
-            var paths = TemplateSearch.ExtractContours(gray, Read("Edge Threshold", 0), Read("Min Contour Length", 10),
-                outline, Read("Edge Low", 0), OutlineMode, out _);
-            paths = TemplateSearch.ClipPaths(paths, valid);
-            qualityPaths = paths;
-            int count = paths.SelectMany(c => c).Distinct().Count();
-            hasEdges = count >= 4;
-            info = hasEdges ? $"    边缘点 {count}" : "    特征不足，请调整阈值";
+            var trained = TrainPreview(gray, valid);
+            selectedSigma = trained.Sigma;
+            if (trained.Interior is { Length: >0 } loops)
+            {
+                innerTip=trained.Missing>0 ? $"内部轮廓缺失 {trained.Missing}/{loops.Length}，建议选全部边缘" :
+                    (trained.Recovered ? "已补全" : "已保留")+$" {loops.Length} 处内部轮廓";
+            }
+            var paths = qualityPaths = trained.Paths;
+            hasEdges = trained.Count >= 4;
+            string mode = trained.Mode switch
+            {
+                "AllEdges" => "全部边缘", "EnhancedOutline" => "增强轮廓",
+                "OuterOnly" => "外轮廓", _ => "整体轮廓"
+            };
+            info = hasEdges ? $"    {mode} · {trained.Count} 点 · σ {trained.Sigma:0.##}"
+                : "    " + TemplateSearch.NoFeatures;
             if (OriginalView.IsChecked != true)
             {
                 using var canvas = new Mat(gray.Size(), MatType.CV_8UC3, Scalar.All(20));
@@ -247,19 +287,30 @@ public partial class ParamsWindow
         using var stream = new MemoryStream(bytes);
         var image = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
         ModelThumbnail.Source = image;
+        ShowRegionData(gray, valid, origin);
         ModelHint.Text = "";
-        var quality = AssessTemplate(gray, valid, qualityPaths);
+        using var assessment = new Mat();
+        TemplateSearch.Smooth(gray, assessment, selectedSigma);
+        var quality = AssessTemplate(selectedSigma > 0 ? assessment : gray, valid, qualityPaths);
+        if (innerTip!=null)
+        {
+            quality.Summary=innerTip.Contains("缺失") ? innerTip : quality.Summary.Split("    ")[0]+" · "+innerTip;
+            quality.Detail=innerTip+"。"+quality.Detail;
+        }
         ModelSummary.ToolTip = quality.Detail;
-        ModelSummary.Text = $"模板尺寸   {image.PixelWidth} × {image.PixelHeight} px" + info;
+        ModelSummary.Text = $"{image.PixelWidth} × {image.PixelHeight} px" + (string.IsNullOrWhiteSpace(info) ? "" : "\n"+info.Trim());
+        MatchState.Text = !hasEdges ? "特征不足" : _modelFrame == null ? "已训练" : "待确认训练";
+        if (_modelFrame == null && !_vm.IsMultiShotProject) TestButton.IsEnabled = hasEdges;
         if (_modelFrame != null)
         {
             ConfirmModel.IsEnabled = _validDraft && hasEdges;
-            TestStatus.Text = ConfirmModel.IsEnabled ? "确认创建后即可测试匹配" : "请调整选框或特征参数";
+            TestButton.IsEnabled = ConfirmModel.IsEnabled && !_vm.IsMultiShotProject;
+            TestStatus.Text = ConfirmModel.IsEnabled ? "可直接测试草稿，确认训练后保存" : "请调整选框或特征参数";
             if (!_validDraft) ModelSummary.Text += "    请保留有灰度变化的区域";
             else if (_draftOrigin != null && origin == null) ModelSummary.Text += "    原点在框外，将使用中心";
             else ModelSummary.Text += $"    中心 ({_draftRect.X + gray.Width / 2d:0.#}, {_draftRect.Y + gray.Height / 2d:0.#})";
         }
-        ModelSummary.Text += "\n" + quality.Summary;
+        if (hasEdges) ModelSummary.Text += "\n" + quality.Summary;
     }
 
     private void UpdateModel()
@@ -268,11 +319,17 @@ public partial class ParamsWindow
         var bound = _modelFile.IsBound;
         var empty = string.IsNullOrWhiteSpace(_modelFile.Value);
         _previewBytes = null;
+        OriginActions.IsEnabled = false;
+        DiscardComposite();
         GrayLegend.Visibility = FeatureViews.Visibility = Visibility.Collapsed;
         ModelThumbnail.Source = null;
-        ModelHint.Text = bound ? "由上游提供模板" : "点击“创建模板”后在右侧选择形状，或导入已有模板";
+        ModelHint.Text = bound ? "由上游提供模板" : "等待框选";
         ModelSummary.ToolTip = null;
+        MatchState.Text = bound ? "已绑定模板" : "待训练";
+        RegionActions.IsEnabled = _modelFile.CanEditValue;
+        RegionInfo.Text = "请框选模板，或输入选区参数后应用到当前图像";
         ModelSummary.Text = bound ? "已绑定模板文件" : "暂未创建模板";
+        TestButton.IsEnabled = !_vm.IsMultiShotProject && (bound || !empty);
         if (!bound && !empty)
         {
             try { ShowModel(File.ReadAllBytes(ModelPath)); }
@@ -280,16 +337,17 @@ public partial class ParamsWindow
         }
         ExportModel.IsEnabled = ModelThumbnail.Source != null;
         MaskButton.IsEnabled = ExportModel.IsEnabled && _modelFile.CanEditValue;
-        CreateModel.Content = empty ? "＋  创建模板" : "重新创建模板";
+        TrainModel.IsEnabled = _previewBytes != null;
         TemplateShapes.IsEnabled = CreateModel.IsEnabled = ImportButton.IsEnabled = _modelFile.CanEditValue;
-        TestButton.IsEnabled = bound || !empty;
     }
 
     private void SetDraftMode(bool active)
     {
         ResetModelView();
-        MatchInput.IsEnabled = MethodSelector.IsEnabled = SearchSettings.IsEnabled = DisplaySettings.IsEnabled = !active;
+        TuneSettings.IsEnabled = MatchInput.IsEnabled = !active;
+        MatchImageSelector.IsEnabled = !active;
         FileSection.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        TrainingTip.Text=active ? "在右图拖动选框，松开后可直接测试草稿。" : "在右图框选一个完整目标，或直接导入已有模板。";
         MaskButton.IsEnabled = false;
         if (active) _originalFeatures = _featureFields.Select(n => (n, n.Value)).ToArray();
         _previewBytes = null;
@@ -309,21 +367,37 @@ public partial class ParamsWindow
         _draftMask?.Dispose();
         _draftMask = null;
         _draftOrigin = null;
+        _trainingRegion = null;
+        _originAngle = 0;
+        _sectorStart = 0;
+        _sectorSweep = 360;
         _draftRect = default;
         _validDraft = false;
     }
 
     private void FinishTemplateEdit()
     {
-        TemplateForm.Visibility = Visibility.Visible;
+        TrainingSettings.IsEnabled = true;
+        TuneSettings.IsEnabled = _modelFrame == null;
+        RegionOverview.Visibility = Visibility.Visible;
         PreviewPane.IsEnabled = true;
+        MethodSelector.IsEnabled = SearchSettings.IsEnabled = DisplaySettings.IsEnabled = true;
         if (_modelFrame != null)
         {
+            MatchTabs.SelectedItem = TrainingSettings;
             RenderDraft();
             return;
         }
         MatchInput.IsEnabled = MethodSelector.IsEnabled = SearchSettings.IsEnabled = DisplaySettings.IsEnabled = true;
         UpdateModel();
+    }
+
+    private void TrainCurrentTemplate(object sender, RoutedEventArgs e)
+    {
+        if (_modelFrame != null || _previewBytes == null) return;
+        RefreshThumbnail();
+        TestStatus.Text = ModelThumbnail.Source != null && TestButton.IsEnabled
+            ? "已按当前参数重新训练，点击测试验证" : "请检查高级训练参数";
     }
 
     private void BeginModel(object sender, RoutedEventArgs e)
@@ -339,6 +413,7 @@ public partial class ParamsWindow
             EmptyPreview.Visibility = Visibility.Collapsed;
             PreviewSlot.Text = "模板绘制 · 已冻结输入图像";
             SetDraftMode(true);
+            TemplateForm.ScrollToTop();
             TestStatus.Text = "框选后可编辑掩膜和原点";
             TestButton.IsEnabled = false;
             var selected = TemplateShapes.Children.OfType<System.Windows.Controls.RadioButton>()
@@ -356,12 +431,13 @@ public partial class ParamsWindow
 
     private void StartTemplateSelection(string kind)
     {
+        ResetDraftResults();
         ResetModelView();
         _validDraft = false;
         _previewBytes = null;
         ModelThumbnail.Source = null;
         ModelSummary.ToolTip = null;
-        MaskButton.IsEnabled = ConfirmModel.IsEnabled = false;
+        MaskButton.IsEnabled = ConfirmModel.IsEnabled = TestButton.IsEnabled = false;
         FeatureViews.Visibility = GrayLegend.Visibility = Visibility.Collapsed;
         ModelHint.Text = kind switch
         {
@@ -371,13 +447,15 @@ public partial class ParamsWindow
             "ellipse2d" => "在右侧拖动矩形框确定椭圆范围",
             _ => "在右侧拖动鼠标框选目标"
         };
-        ModelSummary.Text = "绘制后可拖动控制点调整范围";
+        MatchState.Text = "在右侧绘制训练区域";
+        ModelSummary.Text = "绘制后可在训练区域与原点页编辑掩膜和原点";
+        SelectRegionKind(kind);
         Preview.BeginGeometryDraw(kind, PreviewModel);
     }
 
     private void PreviewModel(ImageGeometrySelection region)
     {
-        ConfirmModel.IsEnabled = false;
+        ConfirmModel.IsEnabled = TestButton.IsEnabled = false;
         _validDraft = false;
         MaskButton.IsEnabled = false;
         _previewBytes = null;
@@ -403,7 +481,15 @@ public partial class ParamsWindow
                 case "ring2d":
                     Cv2.Circle(area, Pixel(region.Start), (int)Math.Round(region.Radius), Scalar.White, -1);
                     if (region.InnerRadius > 0)
-                        Cv2.Circle(area, Pixel(region.Start), (int)Math.Round(region.InnerRadius), Scalar.Black, -1);
+                        Cv2.Circle(area, Pixel(region.InnerCenter), (int)Math.Round(region.InnerRadius), Scalar.Black, -1);
+                    if (region.Kind == "ring2d" && _sectorSweep < 360)
+                    {
+                        using var sector = new Mat(area.Size(), MatType.CV_8UC1, Scalar.Black);
+                        int r = (int)Math.Ceiling(region.Radius);
+                        Cv2.Ellipse(sector, Pixel(region.Start), new OpenCvSharp.Size(r,r), 0,
+                            _sectorStart, _sectorStart + _sectorSweep, Scalar.White, -1);
+                        Cv2.BitwiseAnd(area, sector, area);
+                    }
                     break;
                 case "polygon2d":
                     Cv2.FillPoly(area, new[] { region.Points.Select(Pixel).ToArray() }, Scalar.White);
@@ -425,6 +511,7 @@ public partial class ParamsWindow
             using var crop = new Mat(area, rect);
             _selectionMask = crop.Clone();
         }
+        _trainingRegion = region;
         if (_draftRect != rect) ResetModelView();
         _draftRect = rect;
         RenderDraft();
@@ -432,6 +519,7 @@ public partial class ParamsWindow
 
     private void RenderDraft()
     {
+        ResetDraftResults();
         var rect = _draftRect;
         using var roi = new Mat(_modelFrame, rect);
         using var gray = Img.ToGray8(roi);
@@ -449,12 +537,13 @@ public partial class ParamsWindow
         if (_draftOrigin is {} p && p.X >= rect.X && p.X < rect.Right && p.Y >= rect.Y && p.Y < rect.Bottom)
             origin = new Point2d(p.X - rect.X, p.Y - rect.Y);
         MaskButton.IsEnabled = _modelFile.CanEditValue;
-        _previewBytes = EncodeTemplate(gray, mask, origin, new Point2d(rect.X, rect.Y));
+        _previewBytes = CurrentRegion().Attach(EncodeTemplate(gray, mask), origin);
         RefreshThumbnail();
     }
 
     private void CancelModel(object sender, RoutedEventArgs e)
     {
+        ResetDraftResults();
         Preview.CancelGeometryDraw();
         _modelFrame?.Dispose();
         SetDraftMode(false);
@@ -480,11 +569,11 @@ public partial class ParamsWindow
     {
         try
         {
-            if (!ConfirmModel.IsEnabled || _previewBytes == null || TemplateForm.Visibility != Visibility.Visible) return;
+            if (!ConfirmModel.IsEnabled || _previewBytes == null || RegionOverview.Visibility != Visibility.Visible) return;
             StoreTemplate(_previewBytes);
             _originalFeatures = [];
             CancelModel(sender, e);
-            MatchTabs.SelectedIndex = 1;
+            MatchTabs.SelectedItem = SearchSettings;
             TestStatus.Text = "模板已创建，请测试匹配";
         }
         catch (Exception ex) { TestStatus.Text = ex.Message; }
@@ -497,7 +586,7 @@ public partial class ParamsWindow
         if (dialog.ShowDialog(this) != true) return;
         _modelFile.Value = dialog.FileName;
         UpdateModel();
-        if (ModelThumbnail.Source != null) MatchTabs.SelectedIndex = 1;
+        if (ModelThumbnail.Source != null) MatchTabs.SelectedItem = SearchSettings;
     }
 
     private void ExportTemplate(object sender, RoutedEventArgs e)

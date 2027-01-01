@@ -1,5 +1,5 @@
-using System.IO;
-using AiVisionStudio.Models;
+using AiVisionStudio.Algorithm;
+using AiVisionStudio.Algorithm.Impl;
 using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
@@ -7,43 +7,39 @@ namespace AiVisionStudio.Services;
 
 public static class TemplateMatchWarmup
 {
-    // Exercise the production matcher without reading a project or acquiring a frame.
+    // Exercise the same multiscale, interior verification and SIMD paths as a
+    // multi-target job. Keep all synthetic data local to this disposable context.
     public static void Run()
     {
-        var engine = new ExecutionEngine();
-        using var devices = engine.Context.DeviceRuntime;
-        using var part = new Mat(180, 200, MatType.CV_8UC1, Scalar.All(16));
-        Cv2.Rectangle(part, new Rect(14, 12, 45, 154), Scalar.All(210), -1);
-        Cv2.Rectangle(part, new Rect(14, 120, 172, 46), Scalar.All(210), -1);
-        Cv2.Circle(part, new Point(36, 40), 10, Scalar.All(16), -1);
-        Cv2.ImEncode(".bmp", part, out var bytes);
-        var path = Path.GetTempFileName();
+        var ctx = new OpContext();
+        using var images = ctx.Images;
+        using var runtime = ctx.DeviceRuntime;
+        using var part = new Mat(80, 80, MatType.CV_8UC1, Scalar.All(16));
+        Cv2.Rectangle(part, new Rect(5, 6, 70, 68), Scalar.All(210), -1);
+        foreach (int x in new[] { 25, 55 })
+            foreach (int y in new[] { 25, 55 })
+                Cv2.Circle(part, new Point(x, y), 7, Scalar.All(16), -1);
+        using var masked = new Mat();
+        Cv2.CvtColor(part, masked, ColorConversionCodes.GRAY2BGRA);
+        Cv2.ImEncode(".png", masked, out var bytes);
+        var frame = new Mat(512, 544, MatType.CV_8UC1, Scalar.All(16));
+        ctx.SetImage(0, frame);
+        using (var view = new Mat(frame, new Rect(56, 40, part.Width, part.Height)))
+            part.CopyTo(view);
+        var options = ParamBag.FromYaml(new YamlMappingNode
+        {
+            { "Match Method", "Shape" }, { "Search Profile", "Fast" },
+            { "Outline Mode", "AllEdges" }, { "Shape Filter", "Adaptive" },
+            { "Shape Start Angle", "-15" }, { "Shape End Angle", "15" },
+            { "Shape Num Matches", "8" }, { "Shape Min Score", "0.56" },
+            { "Scale Search", "true" }, { "Joint Scale Search", "true" },
+            { "Scale Minimum", "0.75" }, { "Scale Maximum", "1.05" }, { "Scale Increment", "0.05" }
+        });
         try
         {
-            File.WriteAllBytes(path, bytes);
-            var frame = new Mat(600, 800, MatType.CV_8UC3, Scalar.All(16));
-            engine.Context.SetImage(0, frame);
-            using (var view = new Mat(frame, new Rect(280, 200, part.Width, part.Height)))
-                Cv2.CvtColor(part, view, ColorConversionCodes.GRAY2BGR);
-            var values = new YamlMappingNode
-            {
-                { "Model File", path }, { "Match Method", "Shape" },
-                { "Shape Start Angle", "-180" }, { "Shape End Angle", "180" },
-                { "Scale Search", "true" }, { "Scale Minimum", "0.95" }, { "Scale Maximum", "1.05" }
-            };
-            var op = new Operation
-            {
-                Driver = "Basic Shape Match",
-                ParametersRaw = new YamlMappingNode { { "value", values } }
-            };
-            engine.Run([op], null);
-            if (op.State != OpState.Ok)
+            if (!new ShapeMatchOp().RunCore(ctx, options, bytes))
                 throw new InvalidOperationException("模板匹配预热样本定位失败");
         }
-        finally
-        {
-            try { engine.Reset(); }
-            finally { File.Delete(path); }
-        }
+        finally { ctx.DisposeResources(); }
     }
 }

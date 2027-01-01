@@ -4,7 +4,7 @@ namespace AiVisionStudio.Algorithm.Impl;
 
 internal static partial class TemplateSearch
 {
-    // Verify on the original frame, including when an enhanced image supplied the pose.
+    // Verify on the unenhanced search frame, even when a retry supplied the pose.
     internal sealed class Presence
     {
         readonly Sample[] samples;
@@ -16,7 +16,7 @@ internal static partial class TemplateSearch
         internal readonly bool Light, Motion;
         internal readonly string Quality;
         internal readonly bool Unusable;
-        internal readonly record struct Evidence(double Coverage, double Regions, double Confidence);
+        internal readonly record struct Evidence(double Coverage, double Regions, double Confidence, double Error);
         internal readonly Dictionary<Hit,Evidence> Accepted = new();
         internal Evidence Rejected;
         internal bool Retried;
@@ -91,6 +91,8 @@ internal static partial class TemplateSearch
             Span<int> total=stackalloc int[20], pos=stackalloc int[20], neg=stackalloc int[20];
             total.Clear();pos.Clear();neg.Clear();
             int positive=0,negative=0;
+            double directError=0, inverseError=0;
+            int measured=0;
             foreach(var f in samples)
             {
                 int cell=((int)f.X+mw/2)*4/mw+4*(((int)f.Y+mh/2)*4/mh);
@@ -98,12 +100,33 @@ internal static partial class TemplateSearch
                 int direction = Math.Abs(f.U)>Math.Abs(f.V) ? (f.U>0?16:17) : (f.V>0?18:19);
                 total[direction]++;
                 double dx=f.X-(mw%2)*.5,dy=f.Y-(mh%2)*.5;
-                int x=(int)Math.Round(hit.X+(dx*c-dy*s)*hit.Scale);
-                int y=(int)Math.Round(hit.Y+(dx*s+dy*c)*hit.Scale);
+                int x=(int)Math.Round(hit.X+dx*c*hit.Scale-dy*s*hit.ScaleY);
+                int y=(int)Math.Round(hit.Y+dx*s*hit.Scale+dy*c*hit.ScaleY);
                 if((uint)x>=width || (uint)y>=height) continue;
                 var v=pixels[y*width+x];
                 double dot=(c*f.U-s*f.V)*v.U+(s*f.U+c*f.V)*v.V;
                 if(polarity=="Ignore Local Polarity") dot=Math.Abs(dot);
+                // Distance to coherent edge support along the rotated template normal.
+                // Cap misses at three pixels, including absent or opposite edges.
+                int direct = dot >= .75 ? 0 : 3, inverse = dot <= -.75 ? 0 : 3;
+                bool global = polarity == "Ignore Global Polarity";
+                for (int d=1; d<=2 && (direct==3 || global && inverse==3); d++)
+                {
+                    int du=(int)Math.Round(d*(c*f.U-s*f.V)), dv=(int)Math.Round(d*(s*f.U+c*f.V));
+                    for (int sign=-1;sign<=1;sign+=2)
+                    {
+                        int u=x+sign*du, w=y+sign*dv;
+                        if ((uint)u>=width || (uint)w>=height) continue;
+                        var neighbor=pixels[w*width+u];
+                        double similarity=(c*f.U-s*f.V)*neighbor.U+(s*f.U+c*f.V)*neighbor.V;
+                        if (polarity=="Ignore Local Polarity") similarity=Math.Abs(similarity);
+                        if (similarity>=.75) direct=Math.Min(direct,d);
+                        if (similarity<=-.75) inverse=Math.Min(inverse,d);
+                    }
+                }
+                directError+=direct;
+                inverseError+=inverse;
+                measured++;
                 if(dot>=.75){pos[cell]++;pos[direction]++;positive++;}
                 if(dot<=-.75){neg[cell]++;neg[direction]++;negative++;}
             }
@@ -118,7 +141,8 @@ internal static partial class TemplateSearch
                 if((flip?neg[i]:pos[i])>=.45*total[i]) supported++;
             }
             double regions=supported/(double)Math.Max(1,active);
-            var evidence=new Evidence(coverage,regions,.5*hit.Score+.35*coverage+.15*regions);
+            double error=measured==0 ? 3 : (flip?inverseError:directError)/measured;
+            var evidence=new Evidence(coverage,regions,.5*hit.Score+.25*coverage+.15*regions+.1*(1-error/3),error);
             // Missing a whole edge orientation often indicates a similar but different part.
             bool missingDirection=false;
             for(int i=16;i<20;i++)

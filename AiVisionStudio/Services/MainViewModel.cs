@@ -1375,6 +1375,13 @@ public partial class MainViewModel : INotifyPropertyChanged
                 seen.Add(spec.Name);
                 if (parallel && ParallelCallSettings.IsTarget(spec.Name)) continue;
                 var node = GetChild(values, spec.Name);
+                if (_selectedOp.Driver == "Basic Position Fix" && spec.Name == "Use Custom Reference Point" && node == null)
+                {
+                    var bindings = GetChild(_selectedOp.ParametersRaw as YamlMappingNode, "bind") as YamlMappingNode;
+                    var oldBase = GetChild(bindings, "Base Point") as YamlMappingNode;
+                    if (GetChild(values, "Base Point") != null || ReadBoolean(oldBase, "_binded") || ReadBoolean(oldBase, "_global"))
+                        node = new YamlScalarNode("true");
+                }
                 if (_selectedOp.Driver == "ONNX Segmentation" && spec.Name == "Min Confidence"
                     && node is YamlScalarNode threshold && string.IsNullOrWhiteSpace(threshold.Value))
                     node = null; // 旧配方的空阈值按当前默认值回显。

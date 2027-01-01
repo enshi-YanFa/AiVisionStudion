@@ -34,8 +34,8 @@ internal static partial class TemplateSearch
             {
                 var p = samples[(int)((long)i * samples.Length / count)];
                 double dx = p.X - offsetX, dy = p.Y - offsetY;
-                double x = pose.X + (dx * c - dy * s) * pose.Scale;
-                double y = pose.Y + (dx * s + dy * c) * pose.Scale;
+                double x = pose.X + dx * c * pose.Scale - dy * s * pose.ScaleY;
+                double y = pose.Y + dx * s * pose.Scale + dy * c * pose.ScaleY;
                 if (x < 0 || x > w-1 || y < 0 || y > h-1)
                 {
                     if (precision.Border) continue;

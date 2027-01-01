@@ -76,7 +76,39 @@ public partial class ParamsWindow : Window
         InitializePairPicking();
         InitializeBoxPreview();
         ConfigureLayout();
-        if (IsMatchTool || IsFrameMean) { Width = 1080; Height = 700; }
+        if (IsFrameMean) { Width = 1080; Height = 700; }
+        if (IsMatchTool)
+        {
+            SampleList.ItemsSource = _samples;
+            TitleHeight.Height = new GridLength(40);
+            MinWidth=860;
+            GenericResultLabel.Visibility=Visibility.Collapsed;
+            MatchShortcut.Visibility=Visibility.Visible;
+            MinHeight=560;
+            TestButton.Width=104;
+            TestButton.Height=35;
+            TestButton.FontSize=14;
+            TestButton.FontWeight=FontWeights.SemiBold;
+            TestButton.Background=(System.Windows.Media.Brush)FindResource("Accent");
+            TestButton.Foreground=(System.Windows.Media.Brush)FindResource("Bg");
+            MatchToolbar.Visibility = MatchImageSelector.Visibility = Visibility.Visible;
+            ImageCommands.Visibility = Visibility.Collapsed;
+            Preview.DockToolsAboveImage(MatchViewTools);
+            TestButton.ToolTip = "测试当前模板或未保存的训练草稿 (Ctrl+Enter)";
+            MatchTabs.SelectionChanged += RestoreTrainingHandles;
+            MatchTabs.SelectionChanged += (_,args)=>{ if(args.OriginalSource==MatchTabs) SyncMatchSteps(); };
+            SyncMatchSteps();
+            LeftPane.Children.Remove(EditorFooter);
+            LeftPane.RowDefinitions[1].Height = new GridLength(0);
+            EditorFooter.Padding = new Thickness(16, 8, 16, 8);
+            MatchFooter.Content = EditorFooter;
+            Width = 1360;
+            Height = 820;
+            RightPane.Children.Remove(OutputPane);
+            MatchOutputHost.Content = OutputPane;
+            OutputDivider.Visibility = Visibility.Collapsed;
+            OutputHeight.Height = new GridLength(0);
+        }
         SizeChanged+=(_,_)=>AdaptLayout();
         Loaded += (_, _) =>
         {
@@ -167,7 +199,7 @@ public partial class ParamsWindow : Window
         if (_layoutKind != kind)
         {
             _layoutKind = kind;
-            int leftWeight = kind == "list_script" ? 58 : onnx ? 48 : 40;
+            int leftWeight = IsMatchTool ? 33 : kind == "list_script" ? 58 : onnx ? 48 : 40;
             RightWidth.Width = single || script ? new GridLength(0) : new GridLength(100 - leftWeight, GridUnitType.Star);
             LeftWidth.Width = new GridLength(leftWeight, GridUnitType.Star);
         }
@@ -218,7 +250,7 @@ public partial class ParamsWindow : Window
     {
         bool archive = _vm.SelectedOperation?.Driver == "Production Archive";
         var split = RightPane.Visibility == Visibility.Visible;
-        var narrow = split && !archive && ActualWidth > 0 && ActualWidth < 900;
+        var narrow = split && !IsMatchTool && !archive && ActualWidth > 0 && ActualWidth < 900;
         if (narrow != IsStackedLayout)
         {
             if (IsStackedLayout) _stackedOutputHeight = LowerHeight.Height;
@@ -234,14 +266,14 @@ public partial class ParamsWindow : Window
         Grid.SetColumnSpan(RightPane, narrow ? 3 : 1);
         Grid.SetColumnSpan(LeftPane, narrow || !split ? 3 : 1);
         RightWidth.MinWidth = split && !narrow ? (archive ? 300 : 360) : 0;
-        LeftWidth.MinWidth = narrow ? 0 : archive ? 280 : 300;
+        LeftWidth.MinWidth = narrow ? 0 : IsMatchTool ? 382 : archive ? 280 : 300;
         DividerWidth.Width = split && !narrow ? GridLength.Auto : new GridLength(0);
         Grid.SetRow(MainDivider, narrow ? 1 : 0);
         Grid.SetColumn(MainDivider, narrow ? 0 : 1);
         Grid.SetColumnSpan(MainDivider, narrow ? 3 : 1);
         MainDivider.ResizeDirection = narrow ? GridResizeDirection.Rows : GridResizeDirection.Columns;
         PreviewHeight.MinHeight = _layoutKind == "list_script" ? 156 : narrow ? 72 : 110;
-        OutputHeight.MinHeight = 96;
+        OutputHeight.MinHeight = IsMatchTool ? 0 : 96;
         bool tabs = narrow || IsFrameMean;
         ParameterGroupItems.Visibility = tabs ? Visibility.Collapsed : Visibility.Visible;
         CompactGroups.Visibility = tabs ? Visibility.Visible : Visibility.Collapsed;
@@ -271,6 +303,12 @@ public partial class ParamsWindow : Window
 
     private void OnSave(object sender, RoutedEventArgs e)
     {
+        if (IsMatchTool && RegionOverview.Visibility != Visibility.Visible)
+        {
+            TestStatus.Text="请先完成掩膜或原点编辑";
+            return;
+        }
+        if (_modelFrame != null) { TestStatus.Text="请先确认或取消训练草稿"; return; }
         if(!FinishRoiBeforeTest())return;
         Keyboard.ClearFocus();
         if (!_vm.CanEdit || !_vm.ApplyParameters())
@@ -290,20 +328,50 @@ public partial class ParamsWindow : Window
         if (!_vm.IsRunning) RefreshTestCaption();
     }
 
+    private void NavigateMatch(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Primitives.ButtonBase {CommandParameter: string name} &&
+            FindName(name) is TabItem {IsEnabled:true} page && MatchTabs.IsEnabled &&
+            RegionOverview.Visibility==Visibility.Visible)
+            MatchTabs.SelectedItem=page;
+        SyncMatchSteps();
+    }
+
+    private void SyncMatchSteps()
+    {
+        var page=MatchTabs.SelectedItem as TabItem ?? TrainingSettings;
+        bool template=page==TrainingSettings || page==RegionSettings || page==TuneSettings;
+        bool setup=page==SearchSettings || page==SearchRegionPage;
+        TemplateStep.IsChecked=template;
+        SetupStep.IsChecked=setup;
+        ResultsStep.IsChecked=!template && !setup;
+        var root=template ? TrainingSettings : setup ? SearchSettings : MatchResults;
+        DetailHeader.Visibility=page==root ? Visibility.Collapsed : Visibility.Visible;
+        DetailTitle.Text=page.Header.ToString();
+        DetailBack.CommandParameter=root.Name;
+        NextMatch.Content=template ? "匹配设置  →" : setup ? "查看结果  →" : "←  调整匹配";
+        NextMatch.CommandParameter=setup ? nameof(MatchResults) : nameof(SearchSettings);
+        RegionMode.Text=_matchFields.Any(n=>n.Name=="Use Region" && n.BoolValue) ? "指定区域  ›" : "全图  ›";
+    }
+
     private void RefreshTestCaption()
     {
+        MatchRun.Content = "▶  运行";
         TestButton.Content = _vm.SelectedOperation?.Driver switch
         {
             "2D Calib Trans" => "一键标定",
             "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "一键标定验证") => "一键标定验证",
             "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "直接换算长度") => "换算长度",
             "2D Unit Conversion" when _vm.AllParameterNodes.Any(n => n.Name == "Field Action" && n.Value == "直接换算面积") => "换算面积",
+            "Basic Shape Match" => "测试",
             _ => "测试"
         };
     }
 
     private async void OnTest(object sender, RoutedEventArgs e)
     {
+        if (_draftTest != null) { _draftTest.Cancel(); return; }
+        if (_tuning != null) return;
         // Ctrl+Enter also invokes this method, independently of the button's enabled state.
         if (_vm.IsMultiShotProject)
         {
@@ -317,6 +385,12 @@ public partial class ParamsWindow : Window
             TestStatus.Text = "正在停止";
             return;
         }
+        if (IsMatchTool && RegionOverview.Visibility != Visibility.Visible)
+        {
+            TestStatus.Text="请先完成掩膜或原点编辑";
+            return;
+        }
+        if (_modelFrame != null) { await TestTrainingDraft(); return; }
         if(!FinishRoiBeforeTest())return;
         Keyboard.ClearFocus();
         if (!_vm.ApplyParameters())
@@ -331,7 +405,7 @@ public partial class ParamsWindow : Window
             _testedBoxFrame = null;
             StopBoxPreview("正在测试…");
         }
-        TestButton.Content = "停止";
+        TestButton.Content = MatchRun.Content = "停止";
         TestStatus.Text = "测试中";
         MatchDiagnosis.Visibility = Visibility.Collapsed;
         try
@@ -352,6 +426,15 @@ public partial class ParamsWindow : Window
             }
             if (IsMatchTool)
             {
+                var operation = _vm.SelectedOperation;
+                MatchState.Text = $"{(operation.State == OpState.Ok ? "通过" : "未通过")}    {operation.ElapsedMs:0.0} ms";
+                if (_vm.LastOpOutputs.TryGetValue(operation.Uuid, out var matchOutput) &&
+                    matchOutput.Get("Score") is double score)
+                    MatchState.Text += $"    匹配 {matchOutput.Get("MatchCount") ?? 0} 个    得分 {score:0.000}";
+                if (matchOutput?.Get("FeatureCoverage") is double coverage)
+                    MatchState.Text += $"\n覆盖率 {coverage:P1}    综合置信度 {matchOutput.GetDouble("MatchConfidence"):0.000}    边缘偏差 {matchOutput.GetDouble("EdgeError"):0.00} px";
+                ShowMatches(matchOutput, operation.ElapsedMs);
+                MatchTabs.SelectedItem = MatchResults;
                 OutputTitle.Text = ShapeSelected ? "输出参数 · 基于形状" : "输出参数 · 基于灰度";
                 if (_vm.SelectedOperation is { State: OpState.Fail } failure)
                 {
@@ -588,6 +671,7 @@ public partial class ParamsWindow : Window
         if (!regionPreview) Preview.SetNativeOverlays(showOverlays ? _vm.NativeOverlays.Where(x =>
             (x.ViewIndex < 0 || x.ViewIndex == index) &&
             !(liveBox && Equals(x.Values.GetValueOrDefault("_owned_operation"),selected?.Uuid))) : null);
+        if (IsMatchTool && !regionPreview) HighlightSelection();
         EmptyPreview.Visibility = hasImage || hasCloud || hasProfile ? Visibility.Collapsed : Visibility.Visible;
         PreviewTextOverlay.Visibility = showOverlays && !cloudMode && hasImage ? Visibility.Visible : Visibility.Collapsed;
         RefreshBoxFrame();

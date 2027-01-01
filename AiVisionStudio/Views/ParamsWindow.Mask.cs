@@ -34,8 +34,11 @@ public partial class ParamsWindow
             MaskSave.Content = _modelFrame == null ? "保存掩膜" : "应用到预览";
             MaskPaint.IsChecked = MaskPen.IsChecked = true;
             PreviewPane.IsEnabled = false;
-            TemplateForm.Visibility = Visibility.Collapsed;
+            RegionOverview.Visibility = Visibility.Collapsed;
             MaskEditor.Visibility = Visibility.Visible;
+            MatchTabs.SelectedItem = RegionSettings;
+            DetailTitle.Text = "编辑掩膜";
+            TrainingSettings.IsEnabled = TuneSettings.IsEnabled = false;
             MatchInput.IsEnabled = MethodSelector.IsEnabled = SearchSettings.IsEnabled = DisplaySettings.IsEnabled = TestButton.IsEnabled = false;
             MaskToolChanged(sender, e);
         }
@@ -245,7 +248,7 @@ public partial class ParamsWindow
         ResetMaskPath();
     }
 
-    private static byte[] EncodeTemplate(Mat gray, Mat mask, Point2d? origin, Point2d? cropOffset)
+    private static byte[] EncodeTemplate(Mat gray, Mat mask)
     {
         byte[] bytes;
         if (mask == null || Cv2.CountNonZero(mask) == mask.Total())
@@ -256,7 +259,7 @@ public partial class ParamsWindow
             Cv2.Merge(new[] { gray, gray, gray, mask }, packed);
             Cv2.ImEncode(".png", packed, out bytes);
         }
-        return TemplateOrigin.Write(TemplateOrigin.WithCropOffset(bytes, cropOffset), origin);
+        return bytes;
     }
 
     private void SaveMask(object sender, RoutedEventArgs e)
@@ -272,23 +275,21 @@ public partial class ParamsWindow
             if (_maskPath.Count > 0) return;
             Cv2.MeanStdDev(_maskGray, out _, out var deviation, _maskPixels);
             if (deviation.Val0 < 1e-6) throw new ArgumentException("请保留有灰度变化的区域");
-            if (ShapeSelected)
-            {
-                int Read(string key) => int.Parse(_featureFields.Single(f => f.Name == key).Value);
-                var paths = TemplateSearch.Contours(_maskGray, Read("Edge Threshold"), Read("Min Contour Length"),
-                    _featureFields.Single(f => f.Name == "Silhouette Only").BoolValue, Read("Edge Low"), OutlineMode);
-                if (TemplateSearch.ClipPaths(paths, _maskPixels).SelectMany(c => c).Distinct().Take(4).Count() < 4)
-                    throw new ArgumentException("掩膜后轮廓不足，请擦除部分掩膜");
-            }
+            if (ShapeSelected && TrainPreview(_maskGray, _maskPixels).Count < 4)
+                throw new ArgumentException(TemplateSearch.NoFeatures);
             if (_modelFrame != null)
             {
                 _draftMask ??= new Mat(_modelFrame.Size(), MatType.CV_8UC1, Scalar.All(255));
                 using var target = new Mat(_draftMask, _draftRect);
                 _maskPixels.CopyTo(target, _selectionMask);
             }
-            else StoreTemplate(EncodeTemplate(_maskGray, _maskPixels,
-                TemplateOrigin.Read(_previewBytes, _maskGray.Width, _maskGray.Height),
-                TemplateOrigin.ReadCropOffset(_previewBytes)));
+            else
+            {
+                var origin = TemplateOrigin.Read(_previewBytes, _maskGray.Width, _maskGray.Height);
+                var region = TemplateRegion.ReadOrCrop(_previewBytes, _maskGray.Width, _maskGray.Height);
+                var encoded = EncodeTemplate(_maskGray, _maskPixels);
+                StoreTemplate(region?.Attach(encoded, origin) ?? TemplateOrigin.Write(encoded, origin));
+            }
             CancelMask(sender,e);
             TestStatus.Text = _modelFrame == null ? "掩膜已保存，请重新测试" : "掩膜已应用，确认创建后保存";
         }
@@ -313,5 +314,6 @@ public partial class ParamsWindow
         ReleaseMask();
         MaskEditor.Visibility = Visibility.Collapsed;
         FinishTemplateEdit();
+        MatchTabs.SelectedItem = TrainingSettings;
     }
 }

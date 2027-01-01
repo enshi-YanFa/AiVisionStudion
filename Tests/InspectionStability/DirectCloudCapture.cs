@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -11,7 +13,7 @@ internal static partial class Program
     // The test assembly path cannot resolve to an installed SR7Link.dll. No camera is opened.
     private sealed class TestController : IDisposable
     {
-        private const int Rows = 64, Width = 16;
+        private readonly int Rows, Width;
         private readonly ConcurrentDictionary<string, Lazy<Api>> libraries;
         public readonly DeviceProfile Camera = new()
         {
@@ -23,12 +25,16 @@ internal static partial class Program
         private Api.ErrorCallback error;
         public Action Next;
         public int Opens, Closes, Starts, Stops, Shots;
-        public readonly int[] Data = new int[Rows * Width];
-        private readonly int[] encoders = new int[Rows];
+        public readonly int[] Data;
+        private readonly int[] encoders;
         private IntPtr encoderPointer;
 
-        public TestController()
+        public TestController(int rows = 64, int width = 16)
         {
+            Rows = rows;
+            Width = width;
+            Data = new int[checked(rows * width)];
+            encoders = new int[rows];
             // Keep the API substitution local to the test process. The production loader stays unchanged.
             var api = (Api)RuntimeHelpers.GetUninitializedObject(typeof(Api));
             void Bind(string name, Delegate value) =>
@@ -51,7 +57,8 @@ internal static partial class Program
             Bind(nameof(Api.Trigger), (Api.DeviceFunction)(_ => { Shots++; Next(); return 0; }));
             Bind(nameof(Api.GetSetting), (Api.GetSettingFunction)((_, _, category, item, _, data, _) =>
             {
-                if (category == 0 && item == 10) data[0] = Rows;
+                if (category == 0 && item == 10)
+                    BinaryPrimitives.WriteUInt16LittleEndian(data, checked((ushort)Rows));
                 if (category == 0 && item == 3) data[0] = 1;
                 return 0;
             }));
@@ -85,8 +92,68 @@ internal static partial class Program
         public void Dispose() => libraries.TryRemove(Camera.SsznSdkPath, out _);
     }
 
+    private static void ScanRowLimits()
+    {
+        // One column exercises the real 16-bit row setting and callbacks without large point clouds.
+        foreach (var (rows, batches) in new[] { (50, 1), (65535, 1), (15000, 2), (15001, 2), (32767, 2), (21845, 3) })
+        {
+            using var controller = new TestController(rows, 1);
+            var camera = controller.Camera;
+            camera.SsznBatchStartMode = "硬触发";
+            camera.SsznUseEncoder = true;
+            camera.SsznEncoderMmPerPulse = camera.SsznYPitchMm;
+            camera.SsznMaxPoints = rows;
+            camera.SsznScanRows = batches == 1 ? 0 : rows * batches;
+            controller.Next = () =>
+            {
+                for (int i = 0; i < batches; i++)
+                    controller.Send((uint)i, i * rows);
+            };
+            using var frame = Sszn3DService.AcquireAsync(camera, AppContext.BaseDirectory).GetAwaiter().GetResult();
+            Check(frame.Cloud?.OrderedGrid?.Height == rows * batches && frame.Cloud.Count == rows * batches,
+                $"SR7 {rows} rows × {batches} batches: {frame.FailureMessage}");
+        }
+
+        using var shortBatch = new TestController(49, 1);
+        try
+        {
+            using var frame = Sszn3DService.AcquireAsync(shortBatch.Camera, AppContext.BaseDirectory).GetAwaiter().GetResult();
+            throw new InvalidOperationException("SR7 accepted fewer than 50 rows");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("至少需要 50 行")) { }
+        Check(shortBatch.Starts == 0, "invalid batch armed the camera");
+
+        var profile = shortBatch.Camera;
+        Check(profile.SsznMaxPoints == 40_000_000, "new SR7 point limit");
+        profile.SsznMaxPoints = 52_000_000;
+        profile.Validate();
+        profile.SsznMaxPoints++;
+        try { profile.Validate(); throw new InvalidOperationException("SR7 accepted over 52M points"); }
+        catch (ArgumentException error) when (error.Message.Contains("单批最大点数")) { }
+
+        profile.SsznMaxPoints = 40_000_000;
+        profile.SsznBatchStartMode = "硬触发";
+        profile.SsznUseEncoder = true;
+        profile.SsznEncoderMmPerPulse = profile.SsznYPitchMm;
+        profile.SsznScanRows = 65536;
+        try { profile.Validate(); throw new InvalidOperationException("SR7 accepted over 65535 rows"); }
+        catch (ArgumentException error) when (error.Message.Contains("总行数")) { }
+
+        // Reject the dimensions before reading any payload or allocating a scan.
+        profile.SsznScanRows = 32000;
+        var scan = new SsznScanAssembler(profile, 16000);
+        try
+        {
+            scan.Append(new SsznBatchData(1001, 16000, 0.005, 1, [], null, []));
+            throw new InvalidOperationException("SR7 accepted a scan over 32M points");
+        }
+        catch (InvalidDataException error) when (error.Message.Contains("点数超限")) { }
+        Console.WriteLine("PASS SR7 single and multi-batch row boundaries, 65535 rows and point limits");
+    }
+
     private static void MultiBatchCloudCapture()
     {
+        ScanRowLimits();
         using var controller = new TestController();
         var camera = controller.Camera;
         camera.SsznScanRows = 128;
