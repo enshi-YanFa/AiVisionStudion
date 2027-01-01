@@ -5,6 +5,40 @@ using AiVisionStudio.Views;
 using OpenCvSharp;
 using YamlDotNet.RepresentationModel;
 
+if (args is ["--first-frame", var replay])
+{
+    // Start before any OpenCV call. Use one fresh process per image.
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    Task.Run(AiVisionStudio.Services.TemplateMatchWarmup.Run).GetAwaiter().GetResult();
+    Console.WriteLine($"Warmup {watch.Elapsed.TotalMilliseconds:F1} ms");
+    var engine = new AiVisionStudio.Services.ExecutionEngine();
+    using var images = engine.Context.Images;
+    using var devices = engine.Context.DeviceRuntime;
+    var path = Path.GetFullPath(replay);
+    engine.Context.ProjectDir = Path.GetDirectoryName(path);
+    var steps = AiVisionStudio.Services.ProjectFile.Load(path).First().Operations.ToList();
+    if (steps.Count != 2 || steps[0].Driver != "LoadImage" || steps[1].Driver != "Basic Shape Match")
+        throw new ArgumentException("仅支持加载图片和模板匹配两步的测试工程");
+    string first = null;
+    try
+    {
+        for (int frame = 1; frame <= 3; frame++)
+        {
+            engine.Run(steps, (s, error) => { if (error) Console.Error.WriteLine(s); });
+            if (steps.Any(step => step.State != AiVisionStudio.Models.OpState.Ok))
+                throw new Exception("回放未通过");
+            var vars = engine.Context.Vars;
+            Console.WriteLine($"Frame {frame} {steps[1].ElapsedMs:F1} ms, hits={vars.Get("MatchCount")}");
+            Console.WriteLine(vars.Get("MatchPerformance"));
+            var json = System.Text.Json.JsonSerializer.Serialize(vars.Get("Matches"));
+            first ??= json;
+            if (json != first) throw new Exception("首帧与后续帧的匹配结果不一致");
+        }
+    }
+    finally { engine.Reset(); }
+    return;
+}
+
 using var model = new Mat(82, 106, MatType.CV_8UC1, Scalar.All(34));
 Cv2.Rectangle(model, new Rect(8, 8, 24, 63), Scalar.All(220), -1);
 Cv2.Rectangle(model, new Rect(10, 50, 85, 21), Scalar.All(220), -1);
@@ -15,6 +49,90 @@ Cv2.ImEncode(".bmp", model, out var bytes);
 File.WriteAllBytes(file, bytes);
 try
 {
+    if (args is ["--layout", var modelPath, var sourcePath, var outputDir])
+    {
+        var thread = new Thread(() => MatchLayout.Verify(modelPath, sourcePath, outputDir));
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        return;
+    }
+    if (args is ["--composite", var reference, var sourceDirectory])
+    {
+        var list = Directory.GetFiles(sourceDirectory,"*.png").Order().ToArray();
+        var referenceBytes=File.ReadAllBytes(reference);
+        var options=ParamBag.FromYaml(new YamlMappingNode { {"Shape Min Score","0.65"}, {"Outline Mode","AutoOutline"} });
+        var training=list.Where((_,n)=>n%2==1).ToArray();
+        var holdout=list.Except(training).ToArray();
+        var result=ShapeMatchOp.TrainCollection(referenceBytes,training,options,60,false,default);
+        if (result.Bytes == null) throw new Exception(string.Join(",",result.Rows.Select(r=>r.Status)));
+        Console.WriteLine($"Composite: {result.Included}/{training.Length}, sigma={result.Sigma}");
+        var test=ShapeMatchOp.TrainCollection(result.Bytes,holdout,options,60,true,default);
+        foreach(var item in test.Rows) Console.WriteLine($"{Path.GetFileName(item.Path)} {item.Status} {item.Score:F4}");
+        Console.WriteLine($"Holdout: {test.Included}/{holdout.Length}");
+        if (test.Included==0) throw new Exception("No matches on held out images");
+        return;
+    }
+    if (args is ["--ring-series", var ringPath, var ringImages])
+    {
+        var ctx = new OpContext();
+        using var runtime = ctx.DeviceRuntime;
+        using var pool = ctx.Images;
+        var map = new YamlMappingNode { { "Model File", Path.GetFullPath(ringPath) },
+            { "Match Method", "Shape" }, { "Outline Mode", "AutoOutline" },
+            { "Shape Filter", "Adaptive" }, { "Shape Min Score", "0.65" } };
+        var op = new ShapeMatchOp();
+        var files = Directory.GetFiles(ringImages, "*.png").Order().ToArray();
+        if (files.Length == 0) throw new Exception("Empty test series");
+        using var ring = Cv2.ImRead(ringPath, ImreadModes.Unchanged);
+        using var alpha = new Mat();
+        Cv2.ExtractChannel(ring, alpha, 3);
+        var retrain = new YamlMappingNode { { "Model File", file }, { "Match Method", "Shape" },
+            { "Outline Mode", "AutoOutline" }, { "Shape Start Angle", "0" }, { "Shape End Angle", "0" } };
+        int accepted = 0, created = 0;
+        foreach (string path in files)
+        {
+            ctx.SetImage(0, Cv2.ImRead(path, ImreadModes.Grayscale));
+            ctx.Vars = new VarPool();
+            op.Run(ctx, ParamBag.FromYaml(map));
+            if (ctx.Vars.Get("MatchStatus") is not true) throw new Exception("Missed " + path);
+            accepted++;
+            double centerX = ctx.Vars.GetDouble("X"), centerY = ctx.Vars.GetDouble("Y");
+            int x = (int)centerX, y = (int)centerY;
+            Console.Write($"{Path.GetFileName(path)} sigma={ctx.Vars.Get("TrainingSigma")} points={ctx.Vars.Get("TrainingPoints")} score={ctx.Vars.Get("Score")} x={centerX} y={centerY}");
+            // Rebuild a fresh masked template at this frame's location. The temporary
+            // file keeps the same name throughout, exercising the cache invalidation.
+            using var crop = new Mat(ctx.Images.Get(0), new Rect(x-ring.Width/2, y-ring.Height/2, ring.Width, ring.Height));
+            using var packed = new Mat();
+            Cv2.Merge([crop, crop, crop, alpha], packed);
+            File.WriteAllBytes(file, packed.ImEncode(".png"));
+            ctx.Vars = new VarPool();
+            op.Run(ctx, ParamBag.FromYaml(retrain));
+            int count = (int)ctx.Vars.GetDouble("TrainingPoints");
+            Console.WriteLine($" retrained={count}");
+            if (count < 4) throw new Exception("No usable features in " + path);
+            created++;
+        }
+        Console.WriteLine($"Accepted {accepted}/{files.Length}, retrained {created}/{files.Length}");
+        for (int n = 1; n <= 8; n++)
+        {
+            var negative = new Mat(600, 800, MatType.CV_8UC1, Scalar.All(40));
+            ctx.SetImage(0, negative);
+            if (n > 4)
+            {
+                Cv2.Circle(negative, new Point(400, 300), 150+(n-6)*8, Scalar.All(132), -1);
+                Cv2.Circle(negative, new Point(400, 300), 60, Scalar.All(40), -1);
+            }
+            using var noise = new Mat(negative.Size(), MatType.CV_16SC1);
+            Cv2.Randn(noise, 0, 25+15*((n-1)%4));
+            Cv2.Add(negative, noise, negative, null, 0);
+            ctx.Vars = new VarPool();
+            op.Run(ctx, ParamBag.FromYaml(map));
+            Console.WriteLine($"negative {n} score={ctx.Vars.Get("CandidateScore")}");
+            if (ctx.Vars.Get("MatchStatus") is not false) throw new Exception("False positive");
+        }
+        return;
+    }
     if (args is ["--warm-series", _, _])
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -197,6 +315,10 @@ try
     VerifyOptions();
     VerifyShapeOptions();
     VerifyPresence();
+    VerifyTrainingOptions();
+    VerifyMatchControls();
+    VerifyInteriorFeatures();
+    VerifyScanRows();
     VerifyRefinement();
     VerifyScaleAndMask();
     var custom = TemplateOrigin.Write(bytes, new Point2d(67.25, 22));
@@ -208,6 +330,117 @@ try
     Verify("Gray", -62, customOrigin:true, scale:.8);
 }
 finally { File.Delete(file); }
+
+void VerifyScanRows()
+{
+    var random=new Random(541);
+    int width=System.Numerics.Vector<float>.Count*8+17;
+    float[] Plane()=>Enumerable.Range(0,width*6).Select(_=>random.NextSingle()*2-1).ToArray();
+    var u=Plane();
+    var v=Plane();
+    var taps=Enumerable.Range(0,23).Select(_=>new TemplateMatch.Kernel.Tap(
+        random.Next(-width,width),random.NextSingle(),random.NextSingle())).ToArray();
+    foreach(int polarity in new[]{0,1,2})
+    foreach(int cell in new[]{3,7,19})
+    {
+        var strip=new TemplateMatch.Kernel.GradientScore.Cell[width/cell+1];
+        int order=0;
+        TemplateMatch.Kernel.GradientScore.Row(taps,polarity,u,v,width,3,width-5,2,cell,.05,strip,ref order);
+        var expected=new float[strip.Length];
+        var locations=new int[strip.Length];
+        for(int x=3;x<=width-5;x++)
+        {
+            var score=TemplateMatch.Kernel.GradientScore.Batch(taps,polarity,u,v,width*2+x)[0];
+            if(score<.05 || score<=expected[x/cell]) continue;
+            expected[x/cell]=score;
+            locations[x/cell]=x;
+        }
+        for(int i=0;i<strip.Length;i++)
+            if(strip[i].Score!=expected[i] || strip[i].X!=locations[i])
+                throw new Exception("Vector scan changed the winning cell");
+    }
+    Console.WriteLine("Vector scan tails, polarities and cell boundaries passed");
+}
+
+void VerifyInteriorFeatures()
+{
+    using var image=new Mat(96,96,MatType.CV_8UC1,Scalar.All(30));
+    Cv2.Circle(image,new Point(48,48),43,Scalar.All(190),-1);
+    foreach(int x in new[]{38,58})
+    foreach(int y in new[]{38,58})
+        Cv2.Circle(image,new Point(x,y),6,Scalar.All(15),-1);
+    using var valid=new Mat(image.Size(),MatType.CV_8UC1,Scalar.White);
+    foreach(string method in new[]{"AutoOutline","EnhancedOutline","AllEdges"})
+    {
+        var result=TemplateSearch.Train(image,valid,0,10,true,0,method,"Adaptive",4);
+        if(result.Interior?.Length!=4 || result.Missing!=0)
+            throw new Exception($"Lost interior loops: {method} {result.Interior?.Length} missing {result.Missing}");
+    }
+    Cv2.Rectangle(valid,new Rect(26,26,44,44),Scalar.Black,-1);
+    var masked=TemplateSearch.Train(image,valid,0,10,true,0,"AutoOutline","Adaptive",4);
+    if(masked.Interior is {Length:>0} || masked.Paths.SelectMany(path=>path).Any(q=>valid.At<byte>(q.Y,q.X)==0))
+        throw new Exception("Reintroduced masked features");
+    Console.WriteLine("Interior protection and mask checks passed");
+}
+
+void VerifyMatchControls()
+{
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var runtime = ctx.DeviceRuntime;
+    var op = new ShapeMatchOp();
+    using var patch = new Mat();
+    Cv2.Resize(model,patch,new Size(model.Width,123));
+    var frame=new Mat(220,260,MatType.CV_8UC1,Scalar.All(34));
+    ctx.SetImage(0,frame);
+    using (var roi=new Mat(frame,new Rect(55,43,patch.Width,patch.Height))) patch.CopyTo(roi);
+    var region=new TemplateRegion("rect2d",108,104,106,82,0,0,[],55,43,30);
+    var tagged=region.Attach(bytes,new Point2d(53,51));
+    if (TemplateRegion.Read(tagged)?.Angle!=30 || TemplateOrigin.Read(tagged,106,82)?.Y!=51)
+        throw new Exception("Origin metadata not preserved");
+    File.WriteAllBytes(file,tagged);
+    try
+    {
+        var map=new YamlMappingNode{
+            {"Model File",file},{"Match Method","Shape"},{"Fixed Angle Enabled","true"},{"Fixed Angle","0"},
+            {"Shape Start Angle","40"},{"Shape End Angle","60"},{"Shape Min Score","0.4"},
+            {"Separate Y Scale","true"},{"Y Scale Minimum","1.5"},{"Y Scale Maximum","1.5"},
+            {"Show Match Score","true"},{"Show Match Axes","true"},{"Show Extra Edges","true"},
+            {"Show Missing Edges","true"},{"Score Clutter","true"},{"Shape Coarse Score","1"},{"Use Coarse Score","false"}
+        };
+        if (!op.Run(ctx,ParamBag.FromYaml(map)) || ctx.Vars.GetDouble("ScaleY")!=1.5 ||
+            ctx.Vars.GetDouble("Angle")!=30 || Math.Abs(ctx.Vars.GetDouble("Y")-119.5)>1.2 ||
+            !ctx.NativeOverlays.Any(o=>o.Type=="text2d"))
+            throw new Exception($"Independent scale or origin failed {ctx.Vars.Get("Y")} {ctx.Vars.Get("MatchDiagnostic")}");
+        Console.WriteLine("Region metadata, independent Y, overlay and angle checks passed");
+    }
+    finally { File.WriteAllBytes(file,bytes); }
+}
+
+void VerifyTrainingOptions()
+{
+    var ctx = new OpContext();
+    using var images = ctx.Images;
+    using var runtime = ctx.DeviceRuntime;
+    var frame = new Mat(180, 240, MatType.CV_8UC1, Scalar.All(34));
+    ctx.SetImage(0, frame);
+    using (var crop = new Mat(frame, new Rect(40,50,model.Width,model.Height))) model.CopyTo(crop);
+    var op = new ShapeMatchOp();
+    foreach (var (mode, sigma, expected) in new[] { ("Adaptive", "4", 0d), ("Gaussian", "1.5", 1.5),
+        ("Disabled", "4", 0d), ("Gaussian", "2", 2d) })
+    {
+        var map = new YamlMappingNode {
+            { "Model File", file }, { "Match Method", "Shape" }, { "Outline Mode", "AutoOutline" },
+            { "Shape Filter", mode }, { "Shape Sigma", sigma }, { "Shape Retry", "true" },
+            { "Shape Coarse Score", "1" }, { "Shape Start Angle", "0" }, { "Shape End Angle", "0" }
+        };
+        ctx.Vars = new VarPool();
+        if (!op.Run(ctx, ParamBag.FromYaml(map)) || ctx.Vars.GetDouble("TrainingSigma") != expected ||
+            ctx.Vars.GetDouble("TrainingPoints") < 4 || Math.Abs(ctx.Vars.GetDouble("X") - 93) > 1)
+            throw new Exception("Training cache or precision retry failed for " + mode);
+    }
+    Console.WriteLine("Training modes and precision retry passed");
+}
 
 void VerifyPresence()
 {

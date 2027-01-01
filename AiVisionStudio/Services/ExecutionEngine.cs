@@ -791,7 +791,7 @@ public partial class ExecutionEngine
                 // Publish completed presence diagnostics only. Never expose failed poses.
                 var status = new VarPool();
                 foreach (var key in new[] { "PresenceState", "ConfirmedFrames", "ImageQuality", "EnhancedRetry",
-                    "FeatureCoverage", "KeyRegionCoverage", "MatchConfidence", "MatchDiagnostic", "MatchStatus" })
+                    "FeatureCoverage", "KeyRegionCoverage", "MatchConfidence", "EdgeError", "MatchDiagnostic", "MatchPerformance", "MatchStatus" })
                     status.Set(key, Context.Vars.Get(key));
                 Context.OpOutputs[op.Uuid] = status;
             }

@@ -25,7 +25,8 @@ public partial class ParamsWindow
             OriginImage.Source = BitmapSource.Create(canvas.Width, canvas.Height, 96, 96, PixelFormats.Bgr24,
                 null, canvas.Data, checked(stride * canvas.Height), stride);
             PreviewPane.IsEnabled = false;
-            TemplateForm.Visibility = Visibility.Collapsed;
+            TrainingSettings.IsEnabled = TuneSettings.IsEnabled = false;
+            RegionOverview.Visibility = Visibility.Collapsed;
             OriginSave.Content = _modelFrame == null ? "保存原点" : "应用到预览";
             OriginEditor.Visibility = Visibility.Visible;
             MatchInput.IsEnabled = MethodSelector.IsEnabled = SearchSettings.IsEnabled = DisplaySettings.IsEnabled = TestButton.IsEnabled = false;

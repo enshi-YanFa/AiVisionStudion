@@ -9,6 +9,8 @@ public static class TemplateOrigin
     private static ReadOnlySpan<byte> Signature => "AIV_ORIGIN_1"u8;
     private static bool HasOrigin(byte[] data) => data.Length >= 16 + Signature.Length && data.AsSpan().EndsWith(Signature);
 
+    internal static byte[] WithoutOrigin(byte[] data) => HasOrigin(data) ? Write(data, null) : data;
+
     public static Point2d? Read(byte[] data, int width, int height)
     {
         if (!HasOrigin(data)) return null;

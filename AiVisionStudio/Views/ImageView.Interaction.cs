@@ -12,6 +12,8 @@ namespace AiVisionStudio.Views;
 public sealed record ImageGeometrySelection(string Kind, Point Start, Point End)
 {
     public IReadOnlyList<Point> Points { get; init; } = Array.Empty<Point>();
+    public System.Windows.Vector InnerOffset { get; init; }
+    public Point InnerCenter => Start + InnerOffset;
     public double InnerRadius { get; init; }
     public double Rotation { get; init; }
     public double Width => Math.Abs(End.X - Start.X);

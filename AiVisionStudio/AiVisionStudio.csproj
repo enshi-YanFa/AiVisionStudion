@@ -46,6 +46,7 @@
     <InternalsVisibleTo Include="ProductTrace" />
     <!-- <InternalsVisibleTo Include="Ei400" /> -->
     <InternalsVisibleTo Include="DotBoard" />
+    <InternalsVisibleTo Include="TemplateMatch" />
     <InternalsVisibleTo Include="DigitalIoProbe" />
   </ItemGroup>
 
@@ -66,6 +67,7 @@
          only need the desktop runtime; script execution never invokes dotnet build. -->
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(StudioRoslynDirectory)\Microsoft.CodeAnalysis.dll" Private="true" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(StudioRoslynDirectory)\Microsoft.CodeAnalysis.CSharp.dll" Private="true" />
+    <ProjectReference Include="..\TemplateMatch.Kernel\TemplateMatch.Kernel.csproj" />
     <ProjectReference Include="..\SealInspection.Kernel\SealInspection.Kernel.csproj" />
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260627" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />

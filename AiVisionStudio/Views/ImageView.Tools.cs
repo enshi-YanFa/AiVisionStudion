@@ -41,6 +41,19 @@ public partial class ImageView
     }
     public string MeasurementText { get; private set; }="";
     public bool MeasurementEnabled { get=>_measureMode;set{if(value){CancelGeometryDraw();CancelCloudGeometryDraw();}_measureMode=value;Cloud3D.DistanceMode=value;_measurePoints.Clear();Cloud3D.ClearMeasurement();Measure2D.SetOverlays(null,0,0);MeasurementText="";Cursor=value?Cursors.Cross:Cursors.Arrow;} }
+    // The matching editor hosts the same commands in its horizontal tool strip.
+    internal void DockToolsAboveImage(ContentControl target)
+    {
+        var strip = (ScrollViewer)ViewTools.Parent;
+        strip.Content = null;
+        strip.Visibility = Visibility.Collapsed;
+        Grid.SetColumn(Host, 0);
+        Grid.SetColumnSpan(Host, 2);
+        ViewTools.Orientation = Orientation.Horizontal;
+        ViewTools.Margin = default;
+        target.Content = ViewTools;
+    }
+
     private void BuildViewTools()
     {
         Measure2D.ImageTransform=Mat;
